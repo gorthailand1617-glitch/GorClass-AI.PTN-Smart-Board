@@ -2066,7 +2066,7 @@ export function ControllerPage() {
 
           {/* 16:9 Canvas Container */}
           <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
-            <div className="w-full max-w-[min(100%,calc((100vh-11rem)*16/9),64rem)]">
+            <div className="w-full max-w-[min(100%,calc((100vh-9rem)*16/9),64rem)]">
               <SmartBoardCanvas
                 page={activePage}
                 laser={board.laser}
@@ -2367,9 +2367,9 @@ export function ControllerPage() {
             </div>
           )}
 
-          {/* BOTTOM FLOATING INK & TEMPLATE BAR */}
-          <div className="mt-2 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs shadow-xl">
-            {/* Interaction Mode */}
+          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR */}
+          <div className="mt-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/95 px-2.5 py-1.5 text-xs shadow-xl">
+            {/* Interaction Modes */}
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -2377,13 +2377,15 @@ export function ControllerPage() {
                   setLassoSelection(null);
                   setInteractionMode('select');
                 }}
-                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                title="เลือก / ลากวัตถุ"
+                aria-label="เลือก / ลากวัตถุ"
+                className={`rounded-xl p-2 transition ${
                   interactionMode === 'select'
                     ? 'bg-cyan-500 text-slate-950'
-                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <MousePointer2 className="h-3.5 w-3.5" /> เลือก/ลาก
+                <MousePointer2 className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -2393,13 +2395,14 @@ export function ControllerPage() {
                   setInteractionMode('lasso');
                 }}
                 title="วงพื้นที่เพื่อเลือกย้าย ย่อ/ขยาย คัดลอก หรือลบ (Lasso)"
-                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                aria-label="เลือกพื้นที่ (Lasso)"
+                className={`rounded-xl p-2 transition ${
                   interactionMode === 'lasso'
                     ? 'bg-cyan-500 text-slate-950'
-                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <Lasso className="h-3.5 w-3.5" /> Lasso
+                <Lasso className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -2409,13 +2412,15 @@ export function ControllerPage() {
                   setLassoSelection(null);
                   setInteractionMode('draw');
                 }}
-                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                title="โหมดวาดเขียน"
+                aria-label="โหมดวาดเขียน"
+                className={`rounded-xl p-2 transition ${
                   interactionMode === 'draw'
                     ? 'bg-indigo-500 text-white'
-                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <Pen className="h-3.5 w-3.5" /> วาดเขียน
+                <Pen className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -2425,15 +2430,19 @@ export function ControllerPage() {
                   setLassoSelection(null);
                   setInteractionMode('laser');
                 }}
-                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                title="เลเซอร์ชี้จุด"
+                aria-label="เลเซอร์ชี้จุด"
+                className={`rounded-xl p-2 transition ${
                   interactionMode === 'laser'
                     ? 'bg-rose-500 text-white'
-                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <Radio className="h-3.5 w-3.5" /> เลเซอร์
+                <Radio className="h-3.5 w-3.5" />
               </button>
             </div>
+
+            <span className="h-5 w-px bg-slate-700/80" />
 
             {/* Drawing Tools, Shapes, T Text + Quick Undo & Clear Ink */}
             <div className="flex flex-wrap items-center gap-1">
@@ -2442,9 +2451,9 @@ export function ControllerPage() {
                   { id: 'pen', label: 'ปากกา', icon: Pen },
                   { id: 'highlighter', label: 'ไฮไลต์', icon: Highlighter },
                   { id: 'eraser', label: 'ยางลบ', icon: Eraser },
-                  { id: 'line', label: 'เส้น', icon: Minus },
+                  { id: 'line', label: 'เส้นตรง', icon: Minus },
                   { id: 'arrow', label: 'ลูกศร', icon: ArrowRight },
-                  { id: 'rect', label: 'กล่อง', icon: Square },
+                  { id: 'rect', label: 'สี่เหลี่ยม', icon: Square },
                   { id: 'circle', label: 'วงกลม', icon: Circle },
                 ] as const
               ).map(({ id, label, icon: Icon }) => (
@@ -2459,6 +2468,7 @@ export function ControllerPage() {
                     setInteractionMode('draw');
                   }}
                   title={label}
+                  aria-label={label}
                   className={`rounded-lg p-1.5 transition ${
                     interactionMode === 'draw' && activeTool === id
                       ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
@@ -2478,6 +2488,7 @@ export function ControllerPage() {
                   setInteractionMode('text');
                 }}
                 title="พิมพ์ตัวอักษร (T)"
+                aria-label="พิมพ์ตัวอักษร (T)"
                 className={`rounded-lg p-1.5 transition ${
                   interactionMode === 'text' || Boolean(selectedTextItem)
                     ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
@@ -2487,7 +2498,7 @@ export function ControllerPage() {
                 <Type className="h-3.5 w-3.5" />
               </button>
 
-              <span className="mx-1 h-5 w-px bg-slate-700" />
+              <span className="mx-0.5 h-5 w-px bg-slate-700/80" />
 
               <button
                 type="button"
@@ -2495,10 +2506,11 @@ export function ControllerPage() {
                 onClick={() =>
                   updateActivePage((p) => ({ ...p, strokes: p.strokes.slice(0, -1) }))
                 }
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-35"
+                className="rounded-lg border border-slate-700 bg-slate-950 p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-35"
                 title="ย้อนเส้นล่าสุด"
+                aria-label="ย้อนเส้นล่าสุด"
               >
-                <Undo2 className="h-3.5 w-3.5" /> ย้อนกลับ
+                <Undo2 className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -2508,14 +2520,17 @@ export function ControllerPage() {
                   setLassoSelection(null);
                   updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก');
                 }}
-                className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-35"
+                className="rounded-lg border border-rose-500/35 bg-rose-500/15 p-1.5 text-rose-200 hover:bg-rose-500/25 disabled:opacity-35"
                 title="ล้างลายเส้นทั้งหน้า"
+                aria-label="ล้างลายเส้นทั้งหน้า"
               >
-                ล้างหมึก
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            {/* Colors & Width */}
+            <span className="h-5 w-px bg-slate-700/80" />
+
+            {/* Colors & Width Symbols */}
             <div className="flex items-center gap-1.5">
               {PEN_PRESET_COLORS.map((c) => {
                 const isTextFocus = interactionMode === 'text' || Boolean(selectedTextItem);
@@ -2524,6 +2539,7 @@ export function ControllerPage() {
                   <button
                     key={c}
                     type="button"
+                    aria-label={`เลือกสี ${c}`}
                     onClick={() => {
                       if (isTextFocus) {
                         updateActiveTextStyle({ color: c });
@@ -2557,21 +2573,34 @@ export function ControllerPage() {
                   }
                 }}
                 title="เลือกสีอิสระ"
+                aria-label="เลือกสีอิสระ"
                 className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
               />
-              {([2, 4, 8] as const).map((w) => (
+              {(
+                [
+                  { w: 2, label: 'เส้นเล็ก (S)', dotCls: 'h-1.5 w-1.5' },
+                  { w: 4, label: 'เส้นกลาง (M)', dotCls: 'h-2.5 w-2.5' },
+                  { w: 8, label: 'เส้นใหญ่ (L)', dotCls: 'h-3.5 w-3.5' },
+                ] as const
+              ).map(({ w, label, dotCls }) => (
                 <button
                   key={w}
                   type="button"
+                  title={label}
+                  aria-label={label}
                   onClick={() => setActiveWidth(w)}
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                    activeWidth === w ? 'bg-indigo-600 text-white' : 'bg-slate-950 text-slate-400'
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition ${
+                    activeWidth === w
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-slate-950 text-slate-400 hover:bg-slate-800 hover:text-white'
                   }`}
                 >
-                  {w === 2 ? 'S' : w === 4 ? 'M' : 'L'}
+                  <span className={`block rounded-full bg-current ${dotCls}`} />
                 </button>
               ))}
             </div>
+
+            <span className="h-5 w-px bg-slate-700/80" />
 
             {/* Shade + Background Template */}
             <div className="flex items-center gap-1.5">
@@ -2589,13 +2618,15 @@ export function ControllerPage() {
                     'สลับม่านบังเฉลย',
                   )
                 }
-                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                title={activePage.shade?.enabled ? 'ปิดม่านบังเฉลย' : 'เปิดม่านบังเฉลย'}
+                aria-label="สลับม่านบังเฉลย"
+                className={`rounded-xl p-2 transition ${
                   activePage.shade?.enabled
                     ? 'bg-amber-400 text-slate-950'
-                    : 'border border-slate-700 bg-slate-950 text-slate-200'
+                    : 'border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
                 }`}
               >
-                <Eye className="h-3.5 w-3.5" /> ม่านบัง
+                <Eye className="h-3.5 w-3.5" />
               </button>
 
               <BoardBackgroundPopover

@@ -143,8 +143,9 @@ export function BoardBackgroundPopover({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        title="ปรับเปลี่ยนสี ลาย และรูปพื้นหลังกระดาน"
-        className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-bold transition ${
+        aria-label="ปรับแต่งพื้นหลังกระดาน"
+        title={`พื้นหลังกระดาน (${safeBgImg ? 'รูปภาพ' : activeTemplateLabel})`}
+        className={`inline-flex items-center gap-1 rounded-xl border p-1.5 text-xs font-bold transition ${
           open
             ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
             : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-slate-600 hover:bg-slate-800'
@@ -159,10 +160,6 @@ export function BoardBackgroundPopover({
           )}
         </span>
         <Palette className="h-3.5 w-3.5 text-cyan-300" />
-        <span>พื้นหลัง</span>
-        <span className="hidden text-[10px] font-normal text-slate-400 md:inline">
-          ({safeBgImg ? 'รูปภาพ' : activeTemplateLabel})
-        </span>
       </button>
 
       {open &&
