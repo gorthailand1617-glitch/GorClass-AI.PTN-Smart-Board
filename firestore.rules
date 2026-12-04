@@ -1,0 +1,135 @@
+rules_version = '2';
+
+// GorClass AI / PTN Smart Board — Firestore Security Rules (Blueprint v2.1)
+// PDPA Note: Configure Firestore TTL Policy on field `expiresAt` for `sessions/{pin}`
+// and subcollections so temporary classroom session records auto-delete after class.
+// Dev By Kru.gorthailand
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function sessionDoc(pin) {
+      return get(/databases/$(database)/documents/sessions/$(pin));
+    }
+
+    function isSessionTeacher(pin) {
+      return isSignedIn() && sessionDoc(pin).data.tid == request.auth.uid;
+    }
+
+    function isSessionActiveAndOpen(pin) {
+      let s = sessionDoc(pin).data;
+      return s.status == 'active' && s.expiresAt > request.time;
+    }
+
+    // Teachers profile & settings (owner only)
+    match /teachers/{tid} {
+      allow read, write: if isSignedIn() && request.auth.uid == tid;
+    }
+
+    // Classes roster (teacher owner only)
+    match /classes/{cid} {
+      allow read, delete: if isSignedIn() && resource.data.tid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.tid == request.auth.uid
+        && request.resource.data.tid == resource.data.tid;
+      allow create: if isSignedIn() && request.resource.data.tid == request.auth.uid;
+    }
+
+    // Lessons (teacher owner only)
+    match /lessons/{lid} {
+      allow read, delete: if isSignedIn() && resource.data.tid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.tid == request.auth.uid
+        && request.resource.data.tid == resource.data.tid;
+      allow create: if isSignedIn() && request.resource.data.tid == request.auth.uid;
+    }
+
+    // Activities (teacher owner only)
+    match /activities/{aid} {
+      allow read, delete: if isSignedIn() && resource.data.tid == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.tid == request.auth.uid
+        && request.resource.data.tid == resource.data.tid;
+      allow create: if isSignedIn() && request.resource.data.tid == request.auth.uid;
+    }
+
+    // Sessions root:
+    // - get: any authenticated participant who knows the exact 4-digit PIN (Stage/Student are Read-Only)
+    // - list: teacher owner ONLY (prevents enumerating active classroom PINs)
+    // - write: teacher owner ONLY (Stage/Student can NEVER mutate stage or session lock state)
+    match /sessions/{pin} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && resource.data.tid == request.auth.uid;
+      allow create: if isSignedIn()
+        && request.resource.data.tid == request.auth.uid
+        && request.resource.data.pin == pin
+        && request.resource.data.expiresAt is timestamp;
+      allow update: if isSignedIn()
+        && resource.data.tid == request.auth.uid
+        && request.resource.data.tid == resource.data.tid;
+      allow delete: if isSignedIn() && resource.data.tid == request.auth.uid;
+
+      // Teacher Private Layer (Speaker Notes, Answer Key, AI Summary, Traffic Light Stats, Hand Queue)
+      // Strictly isolated: ONLY the owning teacher can read or write. Stage & Student are DENIED.
+      match /private/{tid} {
+        allow read, write: if isSignedIn()
+          && request.auth.uid == tid
+          && sessionDoc(pin).data.tid == request.auth.uid;
+      }
+
+      // Auto-Attendance (PDPA: nickname / no. only; anonymous auth UID = sid)
+      match /attendance/{sid} {
+        allow read: if isSessionTeacher(pin) || (isSignedIn() && request.auth.uid == sid);
+        allow create, update: if isSignedIn()
+          && request.auth.uid == sid
+          && isSessionActiveAndOpen(pin)
+          && request.resource.data.sid == sid
+          && request.resource.data.nickname is string
+          && request.resource.data.nickname.size() >= 1
+          && request.resource.data.nickname.size() <= 40
+          && request.resource.data.no is string
+          && request.resource.data.no.size() >= 1
+          && request.resource.data.no.size() <= 10
+          && request.resource.data.status in ['present', 'late'];
+        allow delete: if isSessionTeacher(pin);
+      }
+
+      // Heartbeat Presence (teacher | stage | student)
+      match /presence/{deviceId} {
+        allow read: if isSessionTeacher(pin) || (isSignedIn() && request.auth.uid == deviceId);
+        allow write: if isSignedIn()
+          && request.auth.uid == deviceId
+          && isSessionActiveAndOpen(pin)
+          && request.resource.data.role in ['teacher', 'stage', 'student']
+          && request.resource.data.lastSeen is timestamp;
+      }
+
+      // Student Responses (e.g. actId = 'traffic_light')
+      // Enforces Lock state (`isLocked == false`) at database rule level
+      match /responses/{actId}/submissions/{sid} {
+        allow read: if isSessionTeacher(pin) || (isSignedIn() && request.auth.uid == sid);
+        allow create, update: if isSignedIn()
+          && request.auth.uid == sid
+          && isSessionActiveAndOpen(pin)
+          && sessionDoc(pin).data.isLocked == false
+          && request.resource.data.sid == sid
+          && request.resource.data.answer is string
+          && request.resource.data.answer.size() <= 500;
+        allow delete: if isSessionTeacher(pin)
+          || (isSignedIn()
+            && request.auth.uid == sid
+            && isSessionActiveAndOpen(pin)
+            && sessionDoc(pin).data.isLocked == false);
+      }
+
+      // Classroom Events (Teacher owner only)
+      match /events/{eid} {
+        allow read, write: if isSessionTeacher(pin);
+      }
+    }
+  }
+}

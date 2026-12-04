@@ -1,0 +1,596 @@
+import type {
+  AttendanceDoc,
+  PresenceDoc,
+  PublicAttendanceSummary,
+  SessionDoc,
+  StageState,
+  TrafficLightVote,
+} from '../../types';
+import type {
+  ControllerSyncClient,
+  CreateSessionInput,
+  StageSyncClient,
+  StudentSyncClient,
+  UnsubscribeFn,
+} from './types';
+
+const LAN_WS_URL_KEY = 'gorclass_lan_ws_url_v1';
+const LAN_TEACHER_ID_KEY = 'gorclass_lan_teacher_id_v1';
+const LAN_TOKEN_PREFIX = 'gorclass_lan_token_v1_';
+const LAN_STUDENT_TOKEN_PREFIX = 'gorclass_lan_stu_token_v1_';
+
+export function isValidWsUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function getLanWsUrl(): string {
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    const paramWs = params.get('ws')?.trim();
+    // Use ?ws= ephemerally for current tab only — never persist external URLs into localStorage
+    if (paramWs && isValidWsUrl(paramWs)) {
+      return paramWs;
+    }
+    const stored = window.localStorage.getItem(LAN_WS_URL_KEY)?.trim();
+    if (stored && isValidWsUrl(stored)) {
+      return stored;
+    }
+  }
+
+  const envUrl = import.meta.env.VITE_LAN_WS_URL?.trim();
+  if (envUrl && isValidWsUrl(envUrl)) {
+    return envUrl;
+  }
+
+  if (typeof window !== 'undefined') {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${window.location.host}/ws`;
+  }
+  return 'ws://127.0.0.1:4173/ws';
+}
+
+export function setLanWsUrl(url: string | null): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!url || !url.trim()) {
+    window.localStorage.removeItem(LAN_WS_URL_KEY);
+    return true;
+  }
+  if (isValidWsUrl(url)) {
+    window.localStorage.setItem(LAN_WS_URL_KEY, url.trim());
+    return true;
+  }
+  return false;
+}
+
+export function isLanWsConfigured(): boolean {
+  if (typeof window !== 'undefined') {
+    const stored = window.localStorage.getItem(LAN_WS_URL_KEY)?.trim();
+    if (stored && isValidWsUrl(stored)) return true;
+  }
+  const envUrl = import.meta.env.VITE_LAN_WS_URL?.trim();
+  return Boolean(envUrl && isValidWsUrl(envUrl));
+}
+
+export interface WebSocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(): void;
+  addEventListener(type: 'open' | 'close' | 'error' | 'message', listener: (ev: any) => void): void;
+  removeEventListener(type: 'open' | 'close' | 'error' | 'message', listener: (ev: any) => void): void;
+}
+
+export type WebSocketCtor = new (url: string) => WebSocketLike;
+
+interface PendingReq {
+  resolve: (data: any) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+interface SubRecord {
+  pin: string;
+  channel: string;
+  authPayload?: Record<string, unknown>;
+  handlers: Set<(data: any) => void>;
+}
+
+class LanWsConnection {
+  private ws: WebSocketLike | null = null;
+  private connectPromise: Promise<void> | null = null;
+  private pending = new Map<string, PendingReq>();
+  private subs = new Map<string, SubRecord>();
+  private reconnectAttempt = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private closedManually = false;
+
+  constructor(
+    private readonly url: string,
+    private readonly WsImpl?: WebSocketCtor,
+  ) {}
+
+  private resolveWsCtor(): WebSocketCtor {
+    if (this.WsImpl) return this.WsImpl;
+    if (typeof WebSocket !== 'undefined') return WebSocket as unknown as WebSocketCtor;
+    throw new Error('WebSocket is unavailable in this environment');
+  }
+
+  private ensureConnected(): Promise<void> {
+    if (this.ws && this.ws.readyState === 1) {
+      return Promise.resolve();
+    }
+    if (this.connectPromise) {
+      return this.connectPromise;
+    }
+
+    this.closedManually = false;
+    this.connectPromise = new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const Ctor = this.resolveWsCtor();
+      const socket = new Ctor(this.url);
+      this.ws = socket;
+
+      const onOpen = () => {
+        this.reconnectAttempt = 0;
+        if (!settled) {
+          settled = true;
+          this.connectPromise = null;
+          resolve();
+        }
+        for (const sub of this.subs.values()) {
+          void this.sendSubscribe(sub).catch(() => {});
+        }
+      };
+
+      const onMessage = (ev: { data: string }) => {
+        let msg: any;
+        try {
+          msg = JSON.parse(typeof ev.data === 'string' ? ev.data : String(ev.data));
+        } catch {
+          return;
+        }
+
+        if (msg.type === 'res' && msg.reqId && this.pending.has(msg.reqId)) {
+          const item = this.pending.get(msg.reqId)!;
+          this.pending.delete(msg.reqId);
+          clearTimeout(item.timer);
+          item.resolve(msg.data);
+          return;
+        }
+
+        if (msg.type === 'error' && msg.reqId && this.pending.has(msg.reqId)) {
+          const item = this.pending.get(msg.reqId)!;
+          this.pending.delete(msg.reqId);
+          clearTimeout(item.timer);
+          item.reject(new Error(msg.message || msg.code || 'LAN Server Error'));
+          return;
+        }
+
+        if (msg.type === 'event' && msg.pin && msg.channel) {
+          const key = `${msg.pin}:${msg.channel}`;
+          const sub = this.subs.get(key);
+          if (sub) {
+            sub.handlers.forEach((fn) => fn(msg.data));
+          }
+        }
+      };
+
+      const onCloseOrError = () => {
+        if (this.ws === socket) {
+          this.ws = null;
+        }
+        this.connectPromise = null;
+
+        for (const [reqId, item] of this.pending.entries()) {
+          clearTimeout(item.timer);
+          item.reject(new Error('LAN WebSocket connection closed'));
+          this.pending.delete(reqId);
+        }
+
+        if (!settled) {
+          settled = true;
+          reject(new Error('ไม่สามารถเชื่อมต่อ LAN Classroom Server ได้'));
+        }
+
+        if (!this.closedManually && this.subs.size > 0 && !this.reconnectTimer) {
+          const delay = Math.min(8000, 1000 * 2 ** this.reconnectAttempt);
+          this.reconnectAttempt += 1;
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            void this.ensureConnected().catch(() => {});
+          }, delay);
+        }
+      };
+
+      socket.addEventListener('open', onOpen);
+      socket.addEventListener('message', onMessage);
+      socket.addEventListener('close', onCloseOrError);
+      socket.addEventListener('error', onCloseOrError);
+    });
+
+    return this.connectPromise;
+  }
+
+  async request<T = any>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    await this.ensureConnected();
+    if (!this.ws || this.ws.readyState !== 1) {
+      throw new Error('LAN WebSocket not connected');
+    }
+
+    const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(reqId);
+        reject(new Error(`LAN request timeout (${action})`));
+      }, 6000);
+
+      this.pending.set(reqId, { resolve, reject, timer });
+      this.ws!.send(JSON.stringify({ reqId, action, ...payload }));
+    });
+  }
+
+  private async sendSubscribe(sub: SubRecord): Promise<void> {
+    const res = await this.request<{ snapshot: any }>('subscribe', {
+      pin: sub.pin,
+      channel: sub.channel,
+      ...(sub.authPayload ?? {}),
+    });
+    sub.handlers.forEach((fn) => fn(res.snapshot));
+  }
+
+  subscribe(
+    pin: string,
+    channel: string,
+    handler: (data: any) => void,
+    authPayload?: Record<string, unknown>,
+  ): UnsubscribeFn {
+    const key = `${pin}:${channel}`;
+    let sub = this.subs.get(key);
+    if (!sub) {
+      sub = { pin, channel, authPayload, handlers: new Set() };
+      this.subs.set(key, sub);
+    } else if (authPayload) {
+      sub.authPayload = authPayload;
+    }
+    sub.handlers.add(handler);
+
+    void this.sendSubscribe(sub).catch(() => {});
+
+    return () => {
+      const current = this.subs.get(key);
+      if (!current) return;
+      current.handlers.delete(handler);
+      if (current.handlers.size === 0) {
+        this.subs.delete(key);
+        void this.request('unsubscribe', { pin, channel }).catch(() => {});
+      }
+    };
+  }
+
+  close(): void {
+    this.closedManually = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    this.ws?.close();
+    this.ws = null;
+  }
+}
+
+const memoryStorage = new Map<string, string>();
+function readStorage(key: string): string | null {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    return window.localStorage.getItem(key);
+  }
+  return memoryStorage.get(key) ?? null;
+}
+function writeStorage(key: string, val: string): void {
+  if (typeof window !== 'undefined' && window.localStorage) {
+    window.localStorage.setItem(key, val);
+    return;
+  }
+  memoryStorage.set(key, val);
+}
+
+function getOrCreateLanTeacherId(): string {
+  const existing = readStorage(LAN_TEACHER_ID_KEY);
+  if (existing) return existing;
+  const randomId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2, 10);
+  const generated = `teacher-lan-${randomId}`;
+  writeStorage(LAN_TEACHER_ID_KEY, generated);
+  return generated;
+}
+
+export function createLanControllerSync(
+  customWsUrl?: string,
+  WsImpl?: WebSocketCtor,
+): ControllerSyncClient & { closeConnection: () => void } {
+  const conn = new LanWsConnection(customWsUrl ?? getLanWsUrl(), WsImpl);
+  const tokenMap = new Map<string, string>();
+
+  const getToken = (pin: string): string => {
+    const inMem = tokenMap.get(pin);
+    if (inMem) return inMem;
+    const stored = readStorage(`${LAN_TOKEN_PREFIX}${pin}`);
+    if (stored) {
+      tokenMap.set(pin, stored);
+      return stored;
+    }
+    return '';
+  };
+
+  const setToken = (pin: string, token: string) => {
+    tokenMap.set(pin, token);
+    writeStorage(`${LAN_TOKEN_PREFIX}${pin}`, token);
+  };
+
+  return {
+    mode: 'lan',
+    closeConnection: () => conn.close(),
+
+    async getTeacherId(): Promise<string> {
+      return getOrCreateLanTeacherId();
+    },
+
+    async createOrResumeSession(input: CreateSessionInput): Promise<SessionDoc> {
+      const tid = getOrCreateLanTeacherId();
+      const res = await conn.request<{ session: SessionDoc; teacherToken: string }>(
+        'create_session',
+        {
+          pin: input.pin,
+          title: input.title,
+          cid: input.cid,
+          durationHours: input.durationHours ?? 4,
+          tid,
+          teacherToken: getToken(input.pin),
+        },
+      );
+      setToken(input.pin, res.teacherToken);
+      return res.session;
+    },
+
+    async getSession(pin: string): Promise<SessionDoc | null> {
+      const res = await conn.request<{ session: SessionDoc | null }>('get_session', { pin });
+      return res.session;
+    },
+
+    async updateStage(pin: string, stage: StageState): Promise<void> {
+      await conn.request('update_stage', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+        stage,
+      });
+    },
+
+    async setBlackout(pin: string, isBlackout: boolean, blackoutMessage?: string): Promise<void> {
+      await conn.request('set_blackout', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+        isBlackout,
+        blackoutMessage,
+      });
+    },
+
+    async setReveal(pin: string, isRevealed: boolean, revealedAnswerPreview?: string): Promise<void> {
+      await conn.request('set_reveal', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+        isRevealed,
+        revealedAnswerPreview,
+      });
+    },
+
+    async setLocked(pin: string, isLocked: boolean): Promise<void> {
+      await conn.request('set_locked', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+        isLocked,
+      });
+    },
+
+    async endSession(pin: string): Promise<void> {
+      await conn.request('end_session', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+      });
+    },
+
+    async savePrivateData(pin, tid, patch): Promise<void> {
+      await conn.request('save_private', {
+        pin,
+        tid,
+        teacherToken: getToken(pin),
+        patch,
+      });
+    },
+
+    subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn {
+      return conn.subscribe(pin, 'session', onChange);
+    },
+
+    subscribePrivateData(pin, tid, onChange): UnsubscribeFn {
+      return conn.subscribe(pin, 'private', onChange, {
+        tid,
+        teacherToken: getToken(pin),
+      });
+    },
+
+    subscribeAttendance(pin: string, onChange: (rows: AttendanceDoc[]) => void): UnsubscribeFn {
+      return conn.subscribe(pin, 'attendance', (rows) => onChange(rows ?? []), {
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+      });
+    },
+
+    subscribePresence(pin: string, onChange: (rows: PresenceDoc[]) => void): UnsubscribeFn {
+      return conn.subscribe(pin, 'presence', (rows) => onChange(rows ?? []), {
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+      });
+    },
+
+    subscribeTrafficLight(pin, _resetNonce, onChange): UnsubscribeFn {
+      return conn.subscribe(
+        pin,
+        'traffic',
+        (stats) =>
+          onChange(stats ?? { green: 0, yellow: 0, red: 0, total: 0, resetNonce: 0 }),
+        {
+          tid: getOrCreateLanTeacherId(),
+          teacherToken: getToken(pin),
+        },
+      );
+    },
+
+    async resetTrafficLight(pin: string, nextNonce: number): Promise<void> {
+      await conn.request('reset_traffic_light', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+        nextNonce,
+      });
+    },
+
+    async sendHeartbeat(pin: string, deviceId: string): Promise<void> {
+      await conn.request('heartbeat', {
+        pin,
+        role: 'teacher',
+        deviceId,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+      });
+    },
+  };
+}
+
+/**
+ * Stage Display Client (LAN WebSocket) — STRICTLY READ-ONLY.
+ */
+export function createLanStageSync(
+  customWsUrl?: string,
+  WsImpl?: WebSocketCtor,
+): StageSyncClient & { closeConnection: () => void } {
+  const conn = new LanWsConnection(customWsUrl ?? getLanWsUrl(), WsImpl);
+
+  return {
+    mode: 'lan',
+    closeConnection: () => conn.close(),
+
+    async getSession(pin: string): Promise<SessionDoc | null> {
+      const res = await conn.request<{ session: SessionDoc | null }>('get_session', { pin });
+      return res.session;
+    },
+
+    subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn {
+      return conn.subscribe(pin, 'session', onChange);
+    },
+
+    subscribeAttendanceSummary(
+      pin: string,
+      onChange: (summary: PublicAttendanceSummary) => void,
+    ): UnsubscribeFn {
+      return conn.subscribe(pin, 'attendance_summary', (summary) =>
+        onChange(summary ?? { count: 0, recentNicknames: [] }),
+      );
+    },
+
+    async sendStageHeartbeat(pin: string, deviceId: string): Promise<void> {
+      await conn.request('heartbeat', { pin, role: 'stage', deviceId });
+    },
+  };
+}
+
+export function createLanStudentSync(
+  customWsUrl?: string,
+  WsImpl?: WebSocketCtor,
+): StudentSyncClient & { closeConnection: () => void } {
+  const conn = new LanWsConnection(customWsUrl ?? getLanWsUrl(), WsImpl);
+  const studentTokens = new Map<string, string>();
+
+  const getStudentToken = (pin: string, sid: string): string => {
+    const key = `${pin}:${sid}`;
+    const inMem = studentTokens.get(key);
+    if (inMem) return inMem;
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      const stored = window.sessionStorage.getItem(`${LAN_STUDENT_TOKEN_PREFIX}${key}`);
+      if (stored) {
+        studentTokens.set(key, stored);
+        return stored;
+      }
+    }
+    return '';
+  };
+
+  const setStudentToken = (pin: string, sid: string, token: string) => {
+    const key = `${pin}:${sid}`;
+    studentTokens.set(key, token);
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      window.sessionStorage.setItem(`${LAN_STUDENT_TOKEN_PREFIX}${key}`, token);
+    }
+  };
+
+  return {
+    mode: 'lan',
+    closeConnection: () => conn.close(),
+
+    async joinSession(
+      pin: string,
+      profile: { sid: string; no: string; nickname: string },
+    ): Promise<{ session: SessionDoc; attendance: AttendanceDoc }> {
+      const res = await conn.request<{
+        session: SessionDoc;
+        attendance: AttendanceDoc;
+        studentToken?: string;
+      }>('join_session', {
+        pin,
+        profile,
+        studentToken: getStudentToken(pin, profile.sid),
+      });
+      if (res.studentToken) {
+        setStudentToken(pin, res.attendance.sid, res.studentToken);
+      }
+      return { session: res.session, attendance: res.attendance };
+    },
+
+    subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn {
+      return conn.subscribe(pin, 'session', onChange);
+    },
+
+    async submitTrafficLight(
+      pin: string,
+      sid: string,
+      vote: TrafficLightVote,
+      resetNonce: number,
+    ): Promise<void> {
+      await conn.request('submit_traffic_light', {
+        pin,
+        sid,
+        studentToken: getStudentToken(pin, sid),
+        vote,
+        resetNonce,
+      });
+    },
+
+    async sendStudentHeartbeat(pin: string, sid: string): Promise<void> {
+      await conn.request('heartbeat', {
+        pin,
+        role: 'student',
+        deviceId: sid,
+        studentToken: getStudentToken(pin, sid),
+      });
+    },
+  };
+}
