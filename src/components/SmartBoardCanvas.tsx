@@ -1,6 +1,23 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Eye, MessageSquare } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { CopyPlus, Eye, MessageSquare, Trash2, X } from 'lucide-react';
 import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
+import {
+  computeSelectionBounds,
+  isItemSelectedByLasso,
+  isStrokeSelectedByLasso,
+  resizeSelection,
+  translateSelection,
+  type LassoSelectionState,
+  type NormalizedBox,
+} from '../lib/lassoEngine';
 import { isSafeMediaImageSrc } from '../lib/mediaParser';
 import {
   appendPointIfFarEnough,
@@ -23,13 +40,14 @@ import type {
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
+import type { BoardContextMenuTarget } from './BoardContextMenu';
 import { CanvasItemFrame } from './CanvasItemFrame';
 import { CanvasWidgetContent } from './CanvasWidgetContent';
 
 const VIRTUAL_BOARD_W = 1280;
 const VIRTUAL_BOARD_H = 720;
 
-export type BoardInteractionMode = 'select' | 'draw' | 'text' | 'laser';
+export type BoardInteractionMode = 'select' | 'draw' | 'text' | 'lasso' | 'laser';
 
 interface BoardCommentPopup {
   key: string;
@@ -61,6 +79,18 @@ interface SmartBoardCanvasProps {
   onSelectItem?: (id: string | null) => void;
   onPlaceText?: (nx: number, ny: number) => void;
   onDuplicateItem?: (id: string) => void;
+  lassoSelection?: LassoSelectionState | null;
+  onLassoSelectionChange?: (next: LassoSelectionState | null) => void;
+  onTransformLassoSelection?: (
+    nextStrokes: WhiteboardStroke[],
+    nextItems: CanvasItem[],
+    nextBounds: NormalizedBox,
+    commitUndo: boolean,
+    label?: string,
+  ) => void;
+  onDeleteLassoSelection?: () => void;
+  onDuplicateLassoSelection?: () => void;
+  onBoardContextMenu?: (target: BoardContextMenuTarget) => void;
   onStrokesChange?: (next: WhiteboardStroke[]) => void;
   onLaserChange?: (laser: LaserPointerState) => void;
   onShadeChange?: (shade: ScreenShadeState) => void;
@@ -101,6 +131,12 @@ export function SmartBoardCanvas({
   onSelectItem,
   onPlaceText,
   onDuplicateItem,
+  lassoSelection,
+  onLassoSelectionChange,
+  onTransformLassoSelection,
+  onDeleteLassoSelection,
+  onDuplicateLassoSelection,
+  onBoardContextMenu,
   onStrokesChange,
   onLaserChange,
   onShadeChange,
@@ -124,12 +160,25 @@ export function SmartBoardCanvas({
   const [mirrorScale, setMirrorScale] = useState<number>(1);
 
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
+  const [lassoDraftPath, setLassoDraftPath] = useState<Array<[number, number]>>([]);
+  const [lassoPreviewBox, setLassoPreviewBox] = useState<NormalizedBox | null>(null);
   const [commentPopups, setCommentPopups] = useState<BoardCommentPopup[]>([]);
   const seenPopupCommentIdsRef = useRef<Set<string>>(new Set());
   const popupPrimedRef = useRef(false);
   const popupTimersRef = useRef<Map<string, number>>(new Map());
   const isDrawingRef = useRef(false);
   const draftRef = useRef<WhiteboardStroke | null>(null);
+  const lassoPathRef = useRef<Array<[number, number]>>([]);
+  const lassoDragRef = useRef<{
+    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se';
+    startX: number;
+    startY: number;
+    origBox: NormalizedBox;
+    origStrokes: WhiteboardStroke[];
+    origItems: CanvasItem[];
+    strokeIds: Set<string>;
+    itemIds: Set<string>;
+  } | null>(null);
   const lastLiveSyncRef = useRef<number>(0);
   const lastLaserSyncRef = useRef<number>(0);
   const shadeDragRef = useRef(false);
@@ -235,12 +284,23 @@ export function SmartBoardCanvas({
   }, []);
 
   const handleInkPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!interactive || !inkCanvasRef.current) return;
+    if (!interactive || !inkCanvasRef.current || e.button !== 0) return;
     if (interactionMode === 'text') {
       e.preventDefault();
       const rect = inkCanvasRef.current.getBoundingClientRect();
       const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
       onPlaceText?.(nx, ny);
+      return;
+    }
+    if (interactionMode === 'lasso') {
+      e.preventDefault();
+      inkCanvasRef.current.setPointerCapture(e.pointerId);
+      const rect = inkCanvasRef.current.getBoundingClientRect();
+      const pt = normalizePoint(e.clientX, e.clientY, rect);
+      onLassoSelectionChange?.(null);
+      isDrawingRef.current = true;
+      lassoPathRef.current = [pt];
+      setLassoDraftPath([pt]);
       return;
     }
     if (interactionMode === 'laser') {
@@ -276,6 +336,15 @@ export function SmartBoardCanvas({
     e.preventDefault();
     const rect = inkCanvasRef.current.getBoundingClientRect();
     const pt = normalizePoint(e.clientX, e.clientY, rect);
+
+    if (interactionMode === 'lasso') {
+      const next = appendPointIfFarEnough(lassoPathRef.current, pt, 0.008);
+      if (next !== lassoPathRef.current) {
+        lassoPathRef.current = next;
+        setLassoDraftPath(next);
+      }
+      return;
+    }
 
     if (interactionMode === 'laser') {
       const now = Date.now();
@@ -319,6 +388,29 @@ export function SmartBoardCanvas({
       inkCanvasRef.current.releasePointerCapture(e.pointerId);
     }
 
+    if (interactionMode === 'lasso') {
+      const poly = lassoPathRef.current;
+      lassoPathRef.current = [];
+      setLassoDraftPath([]);
+      if (poly.length >= 3) {
+        const matchedStrokes = page.strokes.filter((s) => isStrokeSelectedByLasso(s, poly));
+        const matchedItems = page.items.filter((it) => isItemSelectedByLasso(it, poly));
+        const bounds = computeSelectionBounds(matchedStrokes, matchedItems);
+        if (bounds && (matchedStrokes.length > 0 || matchedItems.length > 0)) {
+          onLassoSelectionChange?.({
+            strokeIds: matchedStrokes.map((s) => s.id),
+            itemIds: matchedItems.map((it) => it.id),
+            bounds,
+          });
+        } else {
+          onLassoSelectionChange?.(null);
+        }
+      } else {
+        onLassoSelectionChange?.(null);
+      }
+      return;
+    }
+
     if (interactionMode === 'laser') {
       onLaserChange?.({ x: 0.5, y: 0.5, active: false, ts: Date.now() });
       return;
@@ -330,6 +422,130 @@ export function SmartBoardCanvas({
     if (finished && finished.points.length > 0) {
       onStrokesChange?.(upsertStroke(page.strokes, finished));
     }
+  };
+
+  const beginLassoTransform = (
+    mode: 'move' | 'nw' | 'ne' | 'sw' | 'se',
+    e: ReactPointerEvent<HTMLElement>,
+  ) => {
+    if (!interactive || !lassoSelection || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    lastLiveSyncRef.current = Date.now();
+    lassoDragRef.current = {
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      origBox: { ...lassoSelection.bounds },
+      origStrokes: page.strokes,
+      origItems: page.items,
+      strokeIds: new Set(lassoSelection.strokeIds),
+      itemIds: new Set(lassoSelection.itemIds),
+    };
+  };
+
+  const computeLassoTransformResult = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = lassoDragRef.current;
+    const board = boardRef.current;
+    if (!drag || !board) return null;
+    const rect = board.getBoundingClientRect();
+    const dx = (e.clientX - drag.startX) / Math.max(1, rect.width);
+    const dy = (e.clientY - drag.startY) / Math.max(1, rect.height);
+
+    if (drag.mode === 'move') {
+      return translateSelection(
+        drag.origStrokes,
+        drag.origItems,
+        drag.strokeIds,
+        drag.itemIds,
+        drag.origBox,
+        dx,
+        dy,
+      );
+    }
+
+    const { origBox, mode } = drag;
+    const minW = 0.04;
+    const minH = 0.04;
+    let nx = origBox.x;
+    let ny = origBox.y;
+    let nw = origBox.w;
+    let nh = origBox.h;
+
+    if (mode === 'se') {
+      nw = Math.max(minW, Math.min(1 - origBox.x, origBox.w + dx));
+      nh = Math.max(minH, Math.min(1 - origBox.y, origBox.h + dy));
+    } else if (mode === 'nw') {
+      const right = origBox.x + origBox.w;
+      const bottom = origBox.y + origBox.h;
+      nx = Math.max(0, Math.min(right - minW, origBox.x + dx));
+      ny = Math.max(0, Math.min(bottom - minH, origBox.y + dy));
+      nw = right - nx;
+      nh = bottom - ny;
+    } else if (mode === 'ne') {
+      const bottom = origBox.y + origBox.h;
+      nw = Math.max(minW, Math.min(1 - origBox.x, origBox.w + dx));
+      ny = Math.max(0, Math.min(bottom - minH, origBox.y + dy));
+      nh = bottom - ny;
+    } else if (mode === 'sw') {
+      const right = origBox.x + origBox.w;
+      nx = Math.max(0, Math.min(right - minW, origBox.x + dx));
+      nw = right - nx;
+      nh = Math.max(minH, Math.min(1 - origBox.y, origBox.h + dy));
+    }
+
+    return resizeSelection(
+      drag.origStrokes,
+      drag.origItems,
+      drag.strokeIds,
+      drag.itemIds,
+      origBox,
+      { x: nx, y: ny, w: nw, h: nh },
+    );
+  };
+
+  const moveLassoTransform = (e: ReactPointerEvent<HTMLElement>) => {
+    const res = computeLassoTransformResult(e);
+    if (!res) return;
+    e.preventDefault();
+    setLassoPreviewBox(res.bounds);
+    const now = Date.now();
+    if (now - lastLiveSyncRef.current >= 40) {
+      lastLiveSyncRef.current = now;
+      onTransformLassoSelection?.(res.strokes, res.items, res.bounds, false);
+    }
+  };
+
+  const endLassoTransform = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = lassoDragRef.current;
+    if (!drag) return;
+    const moved = Math.abs(e.clientX - drag.startX) >= 2 || Math.abs(e.clientY - drag.startY) >= 2;
+    const res = moved ? computeLassoTransformResult(e) : null;
+    const label = drag.mode === 'move' ? 'ย้ายพื้นที่ที่เลือก' : 'ปรับขนาดพื้นที่ที่เลือก';
+    lassoDragRef.current = null;
+    setLassoPreviewBox(null);
+    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    }
+    if (res) {
+      onTransformLassoSelection?.(res.strokes, res.items, res.bounds, true, label);
+    }
+  };
+
+  const handleBoardContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (!interactive || !onBoardContextMenu || !boardRef.current) return;
+    if (e.target instanceof Element && e.target.closest('input, textarea, select')) return;
+    e.preventDefault();
+    const rect = boardRef.current.getBoundingClientRect();
+    const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+    onBoardContextMenu({
+      kind: 'canvas',
+      clientX: e.clientX,
+      clientY: e.clientY,
+      nx,
+      ny,
+    });
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
@@ -352,7 +568,14 @@ export function SmartBoardCanvas({
 
   const inkCaptureActive =
     interactive &&
-    (interactionMode === 'draw' || interactionMode === 'text' || interactionMode === 'laser');
+    (interactionMode === 'draw' ||
+      interactionMode === 'text' ||
+      interactionMode === 'lasso' ||
+      interactionMode === 'laser');
+  const activeLassoBounds = lassoPreviewBox ?? lassoSelection?.bounds ?? null;
+  const lassoTotalCount = lassoSelection
+    ? lassoSelection.strokeIds.length + lassoSelection.itemIds.length
+    : 0;
   const showLaserDot = Boolean(laser?.active && Date.now() - laser.ts < 4000);
 
   return (
@@ -368,8 +591,10 @@ export function SmartBoardCanvas({
         onPointerDown={(e) => {
           if (interactive && interactionMode === 'select' && e.target === boardRef.current) {
             onSelectItem?.(null);
+            onLassoSelectionChange?.(null);
           }
         }}
+        onContextMenu={handleBoardContextMenu}
         style={{
           width: VIRTUAL_BOARD_W,
           height: VIRTUAL_BOARD_H,
@@ -419,6 +644,19 @@ export function SmartBoardCanvas({
                 onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
                 onSelect={(id) => onSelectItem?.(id)}
                 onDuplicate={isTextItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
+                onContextMenu={(id, ev) => {
+                  if (!onBoardContextMenu || !boardRef.current) return;
+                  const rect = boardRef.current.getBoundingClientRect();
+                  const [nx, ny] = normalizePoint(ev.clientX, ev.clientY, rect);
+                  onBoardContextMenu({
+                    kind: 'item',
+                    itemId: id,
+                    clientX: ev.clientX,
+                    clientY: ev.clientY,
+                    nx,
+                    ny,
+                  });
+                }}
                 onBringToFront={(id) => onBringItemToFront?.(id)}
                 onToggleLock={(id) => onToggleItemLock?.(id)}
                 onDelete={(id) => onDeleteItem?.(id)}
@@ -480,6 +718,113 @@ export function SmartBoardCanvas({
             : 'pointer-events-none'
         }`}
       />
+
+      {/* Live Lasso Polygon Preview (Controller Only) */}
+      {interactive && lassoDraftPath.length >= 2 && (
+        <svg
+          viewBox={`0 0 ${VIRTUAL_BOARD_W} ${VIRTUAL_BOARD_H}`}
+          className="pointer-events-none absolute inset-0 z-25 h-full w-full"
+        >
+          <polygon
+            points={lassoDraftPath
+              .map(([px, py]) => `${px * VIRTUAL_BOARD_W},${py * VIRTUAL_BOARD_H}`)
+              .join(' ')}
+            fill="rgba(34, 211, 238, 0.14)"
+            stroke="#22d3ee"
+            strokeWidth={3}
+            strokeDasharray="8 6"
+          />
+        </svg>
+      )}
+
+      {/* Interactive Lasso Selection Manipulation Box (Move / Resize / Duplicate / Delete — Controller Only) */}
+      {interactive && activeLassoBounds && lassoTotalCount > 0 && (
+        <div
+          onPointerDown={(e) => beginLassoTransform('move', e)}
+          onPointerMove={moveLassoTransform}
+          onPointerUp={endLassoTransform}
+          onPointerCancel={endLassoTransform}
+          onContextMenu={(e) => {
+            if (!onBoardContextMenu || !boardRef.current) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = boardRef.current.getBoundingClientRect();
+            const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+            onBoardContextMenu({
+              kind: 'lasso',
+              clientX: e.clientX,
+              clientY: e.clientY,
+              nx,
+              ny,
+            });
+          }}
+          style={{
+            left: `${activeLassoBounds.x * 100}%`,
+            top: `${activeLassoBounds.y * 100}%`,
+            width: `${activeLassoBounds.w * 100}%`,
+            height: `${activeLassoBounds.h * 100}%`,
+          }}
+          className="pointer-events-auto absolute z-[28] cursor-move rounded-xl border-2 border-dashed border-cyan-400 bg-cyan-500/10 touch-none"
+        >
+          {/* Floating Lasso Quick Action Pill */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`absolute left-0 flex items-center gap-1 rounded-xl border border-cyan-400/50 bg-slate-950/95 px-2 py-1 text-[11px] font-bold text-slate-100 shadow-xl backdrop-blur ${
+              activeLassoBounds.y < 0.08 ? '-bottom-9' : '-top-9'
+            }`}
+          >
+            <span className="text-cyan-300">เลือก {lassoTotalCount} รายการ</span>
+            {onDuplicateLassoSelection && (
+              <button
+                type="button"
+                onClick={onDuplicateLassoSelection}
+                title="ทำซ้ำพื้นที่ที่เลือก"
+                className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/20 px-1.5 py-0.5 text-cyan-200 hover:bg-cyan-500/35"
+              >
+                <CopyPlus className="h-3 w-3" /> คัดลอก
+              </button>
+            )}
+            {onDeleteLassoSelection && (
+              <button
+                type="button"
+                onClick={onDeleteLassoSelection}
+                title="ลบพื้นที่ที่เลือก (Del)"
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-1.5 py-0.5 text-rose-200 hover:bg-rose-500/35"
+              >
+                <Trash2 className="h-3 w-3" /> ลบ
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onLassoSelectionChange?.(null)}
+              title="ยกเลิกการเลือก"
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+
+          {/* 4 Corner Resize Handles */}
+          {(
+            [
+              { corner: 'nw', cls: '-left-1.5 -top-1.5 cursor-nwse-resize' },
+              { corner: 'ne', cls: '-right-1.5 -top-1.5 cursor-nesw-resize' },
+              { corner: 'sw', cls: '-left-1.5 -bottom-1.5 cursor-nesw-resize' },
+              { corner: 'se', cls: '-right-1.5 -bottom-1.5 cursor-nwse-resize' },
+            ] as const
+          ).map(({ corner, cls }) => (
+            <div
+              key={corner}
+              onPointerDown={(e) => beginLassoTransform(corner, e)}
+              onPointerMove={moveLassoTransform}
+              onPointerUp={endLassoTransform}
+              onPointerCancel={endLassoTransform}
+              title="ลากเพื่อย่อ/ขยายพื้นที่ที่เลือก"
+              className={`absolute h-3.5 w-3.5 rounded-full border-2 border-white bg-cyan-400 shadow touch-none ${cls}`}
+            />
+          ))}
+        </div>
+      )}
 
       {showLaserDot && laser && (
         <div

@@ -22,6 +22,7 @@ import {
   Highlighter,
   Image as ImageIcon,
   Italic,
+  Lasso,
   Layers,
   Link2,
   Lock,
@@ -56,6 +57,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BoardBackgroundPopover } from '../components/BoardBackgroundPopover';
+import { BoardContextMenu, type BoardContextMenuTarget } from '../components/BoardContextMenu';
 import { BoardSettingsModal } from '../components/BoardSettingsModal';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
@@ -70,6 +72,12 @@ import { useLessonRecorder } from '../hooks/useLessonRecorder';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import { downloadBoardProject, parseBoardProject } from '../lib/boardStorage';
+import {
+  deleteSelection,
+  duplicateSelection,
+  type LassoSelectionState,
+  type NormalizedBox,
+} from '../lib/lassoEngine';
 import {
   createCanvasItem,
   createDefaultCanvasBoard,
@@ -185,6 +193,18 @@ export function ControllerPage() {
   const [activeWidth, setActiveWidth] = useState<number>(4);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [autoFocusTextItemId, setAutoFocusTextItemId] = useState<string | null>(null);
+  const [lassoSelection, setLassoSelection] = useState<LassoSelectionState | null>(null);
+  const [contextMenu, setContextMenu] = useState<BoardContextMenuTarget | null>(null);
+  const [clipboard, setClipboard] = useState<
+    | { kind: 'item'; item: CanvasItem }
+    | {
+        kind: 'lasso';
+        strokes: WhiteboardStroke[];
+        items: CanvasItem[];
+        bounds: NormalizedBox;
+      }
+    | null
+  >(null);
   const [textDefaults, setTextDefaults] = useState<Omit<TextBoxData, 'text'>>({
     fontSize: 32,
     fontFamily: 'sans',
@@ -235,6 +255,7 @@ export function ControllerPage() {
   activePresenterSidRef.current = activePresenterSid;
   const slideDecksRef = useRef(slideDecks);
   slideDecksRef.current = slideDecks;
+  const preDragUndoStageRef = useRef<ControllerUndoSnapshot | null>(null);
   const processedPresenterCmdRef = useRef<string>('');
   const lastSoundStreamRef = useRef<number>(0);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -723,35 +744,276 @@ export function ControllerPage() {
     updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มข้อความบนกระดาน');
     setSelectedItemId(item.id);
     setAutoFocusTextItemId(item.id);
+    setLassoSelection(null);
     setInteractionMode('select');
   };
 
-  const handleDuplicateTextItem = (id: string) => {
+  const handleDuplicateItem = (id: string) => {
     const currPage =
       boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
-    const src = currPage.items.find((it) => it.id === id && it.data.kind === 'text');
-    if (!src || src.data.kind !== 'text') return;
+    const src = currPage.items.find((it) => it.id === id);
+    if (!src) return;
 
     const nextX =
       src.x + 0.03 + src.w <= 0.99 ? src.x + 0.03 : Math.max(0.02, src.x - 0.03);
     const nextY =
       src.y + 0.05 + src.h <= 0.98 ? src.y + 0.05 : Math.max(0.04, src.y - 0.05);
     const maxZ = currPage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
-    const cloned = createCanvasItem('text', {
+    const cloned = createCanvasItem(src.type, {
       x: nextX,
       y: nextY,
       w: src.w,
       h: src.h,
       zIndex: maxZ + 1,
       locked: false,
-      data: {
-        kind: 'text',
-        data: { ...src.data.data },
-      },
+      data: structuredClone(src.data),
     });
-    updateActivePage((p) => ({ ...p, items: [...p.items, cloned] }), 'คัดลอกกล่องข้อความ');
+    const srcDeck = slideDecksRef.current[src.id];
+    if (srcDeck) {
+      setSlideDecks((prev) => ({ ...prev, [cloned.id]: srcDeck }));
+    }
+    updateActivePage(
+      (p) => ({ ...p, items: [...p.items, cloned] }),
+      src.type === 'text' ? 'คัดลอกกล่องข้อความ' : 'ทำซ้ำวัตถุบนกระดาน',
+    );
     setSelectedItemId(cloned.id);
-    setAutoFocusTextItemId(cloned.id);
+    if (cloned.type === 'text') {
+      setAutoFocusTextItemId(cloned.id);
+    } else {
+      setAutoFocusTextItemId(null);
+    }
+    setInteractionMode('select');
+  };
+
+  const handleBringItemToFront = (id: string) => {
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? boardRef.current.pages[0];
+    const target = currPage?.items.find((it) => it.id === id);
+    if (!currPage || !target) return;
+    const alreadyTop = currPage.items.every((it) => it.id === id || target.zIndex > it.zIndex);
+    if (alreadyTop) return;
+    updateActivePage((p) => {
+      const maxZ = p.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+      return {
+        ...p,
+        items: p.items.map((it) => (it.id === id ? { ...it, zIndex: maxZ + 1 } : it)),
+      };
+    });
+  };
+
+  const handleSendItemToBack = (id: string) => {
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? boardRef.current.pages[0];
+    const target = currPage?.items.find((it) => it.id === id);
+    if (!currPage || !target) return;
+    const alreadyBottom = currPage.items.every((it) => it.id === id || target.zIndex < it.zIndex);
+    if (alreadyBottom) return;
+    updateActivePage((p) => {
+      const minZ = p.items.reduce((m, it) => Math.min(m, it.zIndex), 10);
+      if (minZ > 1) {
+        return {
+          ...p,
+          items: p.items.map((it) => (it.id === id ? { ...it, zIndex: minZ - 1 } : it)),
+        };
+      }
+      return {
+        ...p,
+        items: p.items.map((it) => (it.id === id ? { ...it, zIndex: 1 } : { ...it, zIndex: it.zIndex + 1 })),
+      };
+    });
+  };
+
+  const handleCopyItem = (id: string) => {
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
+    const src = currPage.items.find((it) => it.id === id);
+    if (!src) return;
+    setClipboard({ kind: 'item', item: structuredClone(src) });
+    setStatusBanner('คัดลอกวัตถุไว้แล้ว (กด Ctrl+V หรือคลิกขวาเพื่อวาง)');
+    window.setTimeout(() => setStatusBanner(null), 1800);
+  };
+
+  const handleCopyLasso = () => {
+    if (!lassoSelection) return;
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
+    const strokeIds = new Set(lassoSelection.strokeIds);
+    const itemIds = new Set(lassoSelection.itemIds);
+    const strokes = currPage.strokes.filter((s) => strokeIds.has(s.id)).map((s) => structuredClone(s));
+    const items = currPage.items.filter((it) => itemIds.has(it.id)).map((it) => structuredClone(it));
+    if (strokes.length === 0 && items.length === 0) return;
+    setClipboard({
+      kind: 'lasso',
+      strokes,
+      items,
+      bounds: { ...lassoSelection.bounds },
+    });
+    setStatusBanner(`คัดลอก ${strokes.length + items.length} รายการไว้แล้ว`);
+    window.setTimeout(() => setStatusBanner(null), 1800);
+  };
+
+  const handlePasteAt = (nx?: number, ny?: number) => {
+    if (!clipboard) return;
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
+    const maxZ = currPage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+
+    if (clipboard.kind === 'item') {
+      const src = clipboard.item;
+      const px =
+        nx !== undefined
+          ? Math.max(0.02, Math.min(1 - src.w, nx))
+          : src.x + 0.04 + src.w <= 0.99
+            ? src.x + 0.04
+            : Math.max(0.02, src.x - 0.04);
+      const py =
+        ny !== undefined
+          ? Math.max(0.04, Math.min(1 - src.h, ny))
+          : src.y + 0.05 + src.h <= 0.98
+            ? src.y + 0.05
+            : Math.max(0.04, src.y - 0.05);
+      const cloned = createCanvasItem(src.type, {
+        x: px,
+        y: py,
+        w: src.w,
+        h: src.h,
+        zIndex: maxZ + 1,
+        locked: false,
+        data: structuredClone(src.data),
+      });
+      const srcDeck = slideDecksRef.current[src.id];
+      if (srcDeck) {
+        setSlideDecks((prev) => ({ ...prev, [cloned.id]: srcDeck }));
+      }
+      updateActivePage((p) => ({ ...p, items: [...p.items, cloned] }), 'วางวัตถุบนกระดาน');
+      setSelectedItemId(cloned.id);
+      setLassoSelection(null);
+      if (cloned.type === 'text') setAutoFocusTextItemId(cloned.id);
+      setInteractionMode('select');
+      return;
+    }
+
+    const strokeIdSet = new Set(clipboard.strokes.map((s) => s.id));
+    const itemIdSet = new Set(clipboard.items.map((it) => it.id));
+    const res = duplicateSelection(
+      clipboard.strokes,
+      clipboard.items,
+      strokeIdSet,
+      itemIdSet,
+      clipboard.bounds,
+      maxZ,
+      nx !== undefined && ny !== undefined ? { x: nx, y: ny } : undefined,
+    );
+    const addedStrokes = res.nextStrokes.slice(clipboard.strokes.length);
+    const addedItems = res.nextItems.slice(clipboard.items.length);
+    for (const pair of res.clonedSourceMap) {
+      const deck = slideDecksRef.current[pair.sourceId];
+      if (deck) {
+        setSlideDecks((prev) => ({ ...prev, [pair.cloneId]: deck }));
+      }
+    }
+    updateActivePage(
+      (p) => ({
+        ...p,
+        strokes: [...p.strokes, ...addedStrokes],
+        items: [...p.items, ...addedItems],
+      }),
+      'วางพื้นที่ที่เลือก',
+    );
+    setLassoSelection(res.newSelection);
+    setSelectedItemId(null);
+    setAutoFocusTextItemId(null);
+  };
+
+  const handleDeleteLassoSelection = () => {
+    if (!lassoSelection) return;
+    const strokeIds = new Set(lassoSelection.strokeIds);
+    const itemIds = new Set(lassoSelection.itemIds);
+    updateActivePage((p) => {
+      const next = deleteSelection(p.strokes, p.items, strokeIds, itemIds);
+      return { ...p, strokes: next.strokes, items: next.items };
+    }, 'ลบพื้นที่ที่เลือก');
+    setLassoSelection(null);
+    if (selectedItemId && itemIds.has(selectedItemId)) {
+      setSelectedItemId(null);
+      setAutoFocusTextItemId(null);
+    }
+  };
+
+  const handleDuplicateLassoSelection = () => {
+    if (!lassoSelection) return;
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
+    const maxZ = currPage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const strokeIds = new Set(lassoSelection.strokeIds);
+    const itemIds = new Set(lassoSelection.itemIds);
+    const res = duplicateSelection(
+      currPage.strokes,
+      currPage.items,
+      strokeIds,
+      itemIds,
+      lassoSelection.bounds,
+      maxZ,
+    );
+    for (const pair of res.clonedSourceMap) {
+      const deck = slideDecksRef.current[pair.sourceId];
+      if (deck) {
+        setSlideDecks((prev) => ({ ...prev, [pair.cloneId]: deck }));
+      }
+    }
+    updateActivePage(
+      (p) => ({ ...p, strokes: res.nextStrokes, items: res.nextItems }),
+      'ทำซ้ำพื้นที่ที่เลือก',
+    );
+    setLassoSelection(res.newSelection);
+  };
+
+  const handleTransformLassoSelection = (
+    nextStrokes: WhiteboardStroke[],
+    nextItems: CanvasItem[],
+    nextBounds: NormalizedBox,
+    commitUndo: boolean,
+    label?: string,
+  ) => {
+    // Capture true pre-drag stage once BEFORE live throttled syncs mutate session.stage
+    if (!commitUndo && !preDragUndoStageRef.current && session) {
+      preDragUndoStageRef.current = {
+        stage: structuredClone(session.stage),
+        isLocked: session.isLocked,
+        label: 'ปรับแต่งพื้นที่ที่เลือก',
+        timestamp: Date.now(),
+      };
+    }
+
+    setLassoSelection((prev) => (prev ? { ...prev, bounds: nextBounds } : null));
+
+    if (commitUndo && label && session) {
+      const snap = preDragUndoStageRef.current ?? {
+        stage: structuredClone(session.stage),
+        isLocked: session.isLocked,
+        label,
+        timestamp: Date.now(),
+      };
+      preDragUndoStageRef.current = null;
+      setUndoStack((prev) => pushUndo(prev, { ...snap, label }));
+      updateActivePage((p) => ({ ...p, strokes: nextStrokes, items: nextItems }));
+      return;
+    }
+
+    if (commitUndo) {
+      preDragUndoStageRef.current = null;
+    }
+    updateActivePage((p) => ({ ...p, strokes: nextStrokes, items: nextItems }));
+  };
+
+  const handlePlaceNoteAt = (nx: number, ny: number) => {
+    const x = Math.max(0.02, Math.min(0.56, nx));
+    const y = Math.max(0.04, Math.min(0.62, ny));
+    const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const item = createCanvasItem('note', { x, y, zIndex: maxZ + 1 });
+    updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มโน้ตบนกระดาน');
+    setSelectedItemId(item.id);
+    setLassoSelection(null);
     setInteractionMode('select');
   };
 
@@ -1127,6 +1389,7 @@ export function ControllerPage() {
     const { snapshot, remaining } = popUndo(undoStack);
     if (!snapshot || !session) return;
     setUndoStack(remaining);
+    setLassoSelection(null);
     const restoredStage =
       snapshot.stage.payload.kind === 'canvas'
         ? {
@@ -1250,6 +1513,90 @@ export function ControllerPage() {
     }
   };
 
+  const shortcutHandlersRef = useRef({
+    onDelete: () => {},
+    onEscape: () => {},
+    onCopy: () => {},
+    onPaste: () => {},
+    onDuplicate: () => {},
+    onUndo: () => {},
+  });
+  shortcutHandlersRef.current = {
+    onDelete: () => {
+      if (lassoSelection) {
+        handleDeleteLassoSelection();
+      } else if (selectedItemId) {
+        setSelectedItemId(null);
+        setAutoFocusTextItemId(null);
+        updateActivePage(
+          (p) => ({ ...p, items: p.items.filter((it) => it.id !== selectedItemId) }),
+          'ลบวัตถุบนกระดาน',
+        );
+      }
+    },
+    onEscape: () => {
+      if (contextMenu) {
+        setContextMenu(null);
+        return;
+      }
+      setLassoSelection(null);
+      setSelectedItemId(null);
+      setAutoFocusTextItemId(null);
+    },
+    onCopy: () => {
+      if (lassoSelection) handleCopyLasso();
+      else if (selectedItemId) handleCopyItem(selectedItemId);
+    },
+    onPaste: () => {
+      if (clipboard) handlePasteAt();
+    },
+    onDuplicate: () => {
+      if (lassoSelection) handleDuplicateLassoSelection();
+      else if (selectedItemId) handleDuplicateItem(selectedItemId);
+    },
+    onUndo: () => {
+      if (undoStack.length > 0) void handleUndo();
+    },
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof Element &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        if (e.key === 'Escape') {
+          setContextMenu(null);
+        }
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        shortcutHandlersRef.current.onDelete();
+        return;
+      }
+      if (e.key === 'Escape') {
+        shortcutHandlersRef.current.onEscape();
+        return;
+      }
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      if (k === 'c') {
+        shortcutHandlersRef.current.onCopy();
+      } else if (k === 'v') {
+        shortcutHandlersRef.current.onPaste();
+      } else if (k === 'd') {
+        e.preventDefault();
+        shortcutHandlersRef.current.onDuplicate();
+      } else if (k === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        shortcutHandlersRef.current.onUndo();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
   const joinUrl = buildStudentJoinUrl(pin);
   const stageUrl = buildStageUrl(pin);
   const stageModeLabel =
@@ -1372,12 +1719,14 @@ export function ControllerPage() {
           <button
             type="button"
             disabled={board.activePageIndex <= 0}
-            onClick={() =>
+            onClick={() => {
+              setLassoSelection(null);
+              setSelectedItemId(null);
               void commitBoard({
                 ...boardRef.current,
                 activePageIndex: Math.max(0, boardRef.current.activePageIndex - 1),
-              })
-            }
+              });
+            }}
             className="rounded p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
@@ -1389,15 +1738,17 @@ export function ControllerPage() {
           <button
             type="button"
             disabled={board.activePageIndex >= board.pages.length - 1}
-            onClick={() =>
+            onClick={() => {
+              setLassoSelection(null);
+              setSelectedItemId(null);
               void commitBoard({
                 ...boardRef.current,
                 activePageIndex: Math.min(
                   boardRef.current.pages.length - 1,
                   boardRef.current.activePageIndex + 1,
                 ),
-              })
-            }
+              });
+            }}
             className="rounded p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -1411,6 +1762,8 @@ export function ControllerPage() {
                 newPage.backgroundColor = activePage.backgroundColor;
               }
               const nextPages = [...curr.pages, newPage];
+              setLassoSelection(null);
+              setSelectedItemId(null);
               void commitBoard(
                 { ...curr, pages: nextPages, activePageIndex: nextPages.length - 1 },
                 'เพิ่มหน้ากระดาน',
@@ -1427,6 +1780,8 @@ export function ControllerPage() {
               onClick={() => {
                 const curr = boardRef.current;
                 const nextPages = curr.pages.filter((_, i) => i !== curr.activePageIndex);
+                setLassoSelection(null);
+                setSelectedItemId(null);
                 void commitBoard(
                   {
                     ...curr,
@@ -1735,12 +2090,19 @@ export function ControllerPage() {
                 canvasElementRef={inkCanvasRef}
                 onSelectItem={(id) => {
                   setSelectedItemId(id);
+                  if (id) setLassoSelection(null);
                   if (id !== autoFocusTextItemId) {
                     setAutoFocusTextItemId(null);
                   }
                 }}
                 onPlaceText={handlePlaceText}
-                onDuplicateItem={handleDuplicateTextItem}
+                onDuplicateItem={handleDuplicateItem}
+                lassoSelection={lassoSelection}
+                onLassoSelectionChange={setLassoSelection}
+                onTransformLassoSelection={handleTransformLassoSelection}
+                onDeleteLassoSelection={handleDeleteLassoSelection}
+                onDuplicateLassoSelection={handleDuplicateLassoSelection}
+                onBoardContextMenu={setContextMenu}
                 onStrokesChange={(nextStrokes: WhiteboardStroke[]) =>
                   updateActivePage((p) => ({ ...p, strokes: nextStrokes }))
                 }
@@ -1762,24 +2124,7 @@ export function ControllerPage() {
                     items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)),
                   }))
                 }
-                onBringItemToFront={(id) => {
-                  const currPage =
-                    boardRef.current.pages[boardRef.current.activePageIndex] ??
-                    boardRef.current.pages[0];
-                  const target = currPage?.items.find((it) => it.id === id);
-                  if (!currPage || !target) return;
-                  const alreadyTop = currPage.items.every(
-                    (it) => it.id === id || target.zIndex > it.zIndex,
-                  );
-                  if (alreadyTop) return;
-                  updateActivePage((p) => {
-                    const maxZ = p.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
-                    return {
-                      ...p,
-                      items: p.items.map((it) => (it.id === id ? { ...it, zIndex: maxZ + 1 } : it)),
-                    };
-                  });
-                }}
+                onBringItemToFront={handleBringItemToFront}
                 onToggleItemLock={(id) =>
                   updateActivePage((p) => ({
                     ...p,
@@ -1998,7 +2343,7 @@ export function ControllerPage() {
                     {selectedTextItem && (
                       <button
                         type="button"
-                        onClick={() => handleDuplicateTextItem(selectedTextItem.id)}
+                        onClick={() => handleDuplicateItem(selectedTextItem.id)}
                         title="คัดลอกกล่องข้อความเพิ่ม (+)"
                         className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
                       >
@@ -2028,7 +2373,10 @@ export function ControllerPage() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setInteractionMode('select')}
+                onClick={() => {
+                  setLassoSelection(null);
+                  setInteractionMode('select');
+                }}
                 className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
                   interactionMode === 'select'
                     ? 'bg-cyan-500 text-slate-950'
@@ -2042,6 +2390,23 @@ export function ControllerPage() {
                 onClick={() => {
                   setSelectedItemId(null);
                   setAutoFocusTextItemId(null);
+                  setInteractionMode('lasso');
+                }}
+                title="วงพื้นที่เพื่อเลือกย้าย ย่อ/ขยาย คัดลอก หรือลบ (Lasso)"
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                  interactionMode === 'lasso'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Lasso className="h-3.5 w-3.5" /> Lasso
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setAutoFocusTextItemId(null);
+                  setLassoSelection(null);
                   setInteractionMode('draw');
                 }}
                 className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
@@ -2057,6 +2422,7 @@ export function ControllerPage() {
                 onClick={() => {
                   setSelectedItemId(null);
                   setAutoFocusTextItemId(null);
+                  setLassoSelection(null);
                   setInteractionMode('laser');
                 }}
                 className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
@@ -2088,6 +2454,7 @@ export function ControllerPage() {
                   onClick={() => {
                     setSelectedItemId(null);
                     setAutoFocusTextItemId(null);
+                    setLassoSelection(null);
                     setActiveTool(id);
                     setInteractionMode('draw');
                   }}
@@ -2107,6 +2474,7 @@ export function ControllerPage() {
                 onClick={() => {
                   setSelectedItemId(null);
                   setAutoFocusTextItemId(null);
+                  setLassoSelection(null);
                   setInteractionMode('text');
                 }}
                 title="พิมพ์ตัวอักษร (T)"
@@ -2136,7 +2504,10 @@ export function ControllerPage() {
               <button
                 type="button"
                 disabled={activePage.strokes.length === 0}
-                onClick={() => updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก')}
+                onClick={() => {
+                  setLassoSelection(null);
+                  updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก');
+                }}
                 className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-35"
                 title="ล้างลายเส้นทั้งหน้า"
               >
@@ -2397,6 +2768,89 @@ export function ControllerPage() {
           onClose={() => setShowSettingsModal(false)}
         />
       )}
+
+      <BoardContextMenu
+        target={contextMenu}
+        item={
+          contextMenu?.kind === 'item'
+            ? activePage.items.find((it) => it.id === contextMenu.itemId) ?? null
+            : null
+        }
+        lassoCount={
+          lassoSelection
+            ? lassoSelection.strokeIds.length + lassoSelection.itemIds.length
+            : 0
+        }
+        hasClipboard={Boolean(clipboard)}
+        canUndo={undoStack.length > 0}
+        hasStrokes={activePage.strokes.length > 0}
+        shadeEnabled={Boolean(activePage.shade?.enabled)}
+        onClose={() => setContextMenu(null)}
+        onCopyItem={handleCopyItem}
+        onDuplicateItem={handleDuplicateItem}
+        onBringToFront={handleBringItemToFront}
+        onSendToBack={handleSendItemToBack}
+        onToggleLock={(id) =>
+          updateActivePage((p) => ({
+            ...p,
+            items: p.items.map((it) => (it.id === id ? { ...it, locked: !it.locked } : it)),
+          }))
+        }
+        onDeleteItem={(id) => {
+          if (selectedItemId === id) {
+            setSelectedItemId(null);
+            setAutoFocusTextItemId(null);
+          }
+          updateActivePage(
+            (p) => ({ ...p, items: p.items.filter((it) => it.id !== id) }),
+            'ลบวัตถุบนกระดาน',
+          );
+        }}
+        onCopyLasso={handleCopyLasso}
+        onDuplicateLasso={handleDuplicateLassoSelection}
+        onDeleteLasso={handleDeleteLassoSelection}
+        onClearLasso={() => setLassoSelection(null)}
+        onPasteAt={(nx, ny) => handlePasteAt(nx, ny)}
+        onAddTextAt={(nx, ny) => handlePlaceText(nx, ny)}
+        onAddNoteAt={(nx, ny) => handlePlaceNoteAt(nx, ny)}
+        onActivateLasso={() => {
+          setSelectedItemId(null);
+          setAutoFocusTextItemId(null);
+          setInteractionMode('lasso');
+        }}
+        onUndo={() => void handleUndo()}
+        onClearInk={() => {
+          setLassoSelection(null);
+          updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก');
+        }}
+        onAddPage={() => {
+          const curr = boardRef.current;
+          const newPage = createEmptyCanvasPage(curr.pages.length, activePage.background);
+          if (activePage.backgroundColor) {
+            newPage.backgroundColor = activePage.backgroundColor;
+          }
+          const nextPages = [...curr.pages, newPage];
+          setLassoSelection(null);
+          setSelectedItemId(null);
+          void commitBoard(
+            { ...curr, pages: nextPages, activePageIndex: nextPages.length - 1 },
+            'เพิ่มหน้ากระดาน',
+          );
+        }}
+        onToggleShade={() =>
+          updateActivePage(
+            (p) => ({
+              ...p,
+              shade: {
+                enabled: !p.shade?.enabled,
+                heightRatio: p.shade?.heightRatio ?? 0.55,
+              },
+            }),
+            'สลับม่านบังเฉลย',
+          )
+        }
+        onExportPng={() => void exportBoardPageToPng(activePage)}
+      />
     </div>
   );
 }

@@ -22,6 +22,16 @@ import {
   sanitizeTextBoxData,
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
+import {
+  computeSelectionBounds,
+  deleteSelection,
+  duplicateSelection,
+  isItemSelectedByLasso,
+  isStrokeSelectedByLasso,
+  pointInPolygon,
+  resizeSelection,
+  translateSelection,
+} from '../lib/lassoEngine';
 import { isSafeExternalResourceUrl, parseMediaUrl } from '../lib/mediaParser';
 import {
   computeTimerDisplay,
@@ -42,7 +52,7 @@ import {
   createLocalStageSync,
   createLocalStudentSync,
 } from '../services/sync/localSyncAdapter';
-import type { ResponseDoc } from '../types';
+import type { ResponseDoc, WhiteboardStroke } from '../types';
 
 const WsCtor = WebSocket as unknown as WebSocketCtor;
 
@@ -690,5 +700,130 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(pub.payload.data.pages[0].backgroundImage).toBe(safeImg);
     expect(pub.payload.data.pages[1].backgroundColor).toBeUndefined();
     expect(pub.payload.data.pages[1].backgroundImage).toBeUndefined();
+  });
+
+  it('selects, translates, resizes, duplicates, and deletes strokes + items via Lasso engine safely', () => {
+    const poly: Array<[number, number]> = [
+      [0.1, 0.1],
+      [0.5, 0.1],
+      [0.5, 0.5],
+      [0.1, 0.5],
+    ];
+    expect(pointInPolygon([0.25, 0.25], poly)).toBe(true);
+    expect(pointInPolygon([0.8, 0.8], poly)).toBe(false);
+
+    const strokeIn: WhiteboardStroke = {
+      id: 'st-in',
+      tool: 'pen',
+      color: '#22d3ee',
+      width: 4,
+      points: [
+        [0.2, 0.2],
+        [0.3, 0.3],
+      ],
+    };
+    const strokeOut: WhiteboardStroke = {
+      id: 'st-out',
+      tool: 'pen',
+      color: '#facc15',
+      width: 4,
+      points: [
+        [0.8, 0.8],
+        [0.9, 0.9],
+      ],
+    };
+    expect(isStrokeSelectedByLasso(strokeIn, poly)).toBe(true);
+    expect(isStrokeSelectedByLasso(strokeOut, poly)).toBe(false);
+
+    const textIn = createCanvasItem('text', {
+      x: 0.2,
+      y: 0.2,
+      w: 0.2,
+      h: 0.1,
+      data: {
+        kind: 'text',
+        data: {
+          text: 'Lasso',
+          fontSize: 32,
+          fontFamily: 'sans',
+          color: '#ffffff',
+          bold: false,
+          italic: false,
+          underline: false,
+          align: 'left',
+          bgStyle: 'none',
+        },
+      },
+    });
+    const lockedIn = createCanvasItem('note', {
+      x: 0.2,
+      y: 0.2,
+      w: 0.2,
+      h: 0.2,
+      locked: true,
+    });
+    expect(isItemSelectedByLasso(textIn, poly)).toBe(true);
+    expect(isItemSelectedByLasso(lockedIn, poly)).toBe(false);
+
+    const bounds = computeSelectionBounds([strokeIn], [textIn])!;
+    expect(bounds.x).toBeCloseTo(0.2, 5);
+    expect(bounds.y).toBeCloseTo(0.2, 5);
+    expect(bounds.w).toBeCloseTo(0.2, 5);
+    expect(bounds.h).toBeCloseTo(0.1, 5);
+
+    // Translate rigidly with wall clamping
+    const moved = translateSelection(
+      [strokeIn, strokeOut],
+      [textIn, lockedIn],
+      new Set(['st-in']),
+      new Set([textIn.id]),
+      bounds,
+      2,
+      0.1,
+    );
+    expect(moved.bounds.x).toBeCloseTo(0.8, 5);
+    expect(moved.bounds.y).toBeCloseTo(0.3, 5);
+    expect(moved.strokes[0].points[0][0]).toBeCloseTo(0.8, 5);
+    expect(moved.strokes[1].points[0]).toEqual([0.8, 0.8]); // unselected unchanged
+    expect(moved.items[0].x).toBeCloseTo(0.8, 5);
+
+    // Resize 2x scales stroke points, width, item size, and text fontSize (clamped <= 96)
+    const resized = resizeSelection(
+      [strokeIn],
+      [textIn],
+      new Set(['st-in']),
+      new Set([textIn.id]),
+      bounds,
+      { x: 0.2, y: 0.2, w: 0.4, h: 0.2 },
+    );
+    expect(resized.strokes[0].width).toBe(8);
+    expect(resized.strokes[0].points[1][0]).toBeCloseTo(0.4, 5);
+    expect(resized.strokes[0].points[1][1]).toBeCloseTo(0.4, 5);
+    expect(resized.items[0].w).toBeCloseTo(0.4, 5);
+    expect(resized.items[0].data.kind === 'text' && resized.items[0].data.data.fontSize).toBe(64);
+
+    // Duplicate generates fresh IDs & shifts selection
+    const dup = duplicateSelection(
+      [strokeIn],
+      [textIn],
+      new Set(['st-in']),
+      new Set([textIn.id]),
+      bounds,
+      12,
+    );
+    expect(dup.nextStrokes).toHaveLength(2);
+    expect(dup.nextItems).toHaveLength(2);
+    expect(dup.newSelection.strokeIds[0]).not.toBe('st-in');
+    expect(dup.newSelection.itemIds[0]).not.toBe(textIn.id);
+
+    // Delete removes only selected items/strokes
+    const deleted = deleteSelection(
+      [strokeIn, strokeOut],
+      [textIn, lockedIn],
+      new Set(['st-in']),
+      new Set([textIn.id]),
+    );
+    expect(deleted.strokes.map((s) => s.id)).toEqual(['st-out']);
+    expect(deleted.items.map((it) => it.id)).toEqual([lockedIn.id]);
   });
 });

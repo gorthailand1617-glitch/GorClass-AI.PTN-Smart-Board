@@ -1,6 +1,7 @@
 import {
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type WheelEvent as ReactWheelEvent,
@@ -31,6 +32,7 @@ interface CanvasItemFrameProps {
   onChangeViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onSelect?: (id: string) => void;
   onDuplicate?: (id: string) => void;
+  onContextMenu?: (id: string, e: ReactMouseEvent<HTMLDivElement>) => void;
   onBringToFront: (id: string) => void;
   onToggleLock: (id: string) => void;
   onDelete: (id: string) => void;
@@ -56,6 +58,7 @@ export function CanvasItemFrame({
   onChangeViewport,
   onSelect,
   onDuplicate,
+  onContextMenu,
   onBringToFront,
   onToggleLock,
   onDelete,
@@ -235,6 +238,14 @@ export function CanvasItemFrame({
           onSelect?.(item.id);
           onBringToFront(item.id);
         }
+      }}
+      onContextMenu={(e) => {
+        if (!interactive || !onContextMenu) return;
+        if (e.target instanceof Element && e.target.closest('input, textarea, select')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onSelect?.(item.id);
+        onContextMenu(item.id, e);
       }}
       onWheel={handleWheelZoom}
       style={{
