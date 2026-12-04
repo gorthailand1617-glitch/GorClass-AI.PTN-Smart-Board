@@ -18,6 +18,7 @@ import {
   type LassoSelectionState,
   type NormalizedBox,
 } from '../lib/lassoEngine';
+import { isDarkHexColor, sanitizeHexColor } from '../lib/canvasHelpers';
 import { isSafeMediaImageSrc } from '../lib/mediaParser';
 import {
   appendPointIfFarEnough,
@@ -105,6 +106,14 @@ interface SmartBoardCanvasProps {
   onClearActivityResponses?: (actId: string, sid?: string) => void;
   onAwardPoint?: (sid: string, delta: number) => void;
   onDropTool?: (type: CanvasItemType, nx: number, ny: number) => void;
+  onDropExternal?: (payload: {
+    html: string;
+    uriList: string;
+    text: string;
+    files: File[];
+    nx: number;
+    ny: number;
+  }) => void;
   canvasElementRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   boardContainerRef?: React.MutableRefObject<HTMLDivElement | null>;
 }
@@ -152,6 +161,7 @@ export function SmartBoardCanvas({
   onClearActivityResponses,
   onAwardPoint,
   onDropTool,
+  onDropExternal,
   canvasElementRef,
   boardContainerRef,
 }: SmartBoardCanvasProps) {
@@ -160,6 +170,7 @@ export function SmartBoardCanvas({
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [mirrorScale, setMirrorScale] = useState<number>(1);
+  const [isExternalDragOver, setIsExternalDragOver] = useState(false);
 
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
   const [lassoDraftPath, setLassoDraftPath] = useState<Array<[number, number]>>([]);
@@ -317,7 +328,6 @@ export function SmartBoardCanvas({
 
     if (interactionMode !== 'draw') return;
     e.preventDefault();
-    inkCanvasRef.current.setPointerCapture(e.pointerId);
     const rect = inkCanvasRef.current.getBoundingClientRect();
     const pt = normalizePoint(e.clientX, e.clientY, rect);
     const nextStroke: WhiteboardStroke = {
@@ -327,6 +337,11 @@ export function SmartBoardCanvas({
       width: activeWidth,
       points: [pt],
     };
+    if (activeTool === 'fill') {
+      onStrokesChange?.([...page.strokes, nextStroke]);
+      return;
+    }
+    inkCanvasRef.current.setPointerCapture(e.pointerId);
     isDrawingRef.current = true;
     draftRef.current = nextStroke;
     lastLiveSyncRef.current = Date.now();
@@ -551,21 +566,51 @@ export function SmartBoardCanvas({
   };
 
   const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
-    if (!interactive || !onDropTool) return;
-    if (e.dataTransfer.types.includes('application/x-gorclass-tool')) {
+    if (!interactive) return;
+    const types = Array.from(e.dataTransfer.types ?? []);
+    const isInternalTool = types.includes('application/x-gorclass-tool') && Boolean(onDropTool);
+    const isExternalPayload =
+      Boolean(onDropExternal) &&
+      (types.includes('Files') ||
+        types.includes('text/html') ||
+        types.includes('text/uri-list') ||
+        types.includes('text/plain'));
+    if (isInternalTool || isExternalPayload) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
+      if (isExternalPayload && !isExternalDragOver) {
+        setIsExternalDragOver(true);
+      }
+    }
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsExternalDragOver(false);
     }
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    if (!interactive || !onDropTool || !boardRef.current) return;
-    const rawType = e.dataTransfer.getData('application/x-gorclass-tool') as CanvasItemType;
-    if (!rawType) return;
-    e.preventDefault();
+    setIsExternalDragOver(false);
+    if (!interactive || !boardRef.current) return;
     const rect = boardRef.current.getBoundingClientRect();
     const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
-    onDropTool(rawType, nx, ny);
+    const rawType = e.dataTransfer.getData('application/x-gorclass-tool') as CanvasItemType;
+    if (rawType && onDropTool) {
+      e.preventDefault();
+      onDropTool(rawType, nx, ny);
+      return;
+    }
+    if (onDropExternal) {
+      const files = Array.from(e.dataTransfer.files ?? []);
+      const html = e.dataTransfer.getData('text/html') ?? '';
+      const uriList = e.dataTransfer.getData('text/uri-list') ?? '';
+      const text = e.dataTransfer.getData('text/plain') ?? '';
+      if (files.length > 0 || html || uriList || text.trim()) {
+        e.preventDefault();
+        onDropExternal({ html, uriList, text, files, nx, ny });
+      }
+    }
   };
 
   const inkCaptureActive =
@@ -587,9 +632,17 @@ export function SmartBoardCanvas({
         if (boardContainerRef) boardContainerRef.current = el;
       }}
       onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className="relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none"
     >
+      {isExternalDragOver && (
+        <div className="pointer-events-none absolute inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-950/35 backdrop-blur-[2px]">
+          <div className="rounded-xl border border-cyan-400/60 bg-slate-950/90 px-4 py-2 text-xs font-bold text-cyan-200 shadow-xl">
+            วางรูปภาพ / วิดีโอ / ลิงก์ / ข้อความลงบนกระดาน
+          </div>
+        </div>
+      )}
       {/* Unified 1280x720 Virtual Stage scaled identically across Controller Tablet & Stage TV */}
       <div
         ref={boardRef}
@@ -636,6 +689,10 @@ export function SmartBoardCanvas({
               0
             );
             const brainstormVotingOpen = Boolean(page.brainstorm?.votingOpen);
+            const safeBgHex = sanitizeHexColor(page.backgroundColor);
+            const isLightBoard = safeBgHex
+              ? !isDarkHexColor(safeBgHex)
+              : page.background !== 'dark';
             return page.items.map((item) => {
               const isTextItem = item.type === 'text';
               const isStickyItem = item.type === 'sticky';
@@ -651,6 +708,7 @@ export function SmartBoardCanvas({
                   passThroughPointer={inkCaptureActive}
                   autoHideChrome={autoHideChrome}
                   frameless={isFramelessItem}
+                  isLightBoard={isLightBoard}
                   selected={selectedItemId === item.id}
                   boardRef={boardRef}
                   onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
@@ -677,6 +735,7 @@ export function SmartBoardCanvas({
                   <CanvasWidgetContent
                     item={item}
                     interactive={interactive}
+                    isLightBoard={isLightBoard}
                     pin={pin}
                     joinUrl={joinUrl}
                     roster={roster}

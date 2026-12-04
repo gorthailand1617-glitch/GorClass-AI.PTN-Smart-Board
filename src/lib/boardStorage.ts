@@ -55,7 +55,9 @@ const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
 
 const ALLOWED_TOOLS = new Set<WhiteboardTool>([
   'pen',
+  'brush',
   'highlighter',
+  'fill',
   'eraser',
   'line',
   'arrow',

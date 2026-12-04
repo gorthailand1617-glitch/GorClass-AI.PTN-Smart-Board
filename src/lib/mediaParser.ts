@@ -13,7 +13,8 @@ export type ParsedMediaResult =
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const GOOGLE_SLIDES_RE = /\/presentation\/d\/([A-Za-z0-9_-]+)/;
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif)(\?.*)?$/i;
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|avif)(\?.*)?$/i;
+const IMAGE_FORMAT_QUERY_RE = /[?&](?:format|fm|f)=(?:png|jpe?g|webp|gif|avif)(?:&|$)/i;
 const SAFE_DATA_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
 
 export function isValidYouTubeId(id: string | undefined): id is string {
@@ -24,10 +25,41 @@ export function isSafeImageDataUrl(url: string): boolean {
   return typeof url === 'string' && SAFE_DATA_IMAGE_RE.test(url.trim());
 }
 
+export function isSafeDroppedImageUrl(url: string): boolean {
+  const normalized = url.trim().startsWith('//') ? `https:${url.trim()}` : url.trim();
+  if (!normalized || normalized.length > 2048 || /^http:/i.test(normalized)) return false;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+    if (isPrivateOrLocalHost(parsed.hostname)) return false;
+    if (
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null' &&
+      parsed.origin === window.location.origin
+    ) {
+      return false;
+    }
+    const pathAndQuery = `${parsed.pathname}${parsed.search}`;
+    if (IMAGE_EXT_RE.test(pathAndQuery) || IMAGE_FORMAT_QUERY_RE.test(parsed.search)) {
+      return true;
+    }
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'upload.wikimedia.org' ||
+      host === 'images.unsplash.com' ||
+      host.endsWith('.googleusercontent.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeMediaImageSrc(url: string): boolean {
   if (isSafeImageDataUrl(url)) return true;
   const parsed = parseMediaUrl(url);
-  return parsed.ok && parsed.mediaType === 'image';
+  if (parsed.ok && parsed.mediaType === 'image') return true;
+  return isSafeDroppedImageUrl(url);
 }
 
 export function isSafeExternalResourceUrl(url: string): boolean {
@@ -207,6 +239,23 @@ export function parseMediaUrl(rawUrl: string): ParsedMediaResult {
 
   // 5. Direct HTTPS image
   if (IMAGE_EXT_RE.test(parsed.pathname)) {
+    if (isPrivateOrLocalHost(parsed.hostname)) {
+      return {
+        ok: false,
+        error: 'ไม่อนุญาตให้ดึงรูปภาพจากเครือข่ายภายใน (Localhost / Private IP)',
+      };
+    }
+    if (
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      window.location.origin !== 'null' &&
+      parsed.origin === window.location.origin
+    ) {
+      return {
+        ok: false,
+        error: 'ไม่สามารถแทรกรูปภาพจากต้นทางของระบบเองได้',
+      };
+    }
     return {
       ok: true,
       mediaType: 'image',
@@ -424,6 +473,149 @@ export function parseBrowserUrl(rawInput: string): ParsedBrowserUrlResult {
     url: normalizedUrl,
     title: searchTitle ?? parsed.hostname.replace(/^www\./, ''),
   };
+}
+
+const INTERACTIVE_APP_BROWSER_HOSTS = [
+  'phet.colorado.edu',
+  'geogebra.org',
+  'desmos.com',
+  'openstreetmap.org',
+  'youtube.com',
+  'youtube-nocookie.com',
+  'canva.com',
+  'docs.google.com',
+  'padlet.com',
+  'kahoot.it',
+  'quizizz.com',
+];
+
+export function isInteractiveAppBrowserUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return INTERACTIVE_APP_BROWSER_HOSTS.some(
+      (appHost) => host === appHost || host.endsWith(`.${appHost}`),
+    );
+  } catch {
+    return false;
+  }
+}
+
+export type DroppedBoardContent =
+  | {
+      kind: 'media';
+      parsed: Extract<ParsedMediaResult, { ok: true }>;
+    }
+  | {
+      kind: 'image';
+      src: string;
+      title: string;
+    }
+  | {
+      kind: 'browser';
+      url: string;
+      title: string;
+    }
+  | {
+      kind: 'text';
+      text: string;
+    };
+
+function decodeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .trim();
+}
+
+function normalizeDroppedUrlCandidate(raw: string): string {
+  const trimmed = decodeHtmlAttr(raw);
+  if (trimmed.startsWith('//')) return `https:${trimmed}`;
+  return trimmed;
+}
+
+export function parseDroppedBoardContent(input: {
+  html?: string;
+  uriList?: string;
+  text?: string;
+}): DroppedBoardContent | null {
+  const html = typeof input.html === 'string' ? input.html : '';
+  const uriList = typeof input.uriList === 'string' ? input.uriList : '';
+  const text = typeof input.text === 'string' ? input.text : '';
+
+  // 1. HTML fragment dropped from browser (e.g. dragged image or thumbnail card)
+  if (html) {
+    const imgMatch = html.match(/<img\b[^>]*\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const rawImgSrc = imgMatch?.[1] ?? imgMatch?.[2];
+    if (rawImgSrc) {
+      const normalizedSrc = normalizeDroppedUrlCandidate(rawImgSrc);
+      if (isSafeMediaImageSrc(normalizedSrc)) {
+        const altMatch = html.match(/<img\b[^>]*\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+        const rawAlt = decodeHtmlAttr(altMatch?.[1] ?? altMatch?.[2] ?? '');
+        const cleanText = text.trim();
+        const textAlreadyIsUrl = /^https?:\/\//i.test(cleanText);
+        // Only prefer image drop when there isn't a multi-word article paragraph also selected
+        if (!cleanText || textAlreadyIsUrl || cleanText.length <= 120) {
+          return {
+            kind: 'image',
+            src: normalizedSrc,
+            title: rawAlt.slice(0, 80) || 'รูปภาพจากเว็บ',
+          };
+        }
+      }
+    }
+  }
+
+  // 2. URI list or direct URL string (YouTube, Slides, Canva, image URL, or webpage)
+  const firstUriLine = uriList
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line && !line.startsWith('#'));
+  const trimmedText = text.trim();
+  const singleLineUrlCandidate =
+    firstUriLine || (!/\s/.test(trimmedText) && /^https?:\/\//i.test(trimmedText) ? trimmedText : '');
+
+  if (singleLineUrlCandidate) {
+    const normalizedUrl = normalizeDroppedUrlCandidate(singleLineUrlCandidate);
+    const mediaResult = parseMediaUrl(normalizedUrl);
+    if (mediaResult.ok) {
+      return { kind: 'media', parsed: mediaResult };
+    }
+    if (isSafeDroppedImageUrl(normalizedUrl)) {
+      return {
+        kind: 'image',
+        src: normalizedUrl,
+        title: 'รูปภาพจากเว็บ',
+      };
+    }
+    if (/^https:\/\//i.test(normalizedUrl)) {
+      const browserResult = parseBrowserUrl(normalizedUrl);
+      if (browserResult.ok) {
+        return {
+          kind: 'browser',
+          url: browserResult.url,
+          title: browserResult.title,
+        };
+      }
+    }
+  }
+
+  // 3. Highlighted article / paragraph text
+  const cleanedText = trimmedText
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(/\r\n/g, '\n')
+    .trim();
+  if (cleanedText.length >= 2) {
+    return {
+      kind: 'text',
+      text: cleanedText.slice(0, 2000),
+    };
+  }
+
+  return null;
 }
 
 export async function compressImageFileToDataUrl(

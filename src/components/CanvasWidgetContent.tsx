@@ -72,6 +72,7 @@ const DEFAULT_GROUP_ROLES = [
 interface CanvasWidgetContentProps {
   item: CanvasItem;
   interactive: boolean;
+  isLightBoard?: boolean;
   pin: string;
   joinUrl: string;
   roster: PickedStudentRef[];
@@ -94,6 +95,7 @@ interface CanvasWidgetContentProps {
 export function CanvasWidgetContent({
   item,
   interactive,
+  isLightBoard = false,
   pin,
   joinUrl,
   roster,
@@ -327,13 +329,21 @@ export function CanvasWidgetContent({
   // 4. NOTE / PROMPT CARD
   if (data.kind === 'note') {
     const n = data.data;
-    const toneMap = {
-      amber: 'border-amber-400/40 bg-amber-950/40',
-      cyan: 'border-cyan-400/40 bg-cyan-950/40',
-      emerald: 'border-emerald-400/40 bg-emerald-950/40',
-      rose: 'border-rose-400/40 bg-rose-950/40',
-      slate: 'border-slate-700 bg-slate-950/80',
-    };
+    const toneMap = isLightBoard
+      ? {
+          amber: 'border-amber-600/45 bg-amber-100/40',
+          cyan: 'border-cyan-600/45 bg-cyan-100/40',
+          emerald: 'border-emerald-600/45 bg-emerald-100/40',
+          rose: 'border-rose-600/45 bg-rose-100/40',
+          slate: 'border-slate-900/25 bg-transparent',
+        }
+      : {
+          amber: 'border-amber-400/45 bg-amber-950/20',
+          cyan: 'border-cyan-400/45 bg-cyan-950/20',
+          emerald: 'border-emerald-400/45 bg-emerald-950/20',
+          rose: 'border-rose-400/45 bg-rose-950/20',
+          slate: 'border-white/20 bg-transparent',
+        };
     return (
       <div className={`flex h-full flex-col justify-between gap-2 rounded-xl border p-3 ${toneMap[n.color]}`}>
         {interactive ? (
@@ -344,14 +354,14 @@ export function CanvasWidgetContent({
               onChange={(e) =>
                 onUpdateData(item.id, { kind: 'note', data: { ...n, title: e.target.value } })
               }
-              className="w-full rounded-lg bg-slate-950/70 px-2.5 py-1.5 text-sm font-bold text-white outline-none focus:ring-1 focus:ring-cyan-400"
+              className="w-full rounded-lg bg-slate-950/45 px-2.5 py-1.5 text-sm font-bold text-white outline-none focus:ring-1 focus:ring-cyan-400"
             />
             <textarea
               value={n.text}
               onChange={(e) =>
                 onUpdateData(item.id, { kind: 'note', data: { ...n, text: e.target.value } })
               }
-              className="flex-1 resize-none rounded-lg bg-slate-950/60 p-2.5 text-xs text-slate-100 outline-none focus:ring-1 focus:ring-cyan-400"
+              className="flex-1 resize-none rounded-lg bg-slate-950/30 p-2.5 text-xs text-slate-100 outline-none focus:ring-1 focus:ring-cyan-400"
             />
             <div className="flex items-center justify-between gap-1.5">
               <input
@@ -385,12 +395,30 @@ export function CanvasWidgetContent({
           </>
         ) : (
           <div className="flex h-full flex-col justify-center p-2">
-            <div className="text-xs font-bold uppercase tracking-wider text-cyan-300">{n.title}</div>
-            <div className="font-display mt-2 whitespace-pre-wrap text-xl font-bold leading-snug text-white md:text-2xl">
+            <div
+              className={`text-xs font-bold uppercase tracking-wider ${
+                isLightBoard ? 'text-sky-700' : 'text-cyan-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+              }`}
+            >
+              {n.title}
+            </div>
+            <div
+              className={`font-display mt-2 whitespace-pre-wrap text-xl font-bold leading-snug md:text-2xl ${
+                isLightBoard
+                  ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+                  : 'text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]'
+              }`}
+            >
               {n.text}
             </div>
             {n.isRevealed && n.answerPreview && (
-              <div className="animate-spotlight mt-3 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-base font-bold text-emerald-100">
+              <div
+                className={`animate-spotlight mt-3 rounded-xl border px-3 py-2 text-base font-bold ${
+                  isLightBoard
+                    ? 'border-emerald-600/45 bg-emerald-100/80 text-emerald-950'
+                    : 'border-emerald-400/40 bg-emerald-500/20 text-emerald-100'
+                }`}
+              >
                 เฉลย: {n.answerPreview}
               </div>
             )}
@@ -436,6 +464,7 @@ export function CanvasWidgetContent({
         t={data.data}
         nowMs={nowMs}
         interactive={interactive}
+        isLightBoard={isLightBoard}
         onChange={(nextTimer) => onUpdateData(item.id, { kind: 'timer', data: nextTimer })}
       />
     );
@@ -448,6 +477,7 @@ export function CanvasWidgetContent({
         s={data.data}
         nowMs={nowMs}
         interactive={interactive}
+        isLightBoard={isLightBoard}
         soundMeter={stageSoundMeter}
         onChange={(nextSound) => onUpdateData(item.id, { kind: 'sound', data: nextSound })}
       />
@@ -464,6 +494,7 @@ export function CanvasWidgetContent({
       <UniversalRandomizerWidget
         r={r}
         interactive={interactive}
+        isLightBoard={isLightBoard}
         remainingStudents={remainingStudents}
         totalStudents={roster.length}
         onChangeMode={(mode) =>
@@ -511,6 +542,7 @@ export function CanvasWidgetContent({
         pollRows={pollRows}
         attendance={attendance}
         interactive={interactive}
+        isLightBoard={isLightBoard}
         onChange={(nextPoll) => onUpdateData(item.id, { kind: 'poll', data: nextPoll })}
         onClear={() => onClearActivityResponses?.(actId)}
         onAwardPoint={onAwardPoint}
@@ -577,7 +609,11 @@ export function CanvasWidgetContent({
               className="flex-1 rounded-lg bg-slate-950 px-2.5 py-1 text-xs font-bold text-white outline-none"
             />
           ) : (
-            <div className="font-display text-sm font-extrabold text-cyan-200 md:text-base">
+            <div
+              className={`font-display text-sm font-extrabold md:text-base ${
+                isLightBoard ? 'text-sky-800' : 'text-cyan-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+              }`}
+            >
               💬 {cw.prompt}
             </div>
           )}
@@ -685,7 +721,11 @@ export function CanvasWidgetContent({
 
         <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
           {sortedDisplay.length === 0 ? (
-            <div className="flex h-full items-center justify-center text-xs text-slate-500">
+            <div
+              className={`flex h-full items-center justify-center text-xs ${
+                isLightBoard ? 'text-slate-600' : 'text-slate-400 drop-shadow-[0_1px_3px_rgba(0,0,0,0.65)]'
+              }`}
+            >
               รอความคิดเห็นจากมือถือนักเรียน...
             </div>
           ) : (
@@ -694,12 +734,16 @@ export function CanvasWidgetContent({
                 key={c.id}
                 className={`rounded-xl border p-2.5 text-xs ${
                   c.pinned
-                    ? 'border-amber-400/50 bg-amber-500/15'
-                    : 'border-slate-800 bg-slate-950/80'
+                    ? isLightBoard
+                      ? 'border-amber-600/50 bg-amber-100/75 text-slate-900'
+                      : 'border-amber-400/50 bg-amber-500/15'
+                    : isLightBoard
+                      ? 'border-slate-900/15 bg-white/55 text-slate-900'
+                      : 'border-white/15 bg-slate-950/35'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-cyan-300">
+                  <span className={`font-bold ${isLightBoard ? 'text-sky-700' : 'text-cyan-300'}`}>
                     #{c.no} {c.nickname}
                   </span>
                   {interactive && (
@@ -743,7 +787,13 @@ export function CanvasWidgetContent({
                     </div>
                   )}
                 </div>
-                <p className="mt-1 whitespace-pre-wrap text-slate-100">{c.text}</p>
+                <p
+                  className={`mt-1 whitespace-pre-wrap ${
+                    isLightBoard ? 'text-slate-900' : 'text-slate-100'
+                  }`}
+                >
+                  {c.text}
+                </p>
               </div>
             ))
           )}
@@ -780,13 +830,21 @@ export function CanvasWidgetContent({
 
     return (
       <div className="flex h-full flex-col justify-between gap-2 text-center">
-        <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-amber-300">
+        <div
+          className={`flex items-center justify-center gap-1.5 text-xs font-bold ${
+            isLightBoard ? 'text-amber-700' : 'text-amber-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+          }`}
+        >
           <Zap className="h-4 w-4" />
           {b.prompt}
         </div>
         <div className="flex-1 space-y-1.5 overflow-y-auto">
           {liveWinners.length === 0 ? (
-            <div className="flex h-full items-center justify-center text-sm text-slate-400">
+            <div
+              className={`flex h-full items-center justify-center text-sm ${
+                isLightBoard ? 'text-slate-600' : 'text-slate-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+              }`}
+            >
               {b.isOpen ? 'รอคนกดไฟคนแรก...' : 'ปิดรับกดไฟชั่วคราว'}
             </div>
           ) : (
@@ -795,8 +853,12 @@ export function CanvasWidgetContent({
                 key={`${w.ts}-${w.no}-${idx}`}
                 className={`flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold ${
                   idx === 0
-                    ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
-                    : 'border-slate-800 bg-slate-950 text-slate-200'
+                    ? isLightBoard
+                      ? 'border-amber-600/60 bg-amber-100/80 text-amber-950'
+                      : 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+                    : isLightBoard
+                      ? 'border-slate-900/15 bg-white/55 text-slate-900'
+                      : 'border-white/15 bg-slate-950/35 text-slate-100'
                 }`}
               >
                 <span>
@@ -868,7 +930,11 @@ export function CanvasWidgetContent({
     };
     return (
       <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
+        <div
+          className={`flex items-center gap-1.5 text-xs font-bold ${
+            isLightBoard ? 'text-sky-700' : 'text-cyan-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+          }`}
+        >
           <Dices className="h-4 w-4" />
           ทอยลูกเต๋า 3D (รวม {sum})
         </div>
@@ -914,13 +980,19 @@ export function CanvasWidgetContent({
   if (data.kind === 'qr') {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-        <div className="rounded-xl bg-white p-2.5">
+        <div className="rounded-xl bg-white p-2.5 shadow-md">
           <QRCodeSVG value={joinUrl} size={116} level="M" />
         </div>
-        <div className="font-mono text-lg font-extrabold tracking-widest text-cyan-300">
+        <div
+          className={`font-mono text-lg font-extrabold tracking-widest ${
+            isLightBoard ? 'text-sky-700' : 'text-cyan-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+          }`}
+        >
           PIN {pin}
         </div>
-        <div className="text-[11px] text-slate-400">{data.data.title}</div>
+        <div className={`text-[11px] ${isLightBoard ? 'text-slate-700' : 'text-slate-300'}`}>
+          {data.data.title}
+        </div>
       </div>
     );
   }
@@ -932,12 +1004,14 @@ function SoundMeterWidget({
   s,
   nowMs,
   interactive,
+  isLightBoard = false,
   soundMeter,
   onChange,
 }: {
   s: SoundMeterPayload;
   nowMs: number;
   interactive: boolean;
+  isLightBoard?: boolean;
   soundMeter?: ReturnType<typeof useStageSoundMeter>;
   onChange: (next: SoundMeterPayload) => void;
 }) {
@@ -981,17 +1055,25 @@ function SoundMeterWidget({
         isOver ? 'animate-pulse bg-rose-950/60 ring-2 ring-rose-500' : ''
       }`}
     >
-      <div className="flex w-full items-center justify-between gap-1 text-[11px] font-bold text-cyan-300">
+      <div
+        className={`flex w-full items-center justify-between gap-1 text-[11px] font-bold ${
+          isLightBoard ? 'text-sky-700' : 'text-cyan-300'
+        }`}
+      >
         <span className="truncate">{s.label || 'วัดระดับเสียง'}</span>
-        <span className="shrink-0 font-mono text-slate-300">เกณฑ์ {s.thresholdDb} dB</span>
+        <span className={`shrink-0 font-mono ${isLightBoard ? 'text-slate-700' : 'text-slate-300'}`}>
+          เกณฑ์ {s.thresholdDb} dB
+        </span>
       </div>
 
       {/* Real-time 16-Bar VU Equalizer Visualizer + Flashing Over-Threshold Alarm */}
       <div
         className={`relative flex w-full flex-1 flex-col justify-end overflow-hidden rounded-xl border p-2 ${
           isOver
-            ? 'border-rose-400/80 bg-rose-950/50'
-            : 'border-slate-800 bg-slate-950/85'
+            ? 'border-rose-400/80 bg-rose-950/40'
+            : isLightBoard
+              ? 'border-slate-900/20 bg-transparent'
+              : 'border-white/15 bg-transparent'
         }`}
       >
         {isOver && (
@@ -1027,12 +1109,22 @@ function SoundMeterWidget({
         <div className="mt-1.5 flex items-baseline justify-between text-xs">
           <span
             className={`font-mono text-2xl font-extrabold ${
-              !isActive ? 'text-slate-400' : isOver ? 'text-rose-300' : 'text-emerald-300'
+              !isActive
+                ? isLightBoard
+                  ? 'text-slate-600'
+                  : 'text-slate-400'
+                : isOver
+                  ? isLightBoard
+                    ? 'text-rose-600'
+                    : 'text-rose-300'
+                  : isLightBoard
+                    ? 'text-emerald-700'
+                    : 'text-emerald-300'
             }`}
           >
             {isActive ? `${db} dB` : '-- dB'}
           </span>
-          <span className="font-mono text-[10px] text-slate-400">
+          <span className={`font-mono text-[10px] ${isLightBoard ? 'text-slate-600' : 'text-slate-400'}`}>
             สูงสุด {isActive ? `${peakDb} dB` : '--'}
           </span>
         </div>
@@ -1149,11 +1241,13 @@ function TimerWidget({
   t,
   nowMs,
   interactive,
+  isLightBoard = false,
   onChange,
 }: {
   t: TimerPayload;
   nowMs: number;
   interactive: boolean;
+  isLightBoard?: boolean;
   onChange: (next: TimerPayload) => void;
 }) {
   const computed = computeTimerDisplay(t, nowMs);
@@ -1195,18 +1289,28 @@ function TimerWidget({
         className="group relative flex h-full flex-col items-center justify-center gap-2 text-center"
       >
         <div
-          className={`text-[10px] font-bold uppercase tracking-wider text-cyan-300 transition-opacity duration-150 ${
-            tapShowControls ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-          }`}
+          className={`text-[10px] font-bold uppercase tracking-wider transition-opacity duration-150 ${
+            isLightBoard ? 'text-sky-700' : 'text-cyan-300'
+          } ${tapShowControls ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
         >
           {mode === 'stopwatch' ? 'จับเวลาเดินหน้า' : computed.currentPhase?.label ?? 'จับเวลา'}
         </div>
 
-        <div className="font-mono tabular-nums text-4xl font-extrabold text-white md:text-6xl">
+        <div
+          className={`font-mono tabular-nums text-4xl font-extrabold md:text-6xl ${
+            isLightBoard
+              ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+              : 'text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]'
+          }`}
+        >
           {formatMmSs(computed.remainingSec)}
         </div>
 
-        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950">
+        <div
+          className={`h-2.5 w-full overflow-hidden rounded-full border ${
+            isLightBoard ? 'border-slate-900/20 bg-slate-900/10' : 'border-white/15 bg-slate-950/35'
+          }`}
+        >
           <div
             className={`h-full transition-all duration-300 ${
               mode === 'stopwatch' ? 'bg-indigo-400' : 'bg-cyan-400'
@@ -1258,17 +1362,31 @@ function TimerWidget({
   return (
     <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
       <div className="w-full">
-        <div className="truncate text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+        <div
+          className={`truncate text-[11px] font-bold uppercase tracking-wider ${
+            isLightBoard ? 'text-sky-700' : 'text-cyan-300'
+          }`}
+        >
           {computed.isCompleted
             ? 'หมดเวลา!'
             : mode === 'stopwatch'
               ? 'จับเวลาเดินหน้า'
               : computed.currentPhase?.label ?? 'จับเวลาถอยหลัง'}
         </div>
-        <div className="font-mono tabular-nums mt-0.5 text-4xl font-extrabold text-white md:text-5xl">
+        <div
+          className={`font-mono tabular-nums mt-0.5 text-4xl font-extrabold md:text-5xl ${
+            isLightBoard
+              ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+              : 'text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]'
+          }`}
+        >
           {formatMmSs(computed.remainingSec)}
         </div>
-        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-950">
+        <div
+          className={`mt-1.5 h-2 w-full overflow-hidden rounded-full border ${
+            isLightBoard ? 'border-slate-900/20 bg-slate-900/10' : 'border-white/15 bg-slate-950/35'
+          }`}
+        >
           <div
             className={`h-full transition-all duration-300 ${
               computed.isCompleted
@@ -1390,6 +1508,7 @@ function PollWidget({
   pollRows,
   attendance,
   interactive,
+  isLightBoard = false,
   onChange,
   onClear,
   onAwardPoint,
@@ -1398,6 +1517,7 @@ function PollWidget({
   pollRows: ResponseDoc[];
   attendance: AttendanceDoc[];
   interactive: boolean;
+  isLightBoard?: boolean;
   onChange: (next: PollData) => void;
   onClear: () => void;
   onAwardPoint?: (sid: string, delta: number) => void;
@@ -1433,13 +1553,27 @@ function PollWidget({
             className="w-full rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:ring-1 focus:ring-cyan-400"
           />
         ) : (
-          <div className="font-display text-base font-extrabold text-white md:text-lg">
+          <div
+            className={`font-display text-base font-extrabold md:text-lg ${
+              isLightBoard
+                ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+                : 'text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+            }`}
+          >
             {p.question}
           </div>
         )}
-        <div className="flex items-center justify-between text-[11px] text-cyan-300">
+        <div
+          className={`flex items-center justify-between text-[11px] font-semibold ${
+            isLightBoard ? 'text-sky-700' : 'text-cyan-300'
+          }`}
+        >
           <span>ผู้ตอบโหวตทั้งหมด {totalVotes} คน</span>
-          {interactive && <span className="text-[10px] text-slate-400">คลิกตัวเลขผลเพื่อดูรายชื่อ</span>}
+          {interactive && (
+            <span className={`text-[10px] ${isLightBoard ? 'text-slate-600' : 'text-slate-400'}`}>
+              คลิกตัวเลขผลเพื่อดูรายชื่อ
+            </span>
+          )}
         </div>
       </div>
 
@@ -1500,7 +1634,13 @@ function PollWidget({
                 ) : (
                   <span
                     className={`font-semibold ${
-                      p.showResults && isCorrect ? 'text-emerald-300' : 'text-slate-100'
+                      p.showResults && isCorrect
+                        ? isLightBoard
+                          ? 'text-emerald-700 font-bold'
+                          : 'text-emerald-300'
+                        : isLightBoard
+                          ? 'text-slate-900'
+                          : 'text-slate-100'
                     }`}
                   >
                     {opt.id}. {opt.label} {p.showResults && isCorrect ? '✓' : ''}
@@ -1518,13 +1658,23 @@ function PollWidget({
                       {c} ({pct}%)
                     </button>
                   ) : (
-                    <span className="font-mono text-[11px] font-bold text-cyan-200">
+                    <span
+                      className={`font-mono text-[11px] font-bold ${
+                        isLightBoard ? 'text-sky-700' : 'text-cyan-200'
+                      }`}
+                    >
                       {c} ({pct}%)
                     </span>
                   ))}
               </div>
               {(p.showResults || interactive) && (
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950">
+                <div
+                  className={`h-2 w-full overflow-hidden rounded-full border ${
+                    isLightBoard
+                      ? 'border-slate-900/20 bg-slate-900/10'
+                      : 'border-white/15 bg-slate-950/30'
+                  }`}
+                >
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
                       (interactive || p.showResults) && isCorrect ? 'bg-emerald-400' : 'bg-cyan-400'
@@ -1619,6 +1769,7 @@ function PollWidget({
 function UniversalRandomizerWidget({
   r,
   interactive,
+  isLightBoard = false,
   remainingStudents,
   totalStudents,
   onChangeMode,
@@ -1629,6 +1780,7 @@ function UniversalRandomizerWidget({
 }: {
   r: Extract<CanvasItemData, { kind: 'randomizer' }>['data'];
   interactive: boolean;
+  isLightBoard?: boolean;
   remainingStudents: number;
   totalStudents: number;
   onChangeMode: (mode: 'students' | 'options' | 'roles') => void;
@@ -1672,7 +1824,11 @@ function UniversalRandomizerWidget({
 
   return (
     <div className="flex h-full flex-col justify-between gap-2 text-center">
-      <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-indigo-300">
+      <div
+        className={`flex items-center justify-center gap-1.5 text-[11px] font-bold ${
+          isLightBoard ? 'text-indigo-700' : 'text-indigo-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+        }`}
+      >
         <Sparkles className="h-3.5 w-3.5" />
         {badge}
       </div>
@@ -1700,22 +1856,50 @@ function UniversalRandomizerWidget({
         </div>
       )}
 
-      <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-950/75 p-3">
+      <div
+        className={`flex flex-1 flex-col items-center justify-center rounded-xl border bg-transparent p-3 ${
+          isLightBoard ? 'border-slate-900/20' : 'border-white/15'
+        }`}
+      >
         {spinning ? (
-          <div className="animate-spin-slot font-display text-2xl font-extrabold text-cyan-300">
+          <div
+            className={`animate-spin-slot font-display text-2xl font-extrabold ${
+              isLightBoard
+                ? 'text-sky-700 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+                : 'text-cyan-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]'
+            }`}
+          >
             กำลังสุ่ม...
           </div>
         ) : r.selectedText ? (
           <div key={r.spinNonce} className="animate-spotlight">
             {r.selectedSubtext && (
-              <div className="font-mono text-xs font-bold text-cyan-300">{r.selectedSubtext}</div>
+              <div
+                className={`font-mono text-xs font-bold ${
+                  isLightBoard ? 'text-sky-700' : 'text-cyan-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+                }`}
+              >
+                {r.selectedSubtext}
+              </div>
             )}
-            <div className="font-display mt-0.5 text-2xl font-extrabold text-white md:text-3xl">
+            <div
+              className={`font-display mt-0.5 text-2xl font-extrabold md:text-3xl ${
+                isLightBoard
+                  ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+                  : 'text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)]'
+              }`}
+            >
               {r.selectedText}
             </div>
           </div>
         ) : (
-          <div className="text-xs text-slate-400">กดปุ่มสุ่มเพื่อเลือก</div>
+          <div
+            className={`text-xs ${
+              isLightBoard ? 'text-slate-600' : 'text-slate-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+            }`}
+          >
+            กดปุ่มสุ่มเพื่อเลือก
+          </div>
         )}
       </div>
 

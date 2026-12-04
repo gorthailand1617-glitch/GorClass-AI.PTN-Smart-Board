@@ -81,6 +81,7 @@ interface CanvasItemFrameProps {
   passThroughPointer: boolean;
   autoHideChrome?: boolean;
   frameless?: boolean;
+  isLightBoard?: boolean;
   selected?: boolean;
   boardRef: React.RefObject<HTMLDivElement | null>;
   onChangeGeometry: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
@@ -129,6 +130,7 @@ export function CanvasItemFrame({
   passThroughPointer,
   autoHideChrome = false,
   frameless = false,
+  isLightBoard = false,
   selected = false,
   boardRef,
   onChangeGeometry,
@@ -592,14 +594,32 @@ export function CanvasItemFrame({
   const frameSurfaceCls = frameless
     ? interactive
       ? selected
-        ? 'border-cyan-400/75 border-dashed bg-transparent shadow-none'
-        : 'border-transparent hover:border-cyan-400/45 hover:border-dashed bg-transparent shadow-none'
+        ? isLightBoard
+          ? 'border-sky-600/75 border-dashed bg-transparent shadow-none'
+          : 'border-cyan-400/75 border-dashed bg-transparent shadow-none'
+        : isLightBoard
+          ? 'border-transparent hover:border-sky-600/45 hover:border-dashed bg-transparent shadow-none'
+          : 'border-transparent hover:border-cyan-400/45 hover:border-dashed bg-transparent shadow-none'
       : 'border-transparent bg-transparent shadow-none'
     : autoHideChrome
-      ? 'border-transparent hover:border-cyan-400/35 bg-slate-900/55 hover:bg-slate-900/90 backdrop-blur-sm hover:backdrop-blur-md shadow-2xl'
+      ? interactive
+        ? selected
+          ? isLightBoard
+            ? 'border-sky-600/75 border-dashed bg-transparent shadow-none'
+            : 'border-cyan-400/75 border-dashed bg-transparent shadow-none'
+          : isLightBoard
+            ? 'border-transparent hover:border-sky-600/45 hover:border-dashed bg-transparent shadow-none'
+            : 'border-transparent hover:border-cyan-400/45 hover:border-dashed bg-transparent shadow-none'
+        : 'border-transparent bg-transparent shadow-none'
       : interactive
-        ? 'border-cyan-400/35 bg-slate-900/90 backdrop-blur-md shadow-2xl'
-        : 'border-slate-700/70 bg-slate-900/90 backdrop-blur-md shadow-2xl';
+        ? selected
+          ? isLightBoard
+            ? 'border-sky-600/75 bg-transparent shadow-none'
+            : 'border-cyan-400/65 bg-transparent shadow-none'
+          : isLightBoard
+            ? 'border-slate-900/20 hover:border-sky-600/50 bg-transparent shadow-none'
+            : 'border-white/15 hover:border-cyan-400/45 bg-transparent shadow-none'
+        : 'border-transparent bg-transparent shadow-none';
 
   return (
     <div
@@ -638,7 +658,7 @@ export function CanvasItemFrame({
           onPointerMove={movePointer}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          className={`absolute z-30 flex items-center justify-between gap-1 bg-slate-950/90 px-3.5 py-1 text-[11px] text-slate-300 backdrop-blur-sm select-none transition-opacity duration-150 ${
+          className={`absolute z-30 flex items-center justify-between gap-1 bg-slate-950/75 px-3.5 py-1 text-[11px] text-slate-200 backdrop-blur-md select-none transition-opacity duration-150 ${
             frameless
               ? `inset-x-0 ${
                   activeGeom.y < 0.05

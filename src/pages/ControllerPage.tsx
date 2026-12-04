@@ -29,6 +29,8 @@ import {
   Monitor,
   MonitorOff,
   MousePointer2,
+  Paintbrush,
+  PaintBucket,
   Pen,
   QrCode,
   Radio,
@@ -86,12 +88,20 @@ import {
   createEmptyCanvasPage,
   findNextStickySlot,
   hashStudentPresenter,
+  isDarkHexColor,
   makePublicCommentId,
   parsePresenterCommand,
+  sanitizeHexColor,
+  sanitizeTextBoxData,
   sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
 import { downloadAttendanceCsv } from '../lib/csvExport';
-import { compressImageFileToDataUrl, parseMediaUrl } from '../lib/mediaParser';
+import {
+  compressImageFileToDataUrl,
+  isInteractiveAppBrowserUrl,
+  parseDroppedBoardContent,
+  parseMediaUrl,
+} from '../lib/mediaParser';
 import { loadTeacherRoster, pickNextStudent, saveTeacherRoster } from '../lib/namePicker';
 import { renderPdfToSlides } from '../lib/pdfSlides';
 import { getTrafficVoteLabel, detectTrafficVoteChanges } from '../lib/trafficLightDiff';
@@ -1380,6 +1390,233 @@ export function ControllerPage() {
     return created;
   };
 
+  const handleDropExternal = async (payload: {
+    html: string;
+    uriList: string;
+    text: string;
+    files: File[];
+    nx: number;
+    ny: number;
+  }) => {
+    const { html, uriList, text, files, nx, ny } = payload;
+
+    const imageFile = files.find((f) => f.type.startsWith('image/'));
+    if (imageFile) {
+      try {
+        let dataUrl = await compressImageFileToDataUrl(imageFile, 1080, 0.72);
+        if (dataUrl.length > 140_000) {
+          dataUrl = await compressImageFileToDataUrl(imageFile, 840, 0.58);
+        }
+        const created = addItemToBoard('image', nx, ny, {
+          w: 0.36,
+          h: 0.42,
+          data: {
+            kind: 'image',
+            mediaType: 'image',
+            url: dataUrl,
+            title: imageFile.name.slice(0, 60) || 'รูปภาพจากไฟล์',
+            annotations: [],
+          },
+        });
+        setSelectedItemId(created.id);
+        pushToast({
+          id: `drop-img-${Date.now()}`,
+          kind: 'comment',
+          title: 'เพิ่มรูปภาพลงกระดานแล้ว',
+          subtitle: imageFile.name.slice(0, 50) || 'รูปภาพจากไฟล์',
+          badgeCls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40',
+        });
+      } catch {
+        pushToast({
+          id: `drop-err-${Date.now()}`,
+          kind: 'comment',
+          title: 'ไม่สามารถนำเข้ารูปภาพได้',
+          subtitle: 'ไฟล์รูปภาพไม่รองรับหรือเสียหาย',
+          badgeCls: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
+        });
+      }
+      return;
+    }
+
+    const parsed = parseDroppedBoardContent({ html, uriList, text });
+    if (!parsed) return;
+
+    if (parsed.kind === 'media') {
+      const m = parsed.parsed;
+      if (m.mediaType === 'youtube' && m.videoId) {
+        const created = addItemToBoard('youtube', nx, ny, {
+          data: {
+            kind: 'youtube',
+            mediaType: 'youtube',
+            url: m.embedUrl,
+            videoId: m.videoId,
+            title: m.title,
+            annotations: [],
+          },
+        });
+        setSelectedItemId(created.id);
+        pushToast({
+          id: `drop-yt-${Date.now()}`,
+          kind: 'comment',
+          title: 'วางวิดีโอ YouTube บนกระดานแล้ว',
+          subtitle: m.title,
+          badgeCls: 'bg-rose-500/20 text-rose-200 border-rose-400/40',
+        });
+        return;
+      }
+      if (m.mediaType === 'embed') {
+        const created = addItemToBoard('embed', nx, ny, {
+          data: {
+            kind: 'embed',
+            mediaType: 'embed',
+            url: m.embedUrl,
+            title: m.title,
+            annotations: [],
+          },
+        });
+        setSelectedItemId(created.id);
+        pushToast({
+          id: `drop-emb-${Date.now()}`,
+          kind: 'comment',
+          title: 'วางสื่อการสอนบนกระดานแล้ว',
+          subtitle: m.title,
+          badgeCls: 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40',
+        });
+        return;
+      }
+      const created = addItemToBoard('image', nx, ny, {
+        w: 0.36,
+        h: 0.42,
+        data: {
+          kind: 'image',
+          mediaType: 'image',
+          url: m.embedUrl,
+          title: m.title,
+          annotations: [],
+        },
+      });
+      setSelectedItemId(created.id);
+      return;
+    }
+
+    if (parsed.kind === 'image') {
+      const created = addItemToBoard('image', nx, ny, {
+        w: 0.36,
+        h: 0.42,
+        data: {
+          kind: 'image',
+          mediaType: 'image',
+          url: parsed.src,
+          title: parsed.title,
+          annotations: [],
+        },
+      });
+      setSelectedItemId(created.id);
+      pushToast({
+        id: `drop-webimg-${Date.now()}`,
+        kind: 'comment',
+        title: 'วางรูปภาพจากเว็บลงกระดานแล้ว',
+        subtitle: parsed.title,
+        badgeCls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40',
+      });
+      return;
+    }
+
+    if (parsed.kind === 'browser') {
+      const created = addItemToBoard('browser', nx, ny, {
+        data: {
+          kind: 'browser',
+          data: {
+            url: parsed.url,
+            title: parsed.title,
+            history: [parsed.url],
+            historyIndex: 0,
+            reloadNonce: 0,
+            viewMode: isInteractiveAppBrowserUrl(parsed.url) ? 'interactive_app' : 'scroll_sync',
+            scrollY: 0,
+            pageHeight: 3200,
+          },
+        },
+      });
+      setSelectedItemId(created.id);
+      pushToast({
+        id: `drop-url-${Date.now()}`,
+        kind: 'comment',
+        title: 'เปิดลิงก์ในเบราว์เซอร์กระดานแล้ว',
+        subtitle: parsed.title,
+        badgeCls: 'bg-sky-500/20 text-sky-200 border-sky-400/40',
+      });
+      return;
+    }
+
+    const safeBgColor = sanitizeHexColor(activePage.backgroundColor);
+    const isLightBg = safeBgColor
+      ? !isDarkHexColor(safeBgColor)
+      : activePage.background !== 'dark';
+    const isLongArticle = parsed.text.length > 160;
+    const created = addItemToBoard('text', nx, ny, {
+      w: isLongArticle ? 0.46 : 0.34,
+      h: isLongArticle ? 0.32 : 0.18,
+      data: {
+        kind: 'text',
+        data: sanitizeTextBoxData({
+          text: parsed.text,
+          fontSize: isLongArticle ? 18 : 24,
+          color: isLightBg ? '#0f172a' : '#ffffff',
+          bgStyle: 'tinted',
+          align: 'left',
+        }),
+      },
+    });
+    setSelectedItemId(created.id);
+    pushToast({
+      id: `drop-txt-${Date.now()}`,
+      kind: 'comment',
+      title: 'วางข้อความบทความลงกระดานแล้ว',
+      subtitle: parsed.text.slice(0, 50),
+      badgeCls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+    });
+  };
+
+  const handleDropExternalRef = useRef(handleDropExternal);
+  handleDropExternalRef.current = handleDropExternal;
+  const lastInternalPasteRef = useRef<number>(0);
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (Date.now() - lastInternalPasteRef.current < 250) {
+        return;
+      }
+      const activeEl = document.activeElement;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          (activeEl as HTMLElement).isContentEditable)
+      ) {
+        return;
+      }
+      if (!e.clipboardData) return;
+      const files = Array.from(e.clipboardData.files ?? []);
+      const html = e.clipboardData.getData('text/html') ?? '';
+      const uriList = e.clipboardData.getData('text/uri-list') ?? '';
+      const text = e.clipboardData.getData('text/plain') ?? '';
+      if (files.length === 0 && !html && !uriList && !text.trim()) return;
+      e.preventDefault();
+      void handleDropExternalRef.current({
+        html,
+        uriList,
+        text,
+        files,
+        nx: 0.5,
+        ny: 0.45,
+      });
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
   const handleAddSticky = (color: StickyNoteColor) => {
     const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
     const slot = findNextStickySlot(activePage.items);
@@ -1742,7 +1979,10 @@ export function ControllerPage() {
       else if (selectedItemId) handleCopyItem(selectedItemId);
     },
     onPaste: () => {
-      if (clipboard) handlePasteAt();
+      if (clipboard) {
+        lastInternalPasteRef.current = Date.now();
+        handlePasteAt();
+      }
     },
     onDuplicate: () => {
       if (lassoSelection) handleDuplicateLassoSelection();
@@ -2384,6 +2624,7 @@ export function ControllerPage() {
                 }
                 onAwardPoint={handleAwardPoint}
                 onDropTool={handleDockClickOrDrop}
+                onDropExternal={(payload) => void handleDropExternal(payload)}
               />
             </div>
           </div>
@@ -2459,24 +2700,6 @@ export function ControllerPage() {
                   setSelectedItemId(null);
                   setAutoFocusTextItemId(null);
                   setLassoSelection(null);
-                  setInteractionMode('draw');
-                }}
-                title="โหมดวาดเขียน"
-                aria-label="โหมดวาดเขียน"
-                className={`rounded-xl p-2 transition ${
-                  interactionMode === 'draw'
-                    ? 'bg-indigo-500 text-white'
-                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
-                }`}
-              >
-                <Pen className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedItemId(null);
-                  setAutoFocusTextItemId(null);
-                  setLassoSelection(null);
                   setInteractionMode('laser');
                 }}
                 title="เลเซอร์ชี้จุด"
@@ -2498,7 +2721,9 @@ export function ControllerPage() {
               {(
                 [
                   { id: 'pen', label: 'ปากกา', icon: Pen },
+                  { id: 'brush', label: 'แปรงระบายสี', icon: Paintbrush },
                   { id: 'highlighter', label: 'ไฮไลต์', icon: Highlighter },
+                  { id: 'fill', label: 'ถังเทสี', icon: PaintBucket },
                   { id: 'eraser', label: 'ยางลบ', icon: Eraser },
                   { id: 'line', label: 'เส้นตรง', icon: Minus },
                   { id: 'arrow', label: 'ลูกศร', icon: ArrowRight },

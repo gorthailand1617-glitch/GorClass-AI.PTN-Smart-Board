@@ -22,7 +22,12 @@ import type {
   WhiteboardBackground,
   WhiteboardTool,
 } from '../types';
-import { DEFAULT_BROWSER_URL, isSafeMediaImageSrc, parseBrowserUrl } from './mediaParser';
+import {
+  DEFAULT_BROWSER_URL,
+  isInteractiveAppBrowserUrl,
+  isSafeMediaImageSrc,
+  parseBrowserUrl,
+} from './mediaParser';
 import { TIMER_PRESETS, createInitialTimerPayload } from './timerEngine';
 
 export function sanitizeHexColor(raw: unknown): string | undefined {
@@ -130,12 +135,32 @@ export function sanitizeWebBrowserData(
       ? Math.min(1_000_000, src.reloadNonce)
       : 0;
 
+  const viewMode =
+    src.viewMode === 'scroll_sync' || src.viewMode === 'interactive_app'
+      ? src.viewMode
+      : isInteractiveAppBrowserUrl(url)
+        ? 'interactive_app'
+        : 'scroll_sync';
+
+  const scrollY =
+    typeof src.scrollY === 'number' && Number.isFinite(src.scrollY)
+      ? Math.max(0, Math.min(24_000, Math.round(src.scrollY)))
+      : 0;
+
+  const pageHeight =
+    typeof src.pageHeight === 'number' && Number.isFinite(src.pageHeight)
+      ? Math.max(900, Math.min(25_000, Math.round(src.pageHeight)))
+      : 3200;
+
   return {
     url,
     title,
     history: validHistory,
     historyIndex,
     reloadNonce,
+    viewMode,
+    scrollY,
+    pageHeight,
   };
 }
 
@@ -479,6 +504,9 @@ export function createCanvasItem(
           history: [DEFAULT_BROWSER_URL],
           historyIndex: 0,
           reloadNonce: 0,
+          viewMode: 'scroll_sync',
+          scrollY: 0,
+          pageHeight: 3200,
         },
       },
       ...overrides,

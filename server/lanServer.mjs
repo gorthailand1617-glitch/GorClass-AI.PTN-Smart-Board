@@ -265,6 +265,16 @@ function sanitizeStage(stage) {
                     item.data.data.reloadNonce >= 0
                       ? Math.min(1_000_000, item.data.data.reloadNonce)
                       : 0;
+                  const cleanViewMode =
+                    item.data.data.viewMode === 'interactive_app' ? 'interactive_app' : 'scroll_sync';
+                  const cleanScrollY =
+                    typeof item.data.data.scrollY === 'number' && Number.isFinite(item.data.data.scrollY)
+                      ? Math.max(0, Math.min(24_000, Math.round(item.data.data.scrollY)))
+                      : 0;
+                  const cleanPageHeight =
+                    typeof item.data.data.pageHeight === 'number' && Number.isFinite(item.data.data.pageHeight)
+                      ? Math.max(900, Math.min(25_000, Math.round(item.data.data.pageHeight)))
+                      : 3200;
                   return {
                     ...item,
                     data: {
@@ -275,6 +285,9 @@ function sanitizeStage(stage) {
                         history: [cleanUrl],
                         historyIndex: 0,
                         reloadNonce: cleanReloadNonce,
+                        viewMode: cleanViewMode,
+                        scrollY: cleanScrollY,
+                        pageHeight: cleanPageHeight,
                       },
                     },
                   };

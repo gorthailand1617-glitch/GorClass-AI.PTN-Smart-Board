@@ -355,6 +355,132 @@ function drawBackgroundTemplate(
   ctx.restore();
 }
 
+function parseFillColorRgba(hex: string): [number, number, number, number] {
+  const clean = hex.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(clean)) {
+    return [
+      Number.parseInt(clean.slice(1, 3), 16),
+      Number.parseInt(clean.slice(3, 5), 16),
+      Number.parseInt(clean.slice(5, 7), 16),
+      255,
+    ];
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(clean)) {
+    return [
+      Number.parseInt(clean[1] + clean[1], 16),
+      Number.parseInt(clean[2] + clean[2], 16),
+      Number.parseInt(clean[3] + clean[3], 16),
+      255,
+    ];
+  }
+  return [34, 211, 238, 255];
+}
+
+/**
+ * Fast bounded scanline flood fill operating on physical canvas device pixels.
+ */
+export function floodFillCanvas(
+  ctx: CanvasRenderingContext2D,
+  cssWidth: number,
+  cssHeight: number,
+  nx: number,
+  ny: number,
+  fillHex: string,
+): void {
+  if (typeof ctx.getImageData !== 'function' || typeof ctx.putImageData !== 'function') return;
+  const pxW = ctx.canvas?.width && ctx.canvas.width > 0 ? ctx.canvas.width : cssWidth;
+  const pxH = ctx.canvas?.height && ctx.canvas.height > 0 ? ctx.canvas.height : cssHeight;
+  if (pxW <= 0 || pxH <= 0 || pxW * pxH > 6_000_000) return;
+
+  const sx = Math.max(0, Math.min(pxW - 1, Math.round(nx * pxW)));
+  const sy = Math.max(0, Math.min(pxH - 1, Math.round(ny * pxH)));
+
+  let imgData: ImageData;
+  try {
+    imgData = ctx.getImageData(0, 0, pxW, pxH);
+  } catch {
+    return;
+  }
+
+  const data = imgData.data;
+  const startOffset = (sy * pxW + sx) * 4;
+  const tr = data[startOffset];
+  const tg = data[startOffset + 1];
+  const tb = data[startOffset + 2];
+  const ta = data[startOffset + 3];
+  const [fr, fg, fb, fa] = parseFillColorRgba(fillHex);
+
+  if (
+    Math.abs(tr - fr) <= 6 &&
+    Math.abs(tg - fg) <= 6 &&
+    Math.abs(tb - fb) <= 6 &&
+    ta >= 245
+  ) {
+    return;
+  }
+
+  const seedIsTransparent = ta < 16;
+  const matches = (pixelIndex: number): boolean => {
+    const o = pixelIndex * 4;
+    if (seedIsTransparent) {
+      return data[o + 3] < 96;
+    }
+    return (
+      Math.abs(data[o] - tr) <= 36 &&
+      Math.abs(data[o + 1] - tg) <= 36 &&
+      Math.abs(data[o + 2] - tb) <= 36 &&
+      Math.abs(data[o + 3] - ta) <= 48
+    );
+  };
+
+  const visited = new Uint8Array(pxW * pxH);
+  const stack: number[] = [sx, sy];
+
+  while (stack.length > 0) {
+    const cy = stack.pop()!;
+    const cx = stack.pop()!;
+    const rowBase = cy * pxW;
+    if (visited[rowBase + cx] || !matches(rowBase + cx)) continue;
+
+    let lx = cx;
+    while (lx > 0 && !visited[rowBase + lx - 1] && matches(rowBase + lx - 1)) {
+      lx -= 1;
+    }
+    let rx = cx;
+    while (rx < pxW - 1 && !visited[rowBase + rx + 1] && matches(rowBase + rx + 1)) {
+      rx += 1;
+    }
+
+    for (let x = lx; x <= rx; x += 1) {
+      const pIdx = rowBase + x;
+      visited[pIdx] = 1;
+      const o = pIdx * 4;
+      data[o] = fr;
+      data[o + 1] = fg;
+      data[o + 2] = fb;
+      data[o + 3] = fa;
+    }
+
+    for (const nyRow of [cy - 1, cy + 1]) {
+      if (nyRow < 0 || nyRow >= pxH) continue;
+      const nBase = nyRow * pxW;
+      let inSpan = false;
+      for (let x = lx; x <= rx; x += 1) {
+        const idx = nBase + x;
+        const ok = !visited[idx] && matches(idx);
+        if (ok && !inSpan) {
+          stack.push(x, nyRow);
+          inSpan = true;
+        } else if (!ok) {
+          inSpan = false;
+        }
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+}
+
 export function renderWhiteboardCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -372,6 +498,12 @@ export function renderWhiteboardCanvas(
 
   for (const stroke of strokes) {
     if (!stroke.points.length) continue;
+    if (stroke.tool === 'fill') {
+      const [nx, ny] = stroke.points[0];
+      floodFillCanvas(ctx, width, height, nx, ny, stroke.color);
+      continue;
+    }
+
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -385,6 +517,12 @@ export function renderWhiteboardCanvas(
       ctx.globalAlpha = 0.34;
       ctx.strokeStyle = stroke.color;
       ctx.lineWidth = stroke.width * 3.2 * scaleFactor;
+    } else if (stroke.tool === 'brush') {
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = stroke.color;
+      ctx.lineWidth = stroke.width * 2.6 * scaleFactor;
+      ctx.shadowColor = stroke.color;
+      ctx.shadowBlur = stroke.width * 0.9 * scaleFactor;
     } else {
       ctx.strokeStyle = stroke.color;
       ctx.lineWidth = stroke.width * scaleFactor;

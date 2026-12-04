@@ -47,9 +47,13 @@ import {
 } from '../lib/lassoEngine';
 import {
   DEFAULT_BROWSER_URL,
+  isInteractiveAppBrowserUrl,
   isLikelyFrameBlockedHost,
+  isSafeDroppedImageUrl,
   isSafeExternalResourceUrl,
+  isSafeMediaImageSrc,
   parseBrowserUrl,
+  parseDroppedBoardContent,
   parseMediaUrl,
 } from '../lib/mediaParser';
 import {
@@ -1648,5 +1652,139 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
 
     unsubStage();
     unsubResp();
+  });
+
+  it('parses dropped images, YouTube/embed links, article text, and rejects unsafe schemes safely', () => {
+    const wikiImg = parseDroppedBoardContent({
+      html: '<img src="//upload.wikimedia.org/wikipedia/commons/thumb/3/32/EscherichiaColi_NIAID.jpg/320px-EscherichiaColi_NIAID.jpg" alt="Bacteria">',
+    });
+    expect(wikiImg).toEqual({
+      kind: 'image',
+      src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/32/EscherichiaColi_NIAID.jpg/320px-EscherichiaColi_NIAID.jpg',
+      title: 'Bacteria',
+    });
+
+    const ytDrop = parseDroppedBoardContent({
+      uriList: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+    });
+    expect(ytDrop?.kind).toBe('media');
+    if (ytDrop?.kind === 'media') {
+      expect(ytDrop.parsed.mediaType).toBe('youtube');
+      expect(ytDrop.parsed.videoId).toBe('dQw4w9WgXcQ');
+    }
+
+    const articleDrop = parseDroppedBoardContent({
+      text: 'แบคทีเรีย (Bacteria) เป็นสิ่งมีชีวิตเซลล์เดียวที่ไม่มีเยื่อหุ้มนิวเคลียส',
+    });
+    expect(articleDrop).toEqual({
+      kind: 'text',
+      text: 'แบคทีเรีย (Bacteria) เป็นสิ่งมีชีวิตเซลล์เดียวที่ไม่มีเยื่อหุ้มนิวเคลียส',
+    });
+
+    const urlDrop = parseDroppedBoardContent({
+      uriList: 'https://th.wikipedia.org/wiki/%E0%B9%81%E0%B8%9A%E0%B8%84%E0%B8%97%E0%B8%B5%E0%B9%80%E0%B8%A3%E0%B8%B5%E0%B8%A2',
+    });
+    expect(urlDrop?.kind).toBe('browser');
+
+    expect(isSafeDroppedImageUrl('http://upload.wikimedia.org/test.jpg')).toBe(false);
+    expect(isSafeDroppedImageUrl('https://127.0.0.1/secret.png')).toBe(false);
+    expect(isSafeMediaImageSrc('https://127.0.0.1/secret.png')).toBe(false);
+    expect(isSafeMediaImageSrc('https://localhost/a.png')).toBe(false);
+    expect(parseMediaUrl('https://192.168.1.1/a.png').ok).toBe(false);
+    expect(
+      parseDroppedBoardContent({
+        html: '<img src="javascript:alert(1)">',
+        uriList: 'http://localhost:3000/test',
+      }),
+    ).toBeNull();
+    expect(
+      parseDroppedBoardContent({
+        html: '<img src="https://127.0.0.1/internal.png">',
+      }),
+    ).toBeNull();
+  });
+
+  it('auto-detects browser viewMode, sanitizes scrollY/pageHeight, and preserves brush & fill strokes', () => {
+    expect(isInteractiveAppBrowserUrl('https://th.wikipedia.org/wiki/Main_Page')).toBe(false);
+    expect(isInteractiveAppBrowserUrl('https://phet.colorado.edu/th/simulations/filter')).toBe(true);
+    expect(isInteractiveAppBrowserUrl('https://www.geogebra.org/calculator')).toBe(true);
+
+    const sanitizedWiki = sanitizeWebBrowserData({
+      url: 'https://th.wikipedia.org/wiki/Cell',
+      scrollY: 1450.7,
+      pageHeight: 999999,
+    });
+    expect(sanitizedWiki.viewMode).toBe('scroll_sync');
+    expect(sanitizedWiki.scrollY).toBe(1451);
+    expect(sanitizedWiki.pageHeight).toBe(25000);
+
+    const baseBoard = createDefaultCanvasBoard();
+    baseBoard.pages[0] = {
+      ...baseBoard.pages[0],
+      items: [
+        createCanvasItem('browser', {
+          data: {
+            kind: 'browser',
+            data: {
+              url: 'https://th.wikipedia.org/wiki/Cell',
+              title: 'Cell',
+              history: ['https://google.com', 'https://th.wikipedia.org/wiki/Cell'],
+              historyIndex: 1,
+              reloadNonce: 2,
+              viewMode: 'scroll_sync',
+              scrollY: 820,
+              pageHeight: 4800,
+            },
+          },
+        }),
+      ],
+      strokes: [
+        {
+          id: 'st-brush',
+          tool: 'brush',
+          color: '#facc15',
+          width: 8,
+          points: [
+            [0.1, 0.2],
+            [0.3, 0.4],
+          ],
+        },
+        {
+          id: 'st-fill',
+          tool: 'fill',
+          color: '#22d3ee',
+          width: 4,
+          points: [[0.5, 0.5]],
+        },
+      ],
+    };
+
+    const stage = sanitizeStageForPublic({
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: false,
+      trafficResetNonce: 0,
+      updatedAt: 1,
+      payload: {
+        kind: 'canvas',
+        data: baseBoard,
+      },
+    });
+    expect(stage.payload.kind).toBe('canvas');
+    if (stage.payload.kind === 'canvas') {
+      const brItem = stage.payload.data.pages[0].items[0];
+      expect(brItem.data.kind).toBe('browser');
+      if (brItem.data.kind === 'browser') {
+        expect(brItem.data.data.history).toEqual(['https://th.wikipedia.org/wiki/Cell']);
+        expect(brItem.data.data.scrollY).toBe(820);
+        expect(brItem.data.data.pageHeight).toBe(4800);
+        expect(brItem.data.data.viewMode).toBe('scroll_sync');
+      }
+      const roundTripped = parseBoardProject(
+        serializeBoardProject({ title: 'Test Board', board: stage.payload.data }),
+      );
+      expect(roundTripped.board.pages[0].strokes.map((s) => s.tool)).toEqual(['brush', 'fill']);
+    }
   });
 });

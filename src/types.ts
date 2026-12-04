@@ -118,7 +118,9 @@ export interface WelcomePayload {
 
 export type WhiteboardTool =
   | 'pen'
+  | 'brush'
   | 'highlighter'
+  | 'fill'
   | 'eraser'
   | 'line'
   | 'arrow'
@@ -285,12 +287,17 @@ export interface TextBoxData {
   bgStyle: TextBgStyle;
 }
 
+export type WebBrowserViewMode = 'scroll_sync' | 'interactive_app';
+
 export interface WebBrowserData {
   url: string;
   title: string;
   history: string[];
   historyIndex: number;
   reloadNonce?: number;
+  viewMode?: WebBrowserViewMode;
+  scrollY?: number;
+  pageHeight?: number;
 }
 
 export type StickyNoteColor = 'yellow' | 'pink' | 'mint' | 'sky' | 'lavender';
