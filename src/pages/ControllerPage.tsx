@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  BookOpen,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -53,6 +54,7 @@ import {
 import { BoardBackgroundPopover } from '../components/BoardBackgroundPopover';
 import { BoardContextMenu, type BoardContextMenuTarget } from '../components/BoardContextMenu';
 import { BoardSettingsModal } from '../components/BoardSettingsModal';
+import { BrainstormControlBar } from '../components/BrainstormControlBar';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import { PrintablePinCard } from '../components/PrintablePinCard';
@@ -74,12 +76,19 @@ import {
   type NormalizedBox,
 } from '../lib/lassoEngine';
 import {
+  DEFAULT_BRAINSTORM_CONFIG,
+  STICKY_NOTE_COLORS,
+  aggregateDotVotes,
+  cloneCanvasItemData,
+  clusterStickyNotesByColor,
   createCanvasItem,
   createDefaultCanvasBoard,
   createEmptyCanvasPage,
+  findNextStickySlot,
   hashStudentPresenter,
   makePublicCommentId,
   parsePresenterCommand,
+  sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
 import { downloadAttendanceCsv } from '../lib/csvExport';
 import { compressImageFileToDataUrl, parseMediaUrl } from '../lib/mediaParser';
@@ -91,6 +100,7 @@ import { exportBoardPageToPng } from '../lib/whiteboardEngine';
 import { buildStageUrl, buildStudentJoinUrl, createControllerSync } from '../services/sync';
 import type {
   AttendanceDoc,
+  BrainstormPageConfig,
   CanvasBoardPayload,
   CanvasItem,
   CanvasItemData,
@@ -103,6 +113,7 @@ import type {
   ScreenShadeState,
   SessionDoc,
   SharedResourcePush,
+  StickyNoteColor,
   TeacherSettings,
   TextBoxData,
   TrafficLightStats,
@@ -263,6 +274,7 @@ export function ControllerPage() {
   const seenAttendanceRef = useRef<Set<string>>(new Set());
   const attendancePrimedRef = useRef(false);
   const seenActKeysRef = useRef<Set<string>>(new Set());
+  const seenStickySubmitKeysRef = useRef<Set<string>>(new Set());
   const actPrimedRef = useRef(false);
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
@@ -529,9 +541,128 @@ export function ControllerPage() {
       return item;
     });
 
+    const bsConfig = currentPage.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG;
+    let workingItems = updatedItems;
+
+    // Incoming Student Sticky Notes (capped at 36/page and max 5/student per round)
+    if (bsConfig.allowStudentStickies) {
+      const stickyActId = `sticky:${currentPage.id.slice(0, 48)}`;
+      const existingKeys = new Set(
+        workingItems
+          .map((it) => (it.data.kind === 'sticky' ? it.data.data.sourceSubmissionKey : undefined))
+          .filter((k): k is string => Boolean(k)),
+      );
+      let stickyCount = workingItems.filter((it) => it.data.kind === 'sticky').length;
+      const studentPrefixCounts = new Map<string, number>();
+      const roundPrefix = `${currentPage.id}:${bsConfig.submitResetNonce}:`;
+      for (const seenKey of seenStickySubmitKeysRef.current) {
+        if (!seenKey.startsWith(roundPrefix)) continue;
+        const rest = seenKey.slice(roundPrefix.length);
+        const colonIdx = rest.lastIndexOf(':');
+        if (colonIdx > 0) {
+          const seenSid = rest.slice(0, colonIdx);
+          studentPrefixCounts.set(seenSid, (studentPrefixCounts.get(seenSid) ?? 0) + 1);
+        }
+      }
+      const incomingStickies: CanvasItem[] = [];
+
+      for (const r of activityResponses) {
+        if (r.actId !== stickyActId || (r.resetNonce ?? 0) !== bsConfig.submitResetNonce) continue;
+        if (stickyCount >= 36) break;
+        if ((studentPrefixCounts.get(r.sid) ?? 0) >= 5) continue;
+        let parsed: { n?: unknown; c?: unknown; t?: unknown; anon?: unknown } | null = null;
+        try {
+          parsed = JSON.parse(r.answer);
+        } catch {
+          continue;
+        }
+        if (!parsed || typeof parsed !== 'object') continue;
+        const text = typeof parsed.t === 'string' ? parsed.t.trim().slice(0, 160) : '';
+        if (!text) continue;
+
+        const submitSeq = String(parsed.n ?? r.ts).slice(0, 32);
+        const localDedupe = `${currentPage.id}:${bsConfig.submitResetNonce}:${r.sid}:${submitSeq}`;
+        const pubKey = makePublicCommentId(r.ts, r.sid, submitSeq);
+        if (seenStickySubmitKeysRef.current.has(localDedupe) || existingKeys.has(pubKey)) {
+          continue;
+        }
+        seenStickySubmitKeysRef.current.add(localDedupe);
+        existingKeys.add(pubKey);
+        studentPrefixCounts.set(r.sid, (studentPrefixCounts.get(r.sid) ?? 0) + 1);
+
+        const color = STICKY_NOTE_COLORS.includes(parsed.c as StickyNoteColor)
+          ? (parsed.c as StickyNoteColor)
+          : 'yellow';
+        const isAnon = parsed.anon !== false;
+        const stu = attMap.get(r.sid);
+        const combinedItems = [...workingItems, ...incomingStickies];
+        const slot = findNextStickySlot(combinedItems);
+        const maxZ = combinedItems.reduce((m, it) => Math.max(m, it.zIndex), 10);
+
+        incomingStickies.push(
+          createCanvasItem('sticky', {
+            x: slot.x,
+            y: slot.y,
+            zIndex: maxZ + 1,
+            data: {
+              kind: 'sticky',
+              data: {
+                text,
+                color,
+                ...(isAnon
+                  ? {}
+                  : {
+                      authorLabel: `#${stu?.no ?? '-'} ${stu?.nickname ?? 'นักเรียน'}`.slice(0, 40),
+                    }),
+                votes: 0,
+                sourceSubmissionKey: pubKey,
+              },
+            },
+          }),
+        );
+        stickyCount += 1;
+      }
+
+      if (incomingStickies.length > 0) {
+        workingItems = [...workingItems, ...incomingStickies];
+        changed = true;
+      }
+    }
+
+    // Anonymous Dot Vote aggregation (only active while votingOpen is true; freezes when closed)
+    const validStickyIds = new Set(
+      workingItems.filter((it) => it.data.kind === 'sticky').map((it) => it.id),
+    );
+    if (bsConfig.votingOpen && validStickyIds.size > 0) {
+      const dotCounts = aggregateDotVotes(
+        activityResponses,
+        currentPage.id,
+        bsConfig.voteResetNonce,
+        validStickyIds,
+        bsConfig.maxVotesPerStudent,
+      );
+      workingItems = workingItems.map((item) => {
+        if (item.data.kind !== 'sticky') return item;
+        const studentVotes = dotCounts[item.id] ?? 0;
+        const teacherVotes = item.data.data.teacherVotes ?? 0;
+        const nextTotal = Math.min(9999, studentVotes + teacherVotes);
+        if (nextTotal !== item.data.data.votes) {
+          changed = true;
+          return {
+            ...item,
+            data: {
+              kind: 'sticky' as const,
+              data: { ...item.data.data, votes: nextTotal },
+            },
+          };
+        }
+        return item;
+      });
+    }
+
     if (changed) {
       const nextPages = boardRef.current.pages.map((p, idx) =>
-        idx === boardRef.current.activePageIndex ? { ...p, items: updatedItems } : p,
+        idx === boardRef.current.activePageIndex ? { ...p, items: workingItems } : p,
       );
       void commitBoard({ ...boardRef.current, pages: nextPages });
     }
@@ -759,7 +890,7 @@ export function ControllerPage() {
       h: src.h,
       zIndex: maxZ + 1,
       locked: false,
-      data: structuredClone(src.data),
+      data: cloneCanvasItemData(src.data),
     });
     const srcDeck = slideDecksRef.current[src.id];
     if (srcDeck) {
@@ -872,7 +1003,7 @@ export function ControllerPage() {
         h: src.h,
         zIndex: maxZ + 1,
         locked: false,
-        data: structuredClone(src.data),
+        data: cloneCanvasItemData(src.data),
       });
       const srcDeck = slideDecksRef.current[src.id];
       if (srcDeck) {
@@ -1236,6 +1367,10 @@ export function ControllerPage() {
     if (typeof nx === 'number' && typeof ny === 'number') {
       created.x = Math.max(0, Math.min(1 - created.w, nx - created.w / 2));
       created.y = Math.max(0, Math.min(1 - created.h, ny - 0.05));
+    } else if (type === 'sticky') {
+      const slot = findNextStickySlot(activePage.items, created.w, created.h);
+      created.x = slot.x;
+      created.y = slot.y;
     }
     updateActivePage(
       (p) => ({ ...p, items: [...p.items, created] }),
@@ -1243,6 +1378,69 @@ export function ControllerPage() {
     );
     setInteractionMode('select');
     return created;
+  };
+
+  const handleAddSticky = (color: StickyNoteColor) => {
+    const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const slot = findNextStickySlot(activePage.items);
+    const created = createCanvasItem('sticky', {
+      x: slot.x,
+      y: slot.y,
+      zIndex: maxZ + 1,
+      data: {
+        kind: 'sticky',
+        data: { text: '', color, votes: 0 },
+      },
+    });
+    updateActivePage((p) => ({ ...p, items: [...p.items, created] }), 'เพิ่มโพสต์อิท');
+    setSelectedItemId(created.id);
+    setInteractionMode('select');
+  };
+
+  const handleUpdateBrainstorm = (patch: Partial<BrainstormPageConfig>) => {
+    updateActivePage((p) => ({
+      ...p,
+      brainstorm: { ...(p.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG), ...patch },
+    }));
+  };
+
+  const handleResetBrainstormVotes = () => {
+    updateActivePage(
+      (p) => ({
+        ...p,
+        brainstorm: {
+          ...(p.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG),
+          voteResetNonce: (p.brainstorm?.voteResetNonce ?? 0) + 1,
+        },
+        items: p.items.map((it) =>
+          it.data.kind === 'sticky'
+            ? {
+                ...it,
+                data: {
+                  kind: 'sticky',
+                  data: { ...it.data.data, votes: 0, teacherVotes: undefined },
+                },
+              }
+            : it,
+        ),
+      }),
+      'ล้างคะแนนโหวตโพสต์อิท',
+    );
+    void sync.clearActivityResponses(pin, `dotvote:${activePage.id.slice(0, 48)}`);
+  };
+
+  const handleClusterStickiesByColor = () => {
+    updateActivePage(
+      (p) => ({ ...p, items: clusterStickyNotesByColor(p.items) }),
+      'จัดกลุ่มโพสต์อิทตามสี',
+    );
+  };
+
+  const handleSortStickiesByVotes = () => {
+    updateActivePage(
+      (p) => ({ ...p, items: sortStickyNotesByVotes(p.items) }),
+      'เรียงโพสต์อิทตามคะแนนโหวต',
+    );
   };
 
   const handleDockClickOrDrop = (type: CanvasItemType, nx?: number, ny?: number) => {
@@ -1970,7 +2168,8 @@ export function ControllerPage() {
               { type: 'youtube', label: 'YouTube', icon: Youtube, cls: 'text-rose-400' },
               { type: 'embed', label: 'ลิงก์สื่อ', icon: Link2, cls: 'text-emerald-300' },
               { type: 'browser', label: 'เบราว์เซอร์', icon: Globe, cls: 'text-sky-400' },
-              { type: 'note', label: 'โน้ต/โจทย์', icon: StickyNote, cls: 'text-amber-300' },
+              { type: 'sticky', label: 'โพสต์อิท', icon: StickyNote, cls: 'text-yellow-300' },
+              { type: 'note', label: 'โน้ต/โจทย์', icon: BookOpen, cls: 'text-amber-300' },
             ] as const
           ).map(({ type, label, icon: Icon, cls }) => (
             <button
@@ -2060,6 +2259,37 @@ export function ControllerPage() {
               </button>
             </div>
           )}
+
+          {/* Phase 2 Brainstorm Bar (shows on Brainstorm templates or whenever page has stickies / modes active) */}
+          {(() => {
+            const stickies = activePage.items.filter((it) => it.data.kind === 'sticky');
+            const bsCfg = activePage.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG;
+            const isBrainstormTemplate =
+              activePage.background === 'swot' ||
+              activePage.background === 'fishbone' ||
+              activePage.background === 'empathy' ||
+              activePage.background === 'exit_ticket';
+            if (
+              !isBrainstormTemplate &&
+              stickies.length === 0 &&
+              !bsCfg.allowStudentStickies &&
+              !bsCfg.votingOpen
+            ) {
+              return null;
+            }
+            return (
+              <BrainstormControlBar
+                stickyCount={stickies.length}
+                unlockedStickyCount={stickies.filter((it) => !it.locked).length}
+                config={bsCfg}
+                onAddSticky={handleAddSticky}
+                onUpdateConfig={handleUpdateBrainstorm}
+                onResetVotes={handleResetBrainstormVotes}
+                onClusterByColor={handleClusterStickiesByColor}
+                onSortByVotes={handleSortStickiesByVotes}
+              />
+            );
+          })()}
 
           {/* 16:9 Canvas Container */}
           <div className="flex w-full flex-1 items-center justify-center overflow-hidden">

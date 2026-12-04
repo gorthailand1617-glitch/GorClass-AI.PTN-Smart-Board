@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { StickyNoteWidget } from './StickyNoteWidget';
 import { WebBrowserWidget } from './WebBrowserWidget';
 import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import { makePublicCommentId } from '../lib/canvasHelpers';
@@ -81,6 +82,8 @@ interface CanvasWidgetContentProps {
   stageSoundMeter?: ReturnType<typeof useStageSoundMeter>;
   slideDecks?: Record<string, Array<{ title: string; dataUrl: string }>>;
   autoFocusTextItemId?: string | null;
+  maxStickyVotes?: number;
+  brainstormVotingOpen?: boolean;
   onUpdateData: (itemId: string, nextData: CanvasItemData) => void;
   onSpinStudent?: (itemId: string) => void;
   onResetStudentPool?: (itemId: string) => void;
@@ -101,6 +104,8 @@ export function CanvasWidgetContent({
   stageSoundMeter,
   slideDecks,
   autoFocusTextItemId,
+  maxStickyVotes = 0,
+  brainstormVotingOpen = false,
   onUpdateData,
   onSpinStudent,
   onResetStudentPool,
@@ -403,6 +408,23 @@ export function CanvasWidgetContent({
         interactive={interactive}
         autoFocus={interactive && autoFocusTextItemId === item.id}
         onChange={(nextText) => onUpdateData(item.id, { kind: 'text', data: nextText })}
+      />
+    );
+  }
+
+  // 4.6 STICKY NOTE (POST-IT + DOT VOTING)
+  if (data.kind === 'sticky') {
+    return (
+      <StickyNoteWidget
+        data={data.data}
+        interactive={interactive}
+        isTopVoted={maxStickyVotes > 0 && data.data.votes === maxStickyVotes}
+        votingOpen={brainstormVotingOpen}
+        onChange={
+          interactive
+            ? (nextSticky) => onUpdateData(item.id, { kind: 'sticky', data: nextSticky })
+            : undefined
+        }
       />
     );
   }

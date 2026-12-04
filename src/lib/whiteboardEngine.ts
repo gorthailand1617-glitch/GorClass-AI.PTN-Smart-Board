@@ -2,6 +2,39 @@ import type { CanvasPage, WhiteboardBackground, WhiteboardStroke } from '../type
 import { getTextFontStack, isDarkHexColor, sanitizeHexColor } from './canvasHelpers';
 import { isSafeMediaImageSrc } from './mediaParser';
 
+function wrapCanvasTextLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxLineW: number
+): string[] {
+  const segmenter =
+    typeof Intl !== 'undefined' && 'Segmenter' in Intl
+      ? new Intl.Segmenter('th', { granularity: 'grapheme' })
+      : null;
+  const wrappedLines: string[] = [];
+  for (const paragraph of text.split('\n')) {
+    if (!paragraph) {
+      wrappedLines.push('');
+      continue;
+    }
+    const graphemes = segmenter
+      ? Array.from(segmenter.segment(paragraph), (seg) => seg.segment)
+      : Array.from(paragraph);
+    let current = '';
+    for (const ch of graphemes) {
+      const candidate = current + ch;
+      if (current && ctx.measureText(candidate).width > maxLineW) {
+        wrappedLines.push(current);
+        current = ch;
+      } else {
+        current = candidate;
+      }
+    }
+    if (current) wrappedLines.push(current);
+  }
+  return wrappedLines;
+}
+
 export function clamp01(val: number): number {
   if (!Number.isFinite(val)) return 0;
   return Math.max(0, Math.min(1, val));
@@ -162,6 +195,161 @@ function drawBackgroundTemplate(
     ctx.fillText('K — รู้อะไรแล้วบ้าง', width * 0.19, height * 0.12);
     ctx.fillText('W — อยากรู้อะไร', width * 0.5, height * 0.12);
     ctx.fillText('L — ได้เรียนรู้อะไร', width * 0.81, height * 0.12);
+  } else if (background === 'swot') {
+    const padX = width * 0.04;
+    const padY = height * 0.06;
+    const gap = Math.max(10, Math.round(width * 0.012));
+    const cellW = (width - padX * 2 - gap) / 2;
+    const cellH = (height - padY * 2 - gap) / 2;
+    const quads = [
+      { x: padX, y: padY, title: 'S — จุดแข็ง (Strengths)', hint: 'สิ่งที่ทำได้ดี / ข้อได้เปรียบ', tint: isDark ? 'rgba(16, 185, 129, 0.14)' : 'rgba(16, 185, 129, 0.10)', stroke: '#10b981' },
+      { x: padX + cellW + gap, y: padY, title: 'W — จุดอ่อน (Weaknesses)', hint: 'จุดที่ควรปรับปรุง / ข้อจำกัด', tint: isDark ? 'rgba(244, 63, 94, 0.14)' : 'rgba(244, 63, 94, 0.09)', stroke: '#f43f5e' },
+      { x: padX, y: padY + cellH + gap, title: 'O — โอกาส (Opportunities)', hint: 'ปัจจัยภายนอกที่เอื้อประโยชน์', tint: isDark ? 'rgba(14, 165, 233, 0.14)' : 'rgba(14, 165, 233, 0.10)', stroke: '#0ea5e9' },
+      { x: padX + cellW + gap, y: padY + cellH + gap, title: 'T — อุปสรรค (Threats)', hint: 'ความเสี่ยง / อุปสรรคภายนอก', tint: isDark ? 'rgba(245, 158, 11, 0.14)' : 'rgba(245, 158, 11, 0.10)', stroke: '#f59e0b' },
+    ];
+    for (const q of quads) {
+      ctx.fillStyle = q.tint;
+      ctx.strokeStyle = q.stroke;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(q.x, q.y, cellW, cellH, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = q.stroke;
+      ctx.font = `bold ${Math.max(14, Math.round(width * 0.017))}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(q.title, q.x + 16, q.y + 30);
+
+      ctx.fillStyle = isDark ? 'rgba(226, 232, 240, 0.65)' : 'rgba(51, 65, 85, 0.72)';
+      ctx.font = `${Math.max(11, Math.round(width * 0.011))}px sans-serif`;
+      ctx.fillText(q.hint, q.x + 16, q.y + 50);
+    }
+  } else if (background === 'fishbone') {
+    const spineY = height * 0.52;
+    const spineStartX = width * 0.07;
+    const spineEndX = width * 0.76;
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(spineStartX, spineY);
+    ctx.lineTo(spineEndX, spineY);
+    ctx.stroke();
+
+    // Head box on right
+    const headX = width * 0.76;
+    const headY = height * 0.36;
+    const headW = width * 0.19;
+    const headH = height * 0.32;
+    ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.16)' : 'rgba(14, 165, 233, 0.12)';
+    ctx.strokeStyle = isDark ? '#38bdf8' : '#0284c7';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(headX, headY, headW, headH, 18);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.016))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('ปัญหา / ผลลัพธ์', headX + headW / 2, spineY - 6);
+    ctx.fillText('หลัก (Effect)', headX + headW / 2, spineY + 18);
+
+    const ribs = [
+      { bx: width * 0.22, dir: -1, label: 'คน (People)' },
+      { bx: width * 0.44, dir: -1, label: 'วิธีการ (Method)' },
+      { bx: width * 0.66, dir: -1, label: 'อุปกรณ์/สื่อ (Material)' },
+      { bx: width * 0.22, dir: 1, label: 'สภาพแวดล้อม (Env)' },
+      { bx: width * 0.44, dir: 1, label: 'เวลา/แผน (Time)' },
+      { bx: width * 0.66, dir: 1, label: 'ปัจจัยอื่น (Other)' },
+    ];
+    ctx.lineWidth = 2.5;
+    for (const r of ribs) {
+      const tipX = r.bx - width * 0.1;
+      const tipY = spineY + r.dir * height * 0.34;
+      ctx.strokeStyle = lineCol;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(r.bx, spineY);
+      ctx.stroke();
+
+      ctx.fillStyle = labelCol;
+      ctx.font = `bold ${Math.max(12, Math.round(width * 0.0135))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(r.label, tipX, tipY + (r.dir < 0 ? -10 : 20));
+    }
+  } else if (background === 'empathy') {
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.05, height * 0.5);
+    ctx.lineTo(width * 0.95, height * 0.5);
+    ctx.moveTo(width * 0.5, height * 0.07);
+    ctx.lineTo(width * 0.5, height * 0.93);
+    ctx.stroke();
+
+    const cx = width * 0.5;
+    const cy = height * 0.5;
+    const cr = Math.min(width, height) * 0.11;
+    ctx.fillStyle = safeColor ?? (isDark ? '#0f172a' : '#f8fafc');
+    ctx.strokeStyle = isDark ? '#38bdf8' : '#0284c7';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(12, Math.round(width * 0.014))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('ผู้เรียน /', cx, cy - 4);
+    ctx.fillText('กลุ่มเป้าหมาย', cx, cy + 16);
+
+    const zones = [
+      { x: width * 0.07, y: height * 0.12, title: 'คิดและรู้สึก (Think & Feel)', hint: 'กังวล หรือคาดหวังอะไร?' },
+      { x: width * 0.53, y: height * 0.12, title: 'มองเห็น (See)', hint: 'เห็นสิ่งรอบตัวหรือปัญหาอะไร?' },
+      { x: width * 0.07, y: height * 0.56, title: 'ได้ยิน (Hear)', hint: 'เพื่อน ครู หรือสังคมพูดว่าอะไร?' },
+      { x: width * 0.53, y: height * 0.56, title: 'พูดและทำ (Say & Do)', hint: 'แสดงออกหรือตัดสินใจอย่างไร?' },
+    ];
+    for (const z of zones) {
+      ctx.fillStyle = labelCol;
+      ctx.font = `bold ${Math.max(14, Math.round(width * 0.016))}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(z.title, z.x, z.y);
+      ctx.fillStyle = isDark ? 'rgba(226, 232, 240, 0.65)' : 'rgba(51, 65, 85, 0.72)';
+      ctx.font = `${Math.max(11, Math.round(width * 0.011))}px sans-serif`;
+      ctx.fillText(z.hint, z.x, z.y + 20);
+    }
+  } else if (background === 'exit_ticket') {
+    const padX = width * 0.04;
+    const padY = height * 0.08;
+    const gap = Math.max(12, Math.round(width * 0.015));
+    const colW = (width - padX * 2 - gap * 2) / 3;
+    const colH = height - padY * 1.8;
+    const cols = [
+      { title: '1. สิ่งที่ได้เรียนรู้วันนี้', hint: 'สรุป 1-2 ประเด็นสำคัญที่เข้าใจ', tint: isDark ? 'rgba(34, 211, 238, 0.12)' : 'rgba(14, 165, 233, 0.08)', stroke: '#06b6d4' },
+      { title: '2. สิ่งที่ยังสงสัย / ติดขัด', hint: 'หัวข้อที่อยากให้ครูทบทวนเพิ่ม', tint: isDark ? 'rgba(245, 158, 11, 0.12)' : 'rgba(245, 158, 11, 0.08)', stroke: '#f59e0b' },
+      { title: '3. สิ่งที่อยากรู้/ลองใช้ต่อ', hint: 'ไอเดียต่อยอดในคาบหน้า', tint: isDark ? 'rgba(16, 185, 129, 0.12)' : 'rgba(16, 185, 129, 0.08)', stroke: '#10b981' },
+    ];
+    cols.forEach((c, idx) => {
+      const cx = padX + idx * (colW + gap);
+      ctx.fillStyle = c.tint;
+      ctx.strokeStyle = c.stroke;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(cx, padY, colW, colH, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = c.stroke;
+      ctx.font = `bold ${Math.max(14, Math.round(width * 0.016))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(c.title, cx + colW / 2, padY + 34);
+
+      ctx.fillStyle = isDark ? 'rgba(226, 232, 240, 0.65)' : 'rgba(51, 65, 85, 0.72)';
+      ctx.font = `${Math.max(11, Math.round(width * 0.011))}px sans-serif`;
+      ctx.fillText(c.hint, cx + colW / 2, padY + 56);
+    });
   }
 
   ctx.restore();
@@ -386,32 +574,7 @@ export async function exportBoardPageToPng(
       ctx.textAlign = t.align;
       ctx.textBaseline = 'top';
 
-      // Wrap lines cleanly by grapheme cluster so Thai combining marks never detach at line breaks
-      const segmenter =
-        typeof Intl !== 'undefined' && 'Segmenter' in Intl
-          ? new Intl.Segmenter('th', { granularity: 'grapheme' })
-          : null;
-      const wrappedLines: string[] = [];
-      for (const paragraph of t.text.split('\n')) {
-        if (!paragraph) {
-          wrappedLines.push('');
-          continue;
-        }
-        const graphemes = segmenter
-          ? Array.from(segmenter.segment(paragraph), (seg) => seg.segment)
-          : Array.from(paragraph);
-        let current = '';
-        for (const ch of graphemes) {
-          const candidate = current + ch;
-          if (current && ctx.measureText(candidate).width > maxLineW) {
-            wrappedLines.push(current);
-            current = ch;
-          } else {
-            current = candidate;
-          }
-        }
-        if (current) wrappedLines.push(current);
-      }
+      const wrappedLines = wrapCanvasTextLines(ctx, t.text, maxLineW);
 
       const tx =
         t.align === 'center' ? ix + iw / 2 : t.align === 'right' ? ix + iw - pad : ix + pad;
@@ -447,6 +610,49 @@ export async function exportBoardPageToPng(
       ctx.fillStyle = '#94a3b8';
       ctx.font = '15px monospace';
       ctx.fillText(item.data.data.url ?? '', ix + 18, iy + 68, maxBrowserTextW);
+    } else if (item.data.kind === 'sticky') {
+      const s = item.data.data;
+      const bgMap: Record<string, string> = {
+        yellow: '#fef08a',
+        pink: '#fbcfe8',
+        mint: '#bbf7d0',
+        sky: '#bae6fd',
+        lavender: '#ddd6fe',
+      };
+      ctx.save();
+      ctx.fillStyle = bgMap[s.color] ?? '#fef08a';
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.18)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(ix, iy, iw, ih, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 17px sans-serif';
+      ctx.textBaseline = 'top';
+      const maxStickyW = Math.max(20, iw - 28);
+      const stickyLines = wrapCanvasTextLines(ctx, s.text || '', maxStickyW);
+      const stickyLineH = 22;
+      const maxTextBottom = iy + ih - 32;
+      for (let li = 0; li < stickyLines.length; li += 1) {
+        const ly = iy + 18 + li * stickyLineH;
+        if (ly + stickyLineH > maxTextBottom) break;
+        ctx.fillText(stickyLines[li], ix + 14, ly, maxStickyW);
+      }
+
+      if (s.authorLabel) {
+        ctx.fillStyle = '#475569';
+        ctx.font = '12px sans-serif';
+        ctx.fillText(s.authorLabel, ix + 14, iy + ih - 24, Math.max(10, maxStickyW - 50));
+      }
+      if (s.votes > 0) {
+        ctx.fillStyle = '#e11d48';
+        ctx.font = 'bold 14px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`♥ ${s.votes}`, ix + iw - 14, iy + ih - 26);
+      }
+      ctx.restore();
     } else {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.fillRect(ix, iy, iw, ih);

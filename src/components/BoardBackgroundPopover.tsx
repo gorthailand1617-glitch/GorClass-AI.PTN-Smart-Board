@@ -23,7 +23,7 @@ interface BoardBackgroundPopoverProps {
   onApplyToAllPages: () => void;
 }
 
-const TEMPLATE_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
+const BASIC_TEMPLATE_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
   { id: 'dark', label: 'กระดานดำ' },
   { id: 'light', label: 'กระดานขาว' },
   { id: 'grid', label: 'ตารางกราฟ' },
@@ -33,6 +33,15 @@ const TEMPLATE_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
   { id: 'tchart', label: 'T-Chart' },
   { id: 'kwl', label: 'K-W-L Chart' },
 ];
+
+const BRAINSTORM_TEMPLATE_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
+  { id: 'swot', label: 'SWOT 4 ช่อง' },
+  { id: 'fishbone', label: 'ผังก้างปลา' },
+  { id: 'empathy', label: 'Empathy Map' },
+  { id: 'exit_ticket', label: 'Exit Ticket' },
+];
+
+const TEMPLATE_OPTIONS = [...BASIC_TEMPLATE_OPTIONS, ...BRAINSTORM_TEMPLATE_OPTIONS];
 
 const BOARD_COLOR_PRESETS: Array<{ color: string; label: string }> = [
   { color: '#090D16', label: 'ดำสนิท' },
@@ -260,7 +269,7 @@ export function BoardBackgroundPopover({
                 ลายเส้นและเทมเพลตการสอน
               </div>
               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                {TEMPLATE_OPTIONS.map((opt) => {
+                {BASIC_TEMPLATE_OPTIONS.map((opt) => {
                   const active = background === opt.id;
                   return (
                     <button
@@ -277,6 +286,29 @@ export function BoardBackgroundPopover({
                         active
                           ? 'border-cyan-400 bg-cyan-500/20 text-cyan-100'
                           : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 mb-1.5 text-[11px] font-bold text-amber-300">
+                เทมเพลต Brainstorm พร้อมคำแนะนำ
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {BRAINSTORM_TEMPLATE_OPTIONS.map((opt) => {
+                  const active = background === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeBackground({ background: opt.id })}
+                      className={`rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        active
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-100'
+                          : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-amber-400/40 hover:bg-slate-800'
                       }`}
                     >
                       {opt.label}

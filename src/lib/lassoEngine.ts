@@ -1,4 +1,5 @@
 import type { CanvasItem, WhiteboardStroke } from '../types';
+import { cloneCanvasItemData } from './canvasHelpers';
 import { clamp01 } from './whiteboardEngine';
 
 export interface NormalizedBox {
@@ -308,7 +309,7 @@ export function duplicateSelection(
       y: Math.max(0, Math.min(1 - it.h, it.y + dy)),
       zIndex: maxZ + 1 + clonedItems.length,
       locked: false,
-      data: structuredClone(it.data),
+      data: cloneCanvasItemData(it.data),
     });
   }
 

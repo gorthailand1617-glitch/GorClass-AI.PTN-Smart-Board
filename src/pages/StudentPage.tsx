@@ -5,12 +5,14 @@ import {
   ExternalLink,
   EyeOff,
   Hand,
+  Heart,
   Lock,
   LogOut,
   MessageSquare,
   Send,
   ShieldCheck,
   Sparkles,
+  StickyNote,
   Timer,
   Vote,
   Zap,
@@ -19,11 +21,11 @@ import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import { StudentPresenterDeck } from '../components/StudentPresenterDeck';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { extractActiveStudentActivities, hashStudentPresenter } from '../lib/canvasHelpers';
+import { extractActiveStudentActivities, hashStudentPresenter, STICKY_NOTE_COLORS } from '../lib/canvasHelpers';
 import { isSafeExternalResourceUrl } from '../lib/mediaParser';
 import { computeTimerDisplay, formatMmSs } from '../lib/timerEngine';
 import { createStudentSync } from '../services/sync';
-import type { SessionDoc, TrafficLightVote } from '../types';
+import type { SessionDoc, StickyNoteColor, TrafficLightVote } from '../types';
 
 const STUDENT_IDENTITY_KEY = 'gorclass_student_identity_v1';
 
@@ -77,12 +79,38 @@ export function StudentPage() {
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [commentSent, setCommentSent] = useState<Record<string, boolean>>({});
   const [buzzedNonces, setBuzzedNonces] = useState<Record<string, number>>({});
+  const [stickyTextDraft, setStickyTextDraft] = useState('');
+  const [stickyColor, setStickyColor] = useState<StickyNoteColor>('yellow');
+  const [stickyAnon, setStickyAnon] = useState(true);
+  const [stickySentMsg, setStickySentMsg] = useState(false);
+  const [stickyCooldownUntil, setStickyCooldownUntil] = useState(0);
+  const [dotVotesByKey, setDotVotesByKey] = useState<Record<string, string[]>>({});
   const [activityFeedback, setActivityFeedback] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const lastNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!joined) {
+      setDotVotesByKey({});
+      return;
+    }
+    try {
+      const raw = window.sessionStorage.getItem(`gorclass_dotvotes_v1_${joined.pin}_${joined.sid}`);
+      if (!raw) {
+        setDotVotesByKey({});
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        setDotVotesByKey(parsed as Record<string, string[]>);
+      }
+    } catch {
+      setDotVotesByKey({});
+    }
+  }, [joined?.pin, joined?.sid]);
 
   const sendBeat = useCallback(async () => {
     if (!joined) return;
@@ -227,6 +255,88 @@ export function StudentPage() {
       await sync.submitActivityResponse(joined.pin, `buzzer:${itemId}`, joined.sid, 'buzz', resetNonce);
     } catch {
       setActivityFeedback('กดไฟไม่สำเร็จ (ครูปิดรับคำตอบแล้ว)');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
+    }
+  };
+
+  const handleSubmitSticky = async (pageId: string, submitResetNonce: number) => {
+    if (!joined || !session || session.isLocked) return;
+    if (Date.now() < stickyCooldownUntil) return;
+    const text = stickyTextDraft.trim().slice(0, 160);
+    if (!text) return;
+    setStickyCooldownUntil(Date.now() + 2500);
+    try {
+      await sync.submitActivityResponse(
+        joined.pin,
+        `sticky:${pageId.slice(0, 48)}`,
+        joined.sid,
+        JSON.stringify({
+          n: Date.now(),
+          c: stickyColor,
+          t: text,
+          anon: stickyAnon,
+        }),
+        submitResetNonce,
+      );
+      setStickyTextDraft('');
+      setStickySentMsg(true);
+      window.setTimeout(() => setStickySentMsg(false), 2200);
+    } catch {
+      setStickyCooldownUntil(0);
+      setActivityFeedback('ส่งโพสต์อิทไม่สำเร็จ (ครูยังไม่เปิดรับโน้ตหรือล็อกกระดานแล้ว)');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
+    }
+  };
+
+  const persistDotVotes = (pinVal: string, sidVal: string, map: Record<string, string[]>) => {
+    try {
+      window.sessionStorage.setItem(`gorclass_dotvotes_v1_${pinVal}_${sidVal}`, JSON.stringify(map));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleToggleDotVote = async (
+    pageId: string,
+    voteResetNonce: number,
+    stickyId: string,
+    maxVotes: number,
+    validStickyIds: Set<string>,
+  ) => {
+    if (!joined || !session || session.isLocked) return;
+    const voteKey = `${pageId}:${voteResetNonce}`;
+    const prev = (dotVotesByKey[voteKey] ?? []).filter((id) => validStickyIds.has(id));
+    let next: string[];
+    if (prev.includes(stickyId)) {
+      next = prev.filter((id) => id !== stickyId);
+    } else {
+      if (prev.length >= maxVotes) {
+        setActivityFeedback(`ใช้สิทธิ์โหวตครบ ${maxVotes} เสียงแล้ว (กดใบเดิมซ้ำเพื่อยกเลิก)`);
+        window.setTimeout(() => setActivityFeedback(null), 2200);
+        return;
+      }
+      next = [...prev, stickyId];
+    }
+    setDotVotesByKey((old) => {
+      const updated = { ...old, [voteKey]: next };
+      persistDotVotes(joined.pin, joined.sid, updated);
+      return updated;
+    });
+    try {
+      await sync.submitActivityResponse(
+        joined.pin,
+        `dotvote:${pageId.slice(0, 48)}`,
+        joined.sid,
+        JSON.stringify(next),
+        voteResetNonce,
+      );
+    } catch {
+      setDotVotesByKey((old) => {
+        const reverted = { ...old, [voteKey]: prev };
+        persistDotVotes(joined.pin, joined.sid, reverted);
+        return reverted;
+      });
+      setActivityFeedback('โหวตไม่สำเร็จ (ครูปิดโหวตหรือล็อกกระดานแล้ว)');
       window.setTimeout(() => setActivityFeedback(null), 2200);
     }
   };
@@ -570,6 +680,149 @@ export function StudentPage() {
                   )}
                 </section>
               ))}
+
+              {acts.brainstorm?.config.allowStudentStickies && (
+                <section className="rounded-3xl border border-amber-400/35 bg-slate-900/85 p-5 shadow-xl">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+                      <StickyNote className="h-4 w-4" /> ส่งโพสต์อิทขึ้นกระดานระดมสมอง
+                    </div>
+                  </div>
+                  <div className="mt-3 flex items-center gap-2">
+                    {STICKY_NOTE_COLORS.map((colorKey) => {
+                      const hexMap: Record<StickyNoteColor, string> = {
+                        yellow: '#fde047',
+                        pink: '#f9a8d4',
+                        mint: '#86efac',
+                        sky: '#7dd3fc',
+                        lavender: '#c4b5fd',
+                      };
+                      return (
+                        <button
+                          key={colorKey}
+                          type="button"
+                          onClick={() => setStickyColor(colorKey)}
+                          style={{ backgroundColor: hexMap[colorKey] }}
+                          aria-label={`เลือกสี ${colorKey}`}
+                          className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                            stickyColor === colorKey
+                              ? 'scale-110 border-white ring-2 ring-amber-400'
+                              : 'border-slate-950/60 opacity-80 hover:opacity-100'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
+                  <textarea
+                    rows={2}
+                    maxLength={160}
+                    disabled={isLocked}
+                    value={stickyTextDraft}
+                    onChange={(e) => setStickyTextDraft(e.target.value)}
+                    placeholder="พิมพ์ไอเดียสั้นๆ ที่อยากแชร์กับห้อง..."
+                    className="mt-3 w-full resize-none rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-amber-400 disabled:opacity-45"
+                  />
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={stickyAnon}
+                        onChange={(e) => setStickyAnon(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-600 bg-slate-950 accent-amber-400"
+                      />
+                      ส่งแบบไม่ระบุชื่อ
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isLocked || !stickyTextDraft.trim() || nowMs < stickyCooldownUntil}
+                      onClick={() =>
+                        void handleSubmitSticky(
+                          acts.brainstorm!.pageId,
+                          acts.brainstorm!.config.submitResetNonce,
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-extrabold text-slate-950 transition hover:bg-amber-300 disabled:opacity-45"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      แปะขึ้นกระดาน
+                    </button>
+                  </div>
+                  {stickySentMsg && (
+                    <div className="mt-2 text-xs font-semibold text-emerald-300">
+                      ✓ แปะโพสต์อิทขึ้นกระดานแล้ว!
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {acts.brainstorm?.config.votingOpen && acts.brainstorm.stickies.length > 0 && (() => {
+                const bs = acts.brainstorm!;
+                const voteKey = `${bs.pageId}:${bs.config.voteResetNonce}`;
+                const validIds = new Set(bs.stickies.map((s) => s.itemId));
+                const chosenIds = (dotVotesByKey[voteKey] ?? []).filter((id) => validIds.has(id));
+                const remaining = Math.max(0, bs.config.maxVotesPerStudent - chosenIds.length);
+                const cardClsMap: Record<StickyNoteColor, string> = {
+                  yellow: 'bg-amber-200 text-slate-900 border-amber-300',
+                  pink: 'bg-pink-200 text-slate-900 border-pink-300',
+                  mint: 'bg-emerald-200 text-slate-900 border-emerald-300',
+                  sky: 'bg-sky-200 text-slate-900 border-sky-300',
+                  lavender: 'bg-violet-200 text-slate-900 border-violet-300',
+                };
+                return (
+                  <section className="rounded-3xl border border-rose-400/35 bg-slate-900/85 p-5 shadow-xl">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-rose-300">
+                        <Heart className="h-4 w-4 fill-rose-400 text-rose-400" />
+                        โหวตไอเดีย (ไม่ระบุตัวตน)
+                      </div>
+                      <span className="rounded-full bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-bold text-rose-200">
+                        เหลือ {remaining}/{bs.config.maxVotesPerStudent} เสียง
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      แตะการ์ดที่ชอบเพื่อลงคะแนน (แตะซ้ำเพื่อยกเลิกเสียงได้)
+                    </p>
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {bs.stickies.map((s) => {
+                        const selected = chosenIds.includes(s.itemId);
+                        return (
+                          <button
+                            key={s.itemId}
+                            type="button"
+                            disabled={isLocked}
+                            onClick={() =>
+                              void handleToggleDotVote(
+                                bs.pageId,
+                                bs.config.voteResetNonce,
+                                s.itemId,
+                                bs.config.maxVotesPerStudent,
+                                validIds,
+                              )
+                            }
+                            className={`flex items-start justify-between gap-2 rounded-2xl border p-3 text-left transition active:scale-[0.98] disabled:opacity-45 ${
+                              cardClsMap[s.data.color]
+                            } ${selected ? 'ring-3 ring-rose-500 shadow-lg' : 'opacity-90 hover:opacity-100'}`}
+                          >
+                            <span className="line-clamp-3 text-xs font-bold leading-snug">
+                              {s.data.text || '(ยังไม่มีข้อความ)'}
+                            </span>
+                            <span
+                              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                                selected
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-slate-900/15 text-slate-800'
+                              }`}
+                            >
+                              <Heart className={`h-3 w-3 ${selected ? 'fill-white' : ''}`} />
+                              {s.data.votes}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })()}
             </>
           );
         })()}

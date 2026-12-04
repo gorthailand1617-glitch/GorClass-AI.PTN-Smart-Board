@@ -19,8 +19,36 @@ const DEFAULT_DIST_DIR = path.resolve(__dirname, '../dist');
 
 const MAX_SESSIONS = 500;
 const MAX_STUDENTS_PER_SESSION = 200;
+const STICKY_COLORS = new Set(['yellow', 'pink', 'mint', 'sky', 'lavender']);
 const DEFAULT_PUBLIC_BROWSER_URL =
   'https://th.wikipedia.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81';
+
+function sanitizeServerBrainstormConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const maxVotesPerStudent =
+    typeof raw.maxVotesPerStudent === 'number' && Number.isFinite(raw.maxVotesPerStudent)
+      ? Math.max(1, Math.min(10, Math.round(raw.maxVotesPerStudent)))
+      : 3;
+  const voteResetNonce =
+    typeof raw.voteResetNonce === 'number' &&
+    Number.isInteger(raw.voteResetNonce) &&
+    raw.voteResetNonce >= 0
+      ? Math.min(1_000_000, raw.voteResetNonce)
+      : 0;
+  const submitResetNonce =
+    typeof raw.submitResetNonce === 'number' &&
+    Number.isInteger(raw.submitResetNonce) &&
+    raw.submitResetNonce >= 0
+      ? Math.min(1_000_000, raw.submitResetNonce)
+      : 0;
+  return {
+    allowStudentStickies: Boolean(raw.allowStudentStickies),
+    votingOpen: Boolean(raw.votingOpen),
+    maxVotesPerStudent,
+    voteResetNonce,
+    submitResetNonce,
+  };
+}
 
 function isSafeServerBrowserUrl(rawUrl) {
   if (typeof rawUrl !== 'string') return null;
@@ -164,6 +192,7 @@ function sanitizeStage(stage) {
         presenter: cleanPresenter,
         pages: board.pages.map((page) => ({
           ...page,
+          brainstorm: sanitizeServerBrainstormConfig(page.brainstorm),
           items: Array.isArray(page.items)
             ? page.items.map((item) => {
                 if (!item || typeof item !== 'object' || !item.data || typeof item.data !== 'object') {
@@ -246,6 +275,31 @@ function sanitizeStage(stage) {
                         history: [cleanUrl],
                         historyIndex: 0,
                         reloadNonce: cleanReloadNonce,
+                      },
+                    },
+                  };
+                }
+                if (item.data.kind === 'sticky' && item.data.data && typeof item.data.data === 'object') {
+                  const raw = item.data.data;
+                  const cleanColor = STICKY_COLORS.has(raw.color) ? raw.color : 'yellow';
+                  const cleanText = typeof raw.text === 'string' ? raw.text.slice(0, 300) : '';
+                  const cleanAuthor =
+                    typeof raw.authorLabel === 'string' && raw.authorLabel.trim()
+                      ? raw.authorLabel.trim().slice(0, 40)
+                      : undefined;
+                  const cleanVotes =
+                    typeof raw.votes === 'number' && Number.isInteger(raw.votes)
+                      ? Math.max(0, Math.min(9999, raw.votes))
+                      : 0;
+                  return {
+                    ...item,
+                    data: {
+                      kind: 'sticky',
+                      data: {
+                        text: cleanText,
+                        color: cleanColor,
+                        ...(cleanAuthor ? { authorLabel: cleanAuthor } : {}),
+                        votes: cleanVotes,
                       },
                     },
                   };
@@ -456,7 +510,7 @@ export function createLanServer(options = {}) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
 
   wss.on('connection', (ws) => {
-    const clientState = { ws, subs: new Map(), lookupTimestamps: [] };
+    const clientState = { ws, subs: new Map(), lookupTimestamps: [], writeTimestamps: [] };
     clients.add(clientState);
 
     const checkLookupRateLimit = () => {
@@ -466,6 +520,16 @@ export function createLanServer(options = {}) {
         return false;
       }
       clientState.lookupTimestamps.push(now);
+      return true;
+    };
+
+    const checkWriteRateLimit = () => {
+      const now = Date.now();
+      clientState.writeTimestamps = clientState.writeTimestamps.filter((t) => now - t < 10_000);
+      if (clientState.writeTimestamps.length >= 30) {
+        return false;
+      }
+      clientState.writeTimestamps.push(now);
       return true;
     };
 
@@ -855,6 +919,10 @@ export function createLanServer(options = {}) {
 
       // Student Traffic Light Vote (requires joined `sid` + valid `studentToken` + unlocked session)
       if (action === 'submit_traffic_light') {
+        if (!checkWriteRateLimit()) {
+          replyErr('RATE_LIMITED', 'ส่งคำตอบเร็วเกินไป กรุณารอสักครู่');
+          return;
+        }
         const entry = getActiveEntry(pin);
         if (!entry || entry.sessionDoc.status !== 'active') {
           replyErr('EXPIRED', 'เซสชันหมดอายุแล้ว');
@@ -894,8 +962,12 @@ export function createLanServer(options = {}) {
         return;
       }
 
-      // Generic Student Activity Response (Poll / Comment / Buzzer / Hand Raise)
+      // Generic Student Activity Response (Poll / Comment / Buzzer / Hand Raise / Sticky / DotVote)
       if (action === 'submit_activity_response') {
+        if (!checkWriteRateLimit()) {
+          replyErr('RATE_LIMITED', 'ส่งคำตอบเร็วเกินไป กรุณารอสักครู่');
+          return;
+        }
         const entry = getActiveEntry(pin);
         if (!entry || entry.sessionDoc.status !== 'active') {
           replyErr('EXPIRED', 'เซสชันหมดอายุแล้ว');
@@ -909,6 +981,24 @@ export function createLanServer(options = {}) {
         if (entry.sessionDoc.isLocked && actId !== 'hand_raise') {
           replyErr('LOCKED', 'ครูกำลังล็อกคำตอบอยู่');
           return;
+        }
+        if (actId.startsWith('sticky:') || actId.startsWith('dotvote:')) {
+          const payload = entry.sessionDoc.stage?.payload;
+          const board = payload?.kind === 'canvas' ? payload.data : null;
+          const activePage = board?.pages?.[board?.activePageIndex ?? 0];
+          const targetPagePrefix = actId.startsWith('sticky:')
+            ? actId.slice('sticky:'.length)
+            : actId.slice('dotvote:'.length);
+          const pageMatch =
+            activePage && typeof activePage.id === 'string' && activePage.id.slice(0, 48) === targetPagePrefix;
+          if (actId.startsWith('sticky:') && (!pageMatch || !activePage.brainstorm?.allowStudentStickies)) {
+            replyErr('CLOSED', 'ครูยังไม่เปิดรับโพสต์อิทในหน้านี้');
+            return;
+          }
+          if (actId.startsWith('dotvote:') && (!pageMatch || !activePage.brainstorm?.votingOpen)) {
+            replyErr('CLOSED', 'ครูปิดการโหวตในหน้านี้แล้ว');
+            return;
+          }
         }
         const sid = typeof msg.sid === 'string' ? msg.sid.trim().slice(0, 64) : '';
         const expectedToken = sid ? entry.studentTokenMap.get(sid) : undefined;
@@ -937,6 +1027,10 @@ export function createLanServer(options = {}) {
       }
 
       if (action === 'clear_activity_response') {
+        if (!checkWriteRateLimit()) {
+          replyErr('RATE_LIMITED', 'คำขอถี่เกินไป กรุณารอสักครู่');
+          return;
+        }
         const entry = getActiveEntry(pin);
         if (!entry || entry.sessionDoc.status !== 'active') {
           replyErr('EXPIRED', 'เซสชันหมดอายุแล้ว');
@@ -950,6 +1044,24 @@ export function createLanServer(options = {}) {
         if (entry.sessionDoc.isLocked && actId !== 'hand_raise') {
           replyErr('LOCKED', 'ครูกำลังล็อกคำตอบอยู่');
           return;
+        }
+        if (actId.startsWith('sticky:') || actId.startsWith('dotvote:')) {
+          const payload = entry.sessionDoc.stage?.payload;
+          const board = payload?.kind === 'canvas' ? payload.data : null;
+          const activePage = board?.pages?.[board?.activePageIndex ?? 0];
+          const targetPagePrefix = actId.startsWith('sticky:')
+            ? actId.slice('sticky:'.length)
+            : actId.slice('dotvote:'.length);
+          const pageMatch =
+            activePage && typeof activePage.id === 'string' && activePage.id.slice(0, 48) === targetPagePrefix;
+          if (actId.startsWith('sticky:') && (!pageMatch || !activePage.brainstorm?.allowStudentStickies)) {
+            replyErr('CLOSED', 'ครูยังไม่เปิดรับโพสต์อิทในหน้านี้');
+            return;
+          }
+          if (actId.startsWith('dotvote:') && (!pageMatch || !activePage.brainstorm?.votingOpen)) {
+            replyErr('CLOSED', 'ครูปิดการโหวตในหน้านี้แล้ว');
+            return;
+          }
         }
         const sid = typeof msg.sid === 'string' ? msg.sid.trim().slice(0, 64) : '';
         const expectedToken = sid ? entry.studentTokenMap.get(sid) : undefined;

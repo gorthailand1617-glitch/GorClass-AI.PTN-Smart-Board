@@ -188,7 +188,11 @@ export function CanvasItemFrame({
   const activePanX = previewPan ? previewPan.panX : basePanX;
   const activePanY = previewPan ? previewPan.panY : basePanY;
   const canZoomContent =
-    interactive && !passThroughPointer && item.type !== 'text' && Boolean(onChangeViewport);
+    interactive &&
+    !passThroughPointer &&
+    item.type !== 'text' &&
+    item.type !== 'sticky' &&
+    Boolean(onChangeViewport);
   const canPanContent =
     canZoomContent && (activeZoom !== 1 || item.type === 'image' || item.type === 'pdf_slide');
 
@@ -227,7 +231,7 @@ export function CanvasItemFrame({
   useEffect(() => {
     const frameEl = frameRef.current;
     const viewportEl = viewportRef.current;
-    if (!frameEl || !interactive || item.type === 'text' || !onChangeViewport) return;
+    if (!frameEl || !interactive || item.type === 'text' || item.type === 'sticky' || !onChangeViewport) return;
 
     const onNativeWheel = (e: WheelEvent) => {
       const { itemId, onChangeViewport: commitViewport, passThroughPointer: passThrough } =
@@ -391,7 +395,7 @@ export function CanvasItemFrame({
       const nextY = Math.max(0, Math.min(1 - state.origH, state.origY + dy));
       return { kind: 'geom' as const, geom: { x: nextX, y: nextY, w: state.origW, h: state.origH } };
     }
-    const minW = item.type === 'text' ? 0.1 : 0.16;
+    const minW = item.type === 'text' ? 0.1 : item.type === 'sticky' ? 0.13 : 0.16;
     const minH = item.type === 'text' ? 0.07 : 0.14;
     const geom = computeResizedItemGeometry(
       { x: state.origX, y: state.origY, w: state.origW, h: state.origH },
@@ -661,7 +665,7 @@ export function CanvasItemFrame({
             className="flex items-center gap-0.5"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {onChangeViewport && item.type !== 'text' && (
+            {onChangeViewport && item.type !== 'text' && item.type !== 'sticky' && (
               <div className="mr-1 flex items-center rounded bg-slate-900/90 px-0.5 text-[10px]">
                 <button
                   type="button"
@@ -689,12 +693,12 @@ export function CanvasItemFrame({
                 </button>
               </div>
             )}
-            {onDuplicate && item.type === 'text' && (
+            {onDuplicate && (item.type === 'text' || item.type === 'sticky') && (
               <button
                 type="button"
                 onClick={() => onDuplicate(item.id)}
-                title="คัดลอกกล่องข้อความเพิ่ม (+)"
-                aria-label="คัดลอกกล่องข้อความเพิ่ม"
+                title={item.type === 'sticky' ? 'คัดลอกโพสต์อิทเพิ่ม (+)' : 'คัดลอกกล่องข้อความเพิ่ม (+)'}
+                aria-label={item.type === 'sticky' ? 'คัดลอกโพสต์อิทเพิ่ม' : 'คัดลอกกล่องข้อความเพิ่ม'}
                 className="rounded bg-cyan-500/20 p-1 text-cyan-200 hover:bg-cyan-500/35 hover:text-white"
               >
                 <Plus className="h-3 w-3" />

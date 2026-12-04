@@ -10,8 +10,11 @@ import {
   verifySignedBroadcast,
 } from '../lib/broadcastAuth';
 import {
+  aggregateDotVotes,
   clampItemPan,
   clampItemZoom,
+  cloneCanvasItemData,
+  clusterStickyNotesByColor,
   computePinchViewport,
   computeResizedItemGeometry,
   computeWheelViewport,
@@ -19,13 +22,17 @@ import {
   createDefaultCanvasBoard,
   encodePresenterCommand,
   extractActiveStudentActivities,
+  findNextStickySlot,
   hashStudentPresenter,
   isDarkHexColor,
   parsePresenterCommand,
+  sanitizeBrainstormConfig,
   sanitizeHexColor,
   sanitizeStageForPublic,
+  sanitizeStickyNoteData,
   sanitizeTextBoxData,
   sanitizeWebBrowserData,
+  sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
 import {
@@ -1318,5 +1325,328 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     if (sanitizedItem.data.kind === 'browser') {
       expect(sanitizedItem.data.data.url).toBe(DEFAULT_BROWSER_URL);
     }
+  });
+
+  it('supports Phase 2 sticky notes, anonymous dot voting, auto-cluster, sort, templates, and Stage isolation', () => {
+    // 1. Sticky note & brainstorm config sanitization
+    const cleanSticky = sanitizeStickyNoteData({
+      color: 'invalid' as unknown as 'yellow',
+      text: 'A'.repeat(400),
+      authorLabel: '   #12 นนท์   ',
+      votes: -5,
+      teacherVotes: 2,
+      sourceSubmissionKey: 'cmt-1-secret',
+    });
+    expect(cleanSticky.color).toBe('yellow');
+    expect(cleanSticky.text.length).toBe(300);
+    expect(cleanSticky.authorLabel).toBe('#12 นนท์');
+    expect(cleanSticky.votes).toBe(0);
+    expect(cleanSticky.teacherVotes).toBe(2);
+    expect(cleanSticky.sourceSubmissionKey).toBe('cmt-1-secret');
+
+    const cleanCfg = sanitizeBrainstormConfig({
+      allowStudentStickies: true,
+      votingOpen: true,
+      maxVotesPerStudent: 99,
+      voteResetNonce: 2,
+      submitResetNonce: -1,
+    });
+    expect(cleanCfg).toEqual({
+      allowStudentStickies: true,
+      votingOpen: true,
+      maxVotesPerStudent: 10,
+      voteResetNonce: 2,
+      submitResetNonce: 0,
+    });
+
+    // 2. Auto-cluster by color & sort by votes leave non-sticky / locked stickies untouched
+    const textItem = createCanvasItem('text', { id: 'txt-1', x: 0.7, y: 0.7 });
+    const sPink = createCanvasItem('sticky', {
+      id: 'st-pink',
+      data: { kind: 'sticky', data: { text: 'ไอเดียชมพู', color: 'pink', votes: 5 } },
+    });
+    const sYellow = createCanvasItem('sticky', {
+      id: 'st-yellow',
+      data: { kind: 'sticky', data: { text: 'ไอเดียเหลือง', color: 'yellow', votes: 1 } },
+    });
+    const sMint = createCanvasItem('sticky', {
+      id: 'st-mint',
+      data: { kind: 'sticky', data: { text: 'ไอเดียมินต์', color: 'mint', votes: 8 } },
+    });
+    const sLocked = createCanvasItem('sticky', {
+      id: 'st-locked',
+      x: 0.81,
+      y: 0.72,
+      locked: true,
+      data: { kind: 'sticky', data: { text: 'ตรึงไว้', color: 'lavender', votes: 99 } },
+    });
+
+    const clustered = clusterStickyNotesByColor([textItem, sPink, sYellow, sMint, sLocked]);
+    expect(clustered.find((i) => i.id === 'txt-1')?.x).toBe(0.7);
+    expect(clustered.find((i) => i.id === 'st-locked')?.x).toBe(0.81);
+    const cy = clustered.find((i) => i.id === 'st-yellow')!;
+    const cp = clustered.find((i) => i.id === 'st-pink')!;
+    const cm = clustered.find((i) => i.id === 'st-mint')!;
+    // Canonical order: yellow < pink < mint on X axis, bounded inside [0, 1]
+    expect(cy.x).toBeLessThan(cp.x);
+    expect(cp.x).toBeLessThan(cm.x);
+    for (const c of [cy, cp, cm]) {
+      expect(c.x).toBeGreaterThanOrEqual(0);
+      expect(c.x + c.w).toBeLessThanOrEqual(1);
+      expect(c.y).toBeGreaterThanOrEqual(0);
+      expect(c.y + c.h).toBeLessThanOrEqual(1);
+    }
+
+    const sorted = sortStickyNotesByVotes([textItem, sYellow, sPink, sMint, sLocked]);
+    const sm = sorted.find((i) => i.id === 'st-mint')!;
+    const sp = sorted.find((i) => i.id === 'st-pink')!;
+    const sy = sorted.find((i) => i.id === 'st-yellow')!;
+    // Votes: mint (8) top-left -> pink (5) top-right -> yellow (1) next row (2-column grid for 3 cards)
+    expect(sm.y).toBe(sp.y);
+    expect(sm.x).toBeLessThan(sp.x);
+    expect(sy.y).toBeGreaterThan(sp.y);
+    expect(sorted.find((i) => i.id === 'st-locked')?.x).toBe(0.81);
+
+    // 3. findNextStickySlot finds open slot avoiding occupied card
+    const nextSlot = findNextStickySlot([sYellow]);
+    expect(nextSlot.x).toBeGreaterThanOrEqual(0);
+    expect(nextSlot.y).toBeGreaterThanOrEqual(0);
+
+    // 4. Dot-vote aggregation enforces quota, deduplicates per student, ignores unknown IDs & old nonces
+    const validIds = new Set(['st-pink', 'st-yellow', 'st-mint']);
+    const dotResponses: ResponseDoc[] = [
+      // Duplicate + exceeds quota (max 2) + unknown ID -> counts only ['st-pink', 'st-mint']
+      {
+        sid: 'stu-1',
+        actId: 'dotvote:page-1',
+        answer: JSON.stringify(['st-pink', 'st-pink', 'unknown-id', 'st-mint', 'st-yellow']),
+        ts: 100,
+        isApproved: true,
+        resetNonce: 1,
+      },
+      // Old resetNonce -> ignored
+      {
+        sid: 'stu-2',
+        actId: 'dotvote:page-1',
+        answer: JSON.stringify(['st-yellow']),
+        ts: 101,
+        isApproved: true,
+        resetNonce: 0,
+      },
+      // Valid single vote
+      {
+        sid: 'stu-3',
+        actId: 'dotvote:page-1',
+        answer: JSON.stringify(['st-mint']),
+        ts: 102,
+        isApproved: true,
+        resetNonce: 1,
+      },
+      // Malformed JSON -> safely skipped
+      {
+        sid: 'stu-4',
+        actId: 'dotvote:page-1',
+        answer: '{bad-json',
+        ts: 103,
+        isApproved: true,
+        resetNonce: 1,
+      },
+    ];
+    const counts = aggregateDotVotes(dotResponses, 'page-1', 1, validIds, 2);
+    expect(counts).toEqual({ 'st-pink': 1, 'st-mint': 2 });
+
+    // 5. extractActiveStudentActivities & Stage stripping of private sticky metadata + Brainstorm templates round-trip
+    const board = createDefaultCanvasBoard();
+    board.pages[0].background = 'swot';
+    board.pages[0].brainstorm = cleanCfg;
+    board.pages[0].items.push({
+      ...sPink,
+      data: {
+        kind: 'sticky',
+        data: {
+          text: 'แนวคิดเด่น',
+          color: 'pink',
+          votes: 4,
+          teacherVotes: 1,
+          sourceSubmissionKey: 'internal-key',
+        },
+      },
+    });
+
+    const acts = extractActiveStudentActivities(board);
+    expect(acts.brainstorm).not.toBeNull();
+    expect(acts.brainstorm?.config.allowStudentStickies).toBe(true);
+    expect(acts.brainstorm?.stickies).toHaveLength(1);
+
+    const publicStage = sanitizeStageForPublic({
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: false,
+      trafficResetNonce: 0,
+      updatedAt: 1,
+      payload: { kind: 'canvas', data: board },
+    });
+    const publicSticky =
+      publicStage.payload.kind === 'canvas' && publicStage.payload.data.pages[0].items[0];
+    expect(publicSticky && publicSticky.data.kind === 'sticky').toBe(true);
+    if (publicSticky && publicSticky.data.kind === 'sticky') {
+      expect(publicSticky.data.data.votes).toBe(4);
+      expect(publicSticky.data.data.teacherVotes).toBeUndefined();
+      expect(publicSticky.data.data.sourceSubmissionKey).toBeUndefined();
+    }
+
+    for (const tpl of ['swot', 'fishbone', 'empathy', 'exit_ticket'] as const) {
+      board.pages[0].background = tpl;
+      const saved = serializeBoardProject({ title: `Template ${tpl}`, board });
+      const loaded = parseBoardProject(saved);
+      expect(loaded.board.pages[0].background).toBe(tpl);
+      expect(loaded.board.pages[0].brainstorm).toEqual(cleanCfg);
+      expect(loaded.board.pages[0].items[0].data.kind).toBe('sticky');
+    }
+
+    // cloneCanvasItemData resets votes, teacherVotes, and sourceSubmissionKey on cloned stickies
+    const clonedStickyData = cloneCanvasItemData(board.pages[0].items[0].data);
+    expect(clonedStickyData.kind).toBe('sticky');
+    if (clonedStickyData.kind === 'sticky') {
+      expect(clonedStickyData.data.text).toBe('แนวคิดเด่น');
+      expect(clonedStickyData.data.color).toBe('pink');
+      expect(clonedStickyData.data.votes).toBe(0);
+      expect(clonedStickyData.data.teacherVotes).toBeUndefined();
+      expect(clonedStickyData.data.sourceSubmissionKey).toBeUndefined();
+    }
+  });
+
+  it('enforces Brainstorm allowStudentStickies/votingOpen over LAN WebSocket and strips sticky secrets on Stage', async () => {
+    const lan = createLanServer({ port: 0, host: '127.0.0.1' });
+    const port = await lan.listen();
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const ctrl = createLanControllerSync(wsUrl, WsCtor);
+    const stage = createLanStageSync(wsUrl, WsCtor);
+    const stu = createLanStudentSync(wsUrl, WsCtor);
+
+    cleanups.push(async () => {
+      ctrl.closeConnection();
+      stage.closeConnection();
+      stu.closeConnection();
+      await lan.close();
+    });
+
+    await ctrl.createOrResumeSession({ pin: '8821', title: 'Brainstorm LAN' });
+    await stu.joinSession('8821', { sid: 's1', no: '1', nickname: 'ต้นกล้า' });
+
+    const board = createDefaultCanvasBoard();
+    const pageId = board.pages[0].id;
+    const stickyItem = createCanvasItem('sticky', {
+      id: 'st-lan-1',
+      data: {
+        kind: 'sticky',
+        data: {
+          text: 'ไอเดียเริ่มต้น',
+          color: 'mint',
+          votes: 2,
+          teacherVotes: 2,
+          sourceSubmissionKey: 'private-teacher-key',
+        },
+      },
+    });
+    board.pages[0].items.push(stickyItem);
+    board.pages[0].brainstorm = {
+      allowStudentStickies: false,
+      votingOpen: false,
+      maxVotesPerStudent: 3,
+      voteResetNonce: 0,
+      submitResetNonce: 0,
+    };
+
+    let stageSnapshot: any = null;
+    const unsubStage = stage.subscribeSession('8821', (doc) => {
+      stageSnapshot = doc;
+    });
+    let teacherResponses: ResponseDoc[] = [];
+    const unsubResp = ctrl.subscribeActivityResponses('8821', (rows) => {
+      teacherResponses = rows;
+    });
+
+    await ctrl.updateStage('8821', {
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: false,
+      trafficResetNonce: 0,
+      updatedAt: Date.now(),
+      payload: { kind: 'canvas', data: board },
+    });
+    await waitFor(60);
+
+    // Stage receives sticky item without teacherVotes / sourceSubmissionKey
+    const stageSticky = stageSnapshot?.stage?.payload?.data?.pages?.[0]?.items?.[0];
+    expect(stageSticky?.data?.kind).toBe('sticky');
+    expect(stageSticky?.data?.data?.votes).toBe(2);
+    expect(stageSticky?.data?.data?.teacherVotes).toBeUndefined();
+    expect(stageSticky?.data?.data?.sourceSubmissionKey).toBeUndefined();
+
+    // Closed sticky submission & closed dotvote must be rejected by LAN server
+    await expect(
+      stu.submitActivityResponse(
+        '8821',
+        `sticky:${pageId.slice(0, 48)}`,
+        's1',
+        JSON.stringify({ n: 1, c: 'sky', t: 'แอบส่ง', anon: true }),
+        0
+      )
+    ).rejects.toThrow();
+
+    await expect(
+      stu.submitActivityResponse(
+        '8821',
+        `dotvote:${pageId.slice(0, 48)}`,
+        's1',
+        JSON.stringify(['st-lan-1']),
+        0
+      )
+    ).rejects.toThrow();
+
+    // Open both flags -> submissions succeed
+    board.pages[0].brainstorm = {
+      allowStudentStickies: true,
+      votingOpen: true,
+      maxVotesPerStudent: 3,
+      voteResetNonce: 0,
+      submitResetNonce: 0,
+    };
+    await ctrl.updateStage('8821', {
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: false,
+      trafficResetNonce: 0,
+      updatedAt: Date.now(),
+      payload: { kind: 'canvas', data: board },
+    });
+    await waitFor(50);
+
+    await stu.submitActivityResponse(
+      '8821',
+      `sticky:${pageId.slice(0, 48)}`,
+      's1',
+      JSON.stringify({ n: 2, c: 'sky', t: 'ไอเดียจากมือถือ', anon: true }),
+      0
+    );
+    await stu.submitActivityResponse(
+      '8821',
+      `dotvote:${pageId.slice(0, 48)}`,
+      's1',
+      JSON.stringify(['st-lan-1']),
+      0
+    );
+    await waitFor(60);
+
+    expect(teacherResponses.some((r) => r.actId === `sticky:${pageId.slice(0, 48)}`)).toBe(true);
+    expect(teacherResponses.some((r) => r.actId === `dotvote:${pageId.slice(0, 48)}`)).toBe(true);
+
+    unsubStage();
+    unsubResp();
   });
 });

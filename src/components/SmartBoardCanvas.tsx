@@ -630,65 +630,76 @@ export function SmartBoardCanvas({
 
         {/* Layer 2: Freeform Media & Interactive Classroom Widgets (keep insertion order so zIndex changes never drop focus) */}
         <div className="absolute inset-0 z-10 pointer-events-none">
-          {page.items.map((item) => {
-            const isTextItem = item.type === 'text';
-            const autoHideChrome =
-              isTextItem ||
-              (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
-            return (
-              <CanvasItemFrame
-                key={item.id}
-                item={item}
-                interactive={interactive}
-                passThroughPointer={inkCaptureActive}
-                autoHideChrome={autoHideChrome}
-                frameless={isTextItem}
-                selected={selectedItemId === item.id}
-                boardRef={boardRef}
-                onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
-                onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
-                onSelect={(id) => onSelectItem?.(id)}
-                onDuplicate={isTextItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
-                onContextMenu={(id, ev) => {
-                  if (!onBoardContextMenu || !boardRef.current) return;
-                  const rect = boardRef.current.getBoundingClientRect();
-                  const [nx, ny] = normalizePoint(ev.clientX, ev.clientY, rect);
-                  onBoardContextMenu({
-                    kind: 'item',
-                    itemId: id,
-                    clientX: ev.clientX,
-                    clientY: ev.clientY,
-                    nx,
-                    ny,
-                  });
-                }}
-                onBringToFront={(id) => onBringItemToFront?.(id)}
-                onToggleLock={(id) => onToggleItemLock?.(id)}
-                onDelete={(id) => onDeleteItem?.(id)}
-              >
-            <CanvasWidgetContent
-              item={item}
-              interactive={interactive}
-              pin={pin}
-              joinUrl={joinUrl}
-              roster={roster}
-              pickedStudentIds={pickedStudentIds}
-              attendance={attendance}
-              activityResponses={activityResponses}
-              nowMs={nowMs}
-              stageSoundMeter={stageSoundMeter}
-              slideDecks={slideDecks}
-              autoFocusTextItemId={autoFocusTextItemId}
-              onUpdateData={(id, nextData) => onUpdateItemData?.(id, nextData)}
-              onSpinStudent={onSpinStudent}
-              onResetStudentPool={onResetStudentPool}
-              onClearActivityResponses={onClearActivityResponses}
-              onAwardPoint={onAwardPoint}
-            />
-            </CanvasItemFrame>
-          );
-        })}
-      </div>
+          {(() => {
+            const maxStickyVotes = page.items.reduce(
+              (m, it) => (it.data.kind === 'sticky' ? Math.max(m, it.data.data.votes) : m),
+              0
+            );
+            const brainstormVotingOpen = Boolean(page.brainstorm?.votingOpen);
+            return page.items.map((item) => {
+              const isTextItem = item.type === 'text';
+              const isStickyItem = item.type === 'sticky';
+              const isFramelessItem = isTextItem || isStickyItem;
+              const autoHideChrome =
+                isFramelessItem ||
+                (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
+              return (
+                <CanvasItemFrame
+                  key={item.id}
+                  item={item}
+                  interactive={interactive}
+                  passThroughPointer={inkCaptureActive}
+                  autoHideChrome={autoHideChrome}
+                  frameless={isFramelessItem}
+                  selected={selectedItemId === item.id}
+                  boardRef={boardRef}
+                  onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
+                  onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
+                  onSelect={(id) => onSelectItem?.(id)}
+                  onDuplicate={isFramelessItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
+                  onContextMenu={(id, ev) => {
+                    if (!onBoardContextMenu || !boardRef.current) return;
+                    const rect = boardRef.current.getBoundingClientRect();
+                    const [nx, ny] = normalizePoint(ev.clientX, ev.clientY, rect);
+                    onBoardContextMenu({
+                      kind: 'item',
+                      itemId: id,
+                      clientX: ev.clientX,
+                      clientY: ev.clientY,
+                      nx,
+                      ny,
+                    });
+                  }}
+                  onBringToFront={(id) => onBringItemToFront?.(id)}
+                  onToggleLock={(id) => onToggleItemLock?.(id)}
+                  onDelete={(id) => onDeleteItem?.(id)}
+                >
+                  <CanvasWidgetContent
+                    item={item}
+                    interactive={interactive}
+                    pin={pin}
+                    joinUrl={joinUrl}
+                    roster={roster}
+                    pickedStudentIds={pickedStudentIds}
+                    attendance={attendance}
+                    activityResponses={activityResponses}
+                    nowMs={nowMs}
+                    stageSoundMeter={stageSoundMeter}
+                    slideDecks={slideDecks}
+                    autoFocusTextItemId={autoFocusTextItemId}
+                    maxStickyVotes={maxStickyVotes}
+                    brainstormVotingOpen={brainstormVotingOpen}
+                    onUpdateData={(id, nextData) => onUpdateItemData?.(id, nextData)}
+                    onSpinStudent={onSpinStudent}
+                    onResetStudentPool={onResetStudentPool}
+                    onClearActivityResponses={onClearActivityResponses}
+                    onAwardPoint={onAwardPoint}
+                  />
+                </CanvasItemFrame>
+              );
+            });
+          })()}
+        </div>
 
       {/* Auto-dismissing Floating Comment Popups on Stage & Controller */}
       {commentPopups.length > 0 && (

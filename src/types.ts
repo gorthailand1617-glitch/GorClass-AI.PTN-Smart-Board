@@ -133,7 +133,11 @@ export type WhiteboardBackground =
   | 'dots'
   | 'venn'
   | 'tchart'
-  | 'kwl';
+  | 'kwl'
+  | 'swot'
+  | 'fishbone'
+  | 'empathy'
+  | 'exit_ticket';
 
 export interface WhiteboardStroke {
   id: string;
@@ -177,6 +181,7 @@ export type CanvasItemType =
   | 'embed'
   | 'browser'
   | 'note'
+  | 'sticky'
   | 'text'
   | 'timer'
   | 'sound'
@@ -288,10 +293,30 @@ export interface WebBrowserData {
   reloadNonce?: number;
 }
 
+export type StickyNoteColor = 'yellow' | 'pink' | 'mint' | 'sky' | 'lavender';
+
+export interface StickyNoteData {
+  text: string;
+  color: StickyNoteColor;
+  authorLabel?: string;
+  votes: number;
+  teacherVotes?: number;
+  sourceSubmissionKey?: string;
+}
+
+export interface BrainstormPageConfig {
+  allowStudentStickies: boolean;
+  votingOpen: boolean;
+  maxVotesPerStudent: number;
+  voteResetNonce: number;
+  submitResetNonce: number;
+}
+
 export type CanvasItemData =
   | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
   | { kind: 'browser'; data: WebBrowserData }
   | { kind: 'note'; data: NoteData }
+  | { kind: 'sticky'; data: StickyNoteData }
   | { kind: 'text'; data: TextBoxData }
   | { kind: 'timer'; data: TimerPayload }
   | { kind: 'sound'; data: SoundMeterPayload }
@@ -347,6 +372,7 @@ export interface CanvasPage {
   items: CanvasItem[];
   strokes: WhiteboardStroke[];
   shade: ScreenShadeState;
+  brainstorm?: BrainstormPageConfig;
 }
 
 export interface StudentPresenterRef {

@@ -1,14 +1,19 @@
 import type {
+  BrainstormPageConfig,
   BuzzerData,
   CanvasBoardPayload,
   CanvasItem,
+  CanvasItemData,
   CanvasItemType,
   CanvasPage,
   CommentWallData,
   PollData,
   PresenterCommand,
+  ResponseDoc,
   SharedResourcePush,
   StageState,
+  StickyNoteColor,
+  StickyNoteData,
   TextAlign,
   TextBgStyle,
   TextBoxData,
@@ -131,6 +136,89 @@ export function sanitizeWebBrowserData(
     history: validHistory,
     historyIndex,
     reloadNonce,
+  };
+}
+
+export const STICKY_NOTE_COLORS: ReadonlyArray<StickyNoteColor> = [
+  'yellow',
+  'pink',
+  'mint',
+  'sky',
+  'lavender',
+];
+
+export const DEFAULT_BRAINSTORM_CONFIG: BrainstormPageConfig = {
+  allowStudentStickies: false,
+  votingOpen: false,
+  maxVotesPerStudent: 3,
+  voteResetNonce: 0,
+  submitResetNonce: 0,
+};
+
+export function sanitizeStickyNoteData(raw: unknown): StickyNoteData {
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Partial<StickyNoteData>)
+      : {};
+  const color: StickyNoteColor = STICKY_NOTE_COLORS.includes(src.color as StickyNoteColor)
+    ? (src.color as StickyNoteColor)
+    : 'yellow';
+  const text = typeof src.text === 'string' ? src.text.slice(0, 300) : '';
+  const authorLabel =
+    typeof src.authorLabel === 'string' && src.authorLabel.trim()
+      ? src.authorLabel.trim().slice(0, 40)
+      : undefined;
+  const votes =
+    typeof src.votes === 'number' && Number.isInteger(src.votes)
+      ? Math.max(0, Math.min(9999, src.votes))
+      : 0;
+  const teacherVotes =
+    typeof src.teacherVotes === 'number' &&
+    Number.isInteger(src.teacherVotes) &&
+    src.teacherVotes > 0
+      ? Math.min(999, src.teacherVotes)
+      : undefined;
+  const sourceSubmissionKey =
+    typeof src.sourceSubmissionKey === 'string' && src.sourceSubmissionKey.trim()
+      ? src.sourceSubmissionKey.trim().slice(0, 80)
+      : undefined;
+
+  return {
+    text,
+    color,
+    ...(authorLabel ? { authorLabel } : {}),
+    votes,
+    ...(teacherVotes !== undefined ? { teacherVotes } : {}),
+    ...(sourceSubmissionKey ? { sourceSubmissionKey } : {}),
+  };
+}
+
+export function sanitizeBrainstormConfig(raw: unknown): BrainstormPageConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Partial<BrainstormPageConfig>;
+  const maxVotesPerStudent =
+    typeof src.maxVotesPerStudent === 'number' && Number.isFinite(src.maxVotesPerStudent)
+      ? Math.max(1, Math.min(10, Math.round(src.maxVotesPerStudent)))
+      : 3;
+  const voteResetNonce =
+    typeof src.voteResetNonce === 'number' &&
+    Number.isInteger(src.voteResetNonce) &&
+    src.voteResetNonce >= 0
+      ? Math.min(1_000_000, src.voteResetNonce)
+      : 0;
+  const submitResetNonce =
+    typeof src.submitResetNonce === 'number' &&
+    Number.isInteger(src.submitResetNonce) &&
+    src.submitResetNonce >= 0
+      ? Math.min(1_000_000, src.submitResetNonce)
+      : 0;
+
+  return {
+    allowStudentStickies: Boolean(src.allowStudentStickies),
+    votingOpen: Boolean(src.votingOpen),
+    maxVotesPerStudent,
+    voteResetNonce,
+    submitResetNonce,
   };
 }
 
@@ -353,6 +441,27 @@ export function createCanvasItem(
     };
   }
 
+  if (type === 'sticky') {
+    return {
+      id,
+      type,
+      x: 0.08,
+      y: 0.12,
+      w: 0.19,
+      h: 0.24,
+      zIndex,
+      data: {
+        kind: 'sticky',
+        data: {
+          text: '',
+          color: 'yellow',
+          votes: 0,
+        },
+      },
+      ...overrides,
+    };
+  }
+
   if (type === 'browser') {
     return {
       id,
@@ -417,6 +526,11 @@ export interface ActiveStudentActivities {
   polls: Array<{ itemId: string; data: PollData }>;
   commentWalls: Array<{ itemId: string; data: CommentWallData }>;
   buzzers: Array<{ itemId: string; data: BuzzerData }>;
+  brainstorm: {
+    pageId: string;
+    config: BrainstormPageConfig;
+    stickies: Array<{ itemId: string; data: StickyNoteData }>;
+  } | null;
   sharedResource: SharedResourcePush | null;
 }
 
@@ -427,6 +541,7 @@ export function extractActiveStudentActivities(board: CanvasBoardPayload): Activ
       polls: [],
       commentWalls: [],
       buzzers: [],
+      brainstorm: null,
       sharedResource: board.sharedResource ?? null,
     };
   }
@@ -434,6 +549,7 @@ export function extractActiveStudentActivities(board: CanvasBoardPayload): Activ
   const polls: Array<{ itemId: string; data: PollData }> = [];
   const commentWalls: Array<{ itemId: string; data: CommentWallData }> = [];
   const buzzers: Array<{ itemId: string; data: BuzzerData }> = [];
+  const stickies: Array<{ itemId: string; data: StickyNoteData }> = [];
 
   for (const item of page.items) {
     if (item.data.kind === 'poll') {
@@ -442,13 +558,22 @@ export function extractActiveStudentActivities(board: CanvasBoardPayload): Activ
       commentWalls.push({ itemId: item.id, data: item.data.data });
     } else if (item.data.kind === 'buzzer') {
       buzzers.push({ itemId: item.id, data: item.data.data });
+    } else if (item.data.kind === 'sticky') {
+      stickies.push({ itemId: item.id, data: sanitizeStickyNoteData(item.data.data) });
     }
   }
+
+  const bsConfig = sanitizeBrainstormConfig(page.brainstorm);
+  const brainstorm =
+    bsConfig && (bsConfig.allowStudentStickies || bsConfig.votingOpen)
+      ? { pageId: page.id, config: bsConfig, stickies }
+      : null;
 
   return {
     polls,
     commentWalls,
     buzzers,
+    brainstorm,
     sharedResource: board.sharedResource ?? null,
   };
 }
@@ -681,6 +806,7 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
               ? page.backgroundImage
               : undefined,
           backgroundFit: page.backgroundFit === 'contain' ? 'contain' : 'cover',
+          brainstorm: sanitizeBrainstormConfig(page.brainstorm),
           items: page.items.map((rawItem) => {
             const item: CanvasItem = {
               ...rawItem,
@@ -726,6 +852,21 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
                 data: {
                   kind: 'text' as const,
                   data: sanitizeTextBoxData(item.data.data),
+                },
+              };
+            }
+            if (item.data.kind === 'sticky') {
+              const cleanSticky = sanitizeStickyNoteData(item.data.data);
+              const {
+                sourceSubmissionKey: _omitKey,
+                teacherVotes: _omitTeacherVotes,
+                ...publicSticky
+              } = cleanSticky;
+              return {
+                ...item,
+                data: {
+                  kind: 'sticky' as const,
+                  data: publicSticky,
                 },
               };
             }
@@ -922,4 +1063,173 @@ export function computePinchViewport(
   const nextPanY = clampItemPan(cy1 - scaleRatio * (cy0 - basePanY));
 
   return { zoom: nextZoom, panX: nextPanX, panY: nextPanY };
+}
+
+export function findNextStickySlot(
+  existingItems: CanvasItem[],
+  w = 0.19,
+  h = 0.24
+): { x: number; y: number } {
+  const stickyBoxes = existingItems.filter((it) => it.type === 'sticky');
+  const cols = 4;
+  const rows = 3;
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const cx = Math.min(1 - w, 0.05 + col * 0.225);
+      const cy = Math.min(1 - h, 0.1 + row * 0.27);
+      const overlaps = stickyBoxes.some(
+        (b) => cx < b.x + b.w - 0.01 && cx + w > b.x + 0.01 && cy < b.y + b.h - 0.01 && cy + h > b.y + 0.01
+      );
+      if (!overlaps) {
+        return { x: Math.round(cx * 1000) / 1000, y: Math.round(cy * 1000) / 1000 };
+      }
+    }
+  }
+  const idx = stickyBoxes.length;
+  const fallbackX = Math.min(1 - w, 0.06 + (idx % 5) * 0.17 + Math.floor(idx / 15) * 0.02);
+  const fallbackY = Math.min(1 - h, 0.12 + (Math.floor(idx / 5) % 3) * 0.24);
+  return {
+    x: Math.round(fallbackX * 1000) / 1000,
+    y: Math.round(fallbackY * 1000) / 1000,
+  };
+}
+
+export function cloneCanvasItemData(data: CanvasItemData): CanvasItemData {
+  const cloned = structuredClone(data);
+  if (cloned.kind === 'sticky') {
+    const clean = sanitizeStickyNoteData(cloned.data);
+    return {
+      kind: 'sticky',
+      data: {
+        text: clean.text,
+        color: clean.color,
+        ...(clean.authorLabel ? { authorLabel: clean.authorLabel } : {}),
+        votes: 0,
+      },
+    };
+  }
+  return cloned;
+}
+
+export function clusterStickyNotesByColor(items: CanvasItem[]): CanvasItem[] {
+  const unlocked = items.filter((it) => it.data.kind === 'sticky' && !it.locked);
+  if (unlocked.length === 0) return items;
+
+  const groups = STICKY_NOTE_COLORS.map((color) =>
+    unlocked.filter((it) => it.data.kind === 'sticky' && it.data.data.color === color)
+  ).filter((g) => g.length > 0);
+  if (groups.length === 0) return items;
+
+  const maxPerSubCol =
+    unlocked.length > 15 ? Math.min(6, Math.max(3, Math.ceil(unlocked.length / 5))) : 3;
+  const totalCols = groups.reduce((acc, g) => acc + Math.max(1, Math.ceil(g.length / maxPerSubCol)), 0);
+  const gapX = 0.015;
+  const gapY = 0.02;
+  const usableW = 0.92;
+  const usableH = 0.82;
+  const colW = Math.max(0.13, Math.min(0.19, (usableW - Math.max(0, totalCols - 1) * gapX) / totalCols));
+  const totalWidth = totalCols * colW + Math.max(0, totalCols - 1) * gapX;
+  const startX = Math.max(0.03, (1 - totalWidth) / 2);
+
+  const placementMap = new Map<string, { x: number; y: number; w: number; h: number }>();
+  let colCursor = 0;
+
+  for (const group of groups) {
+    const subCols = Math.max(1, Math.ceil(group.length / maxPerSubCol));
+    const rowsInGroup = Math.min(maxPerSubCol, group.length);
+    const cardH = Math.max(0.14, Math.min(0.24, (usableH - Math.max(0, rowsInGroup - 1) * gapY) / rowsInGroup));
+    group.forEach((it, i) => {
+      const subCol = Math.floor(i / maxPerSubCol);
+      const row = i % maxPerSubCol;
+      const x = Math.min(1 - colW, startX + (colCursor + subCol) * (colW + gapX));
+      const y = Math.min(1 - cardH, 0.09 + row * (cardH + gapY));
+      placementMap.set(it.id, {
+        x: Math.round(x * 1000) / 1000,
+        y: Math.round(y * 1000) / 1000,
+        w: Math.round(colW * 1000) / 1000,
+        h: Math.round(cardH * 1000) / 1000,
+      });
+    });
+    colCursor += subCols;
+  }
+
+  return items.map((it) => {
+    const pos = placementMap.get(it.id);
+    return pos ? { ...it, ...pos } : it;
+  });
+}
+
+export function sortStickyNotesByVotes(items: CanvasItem[]): CanvasItem[] {
+  const unlocked = items.filter((it) => it.data.kind === 'sticky' && !it.locked);
+  if (unlocked.length === 0) return items;
+
+  const indexed = unlocked.map((it, origIdx) => ({
+    it,
+    origIdx,
+    votes: it.data.kind === 'sticky' ? it.data.data.votes : 0,
+  }));
+  indexed.sort((a, b) => (b.votes !== a.votes ? b.votes - a.votes : a.origIdx - b.origIdx));
+
+  const count = indexed.length;
+  const cols = Math.min(5, Math.max(2, Math.ceil(Math.sqrt(count))));
+  const rows = Math.max(1, Math.ceil(count / cols));
+  const gapX = 0.018;
+  const gapY = 0.022;
+  const cardW = Math.max(0.13, Math.min(0.19, (0.92 - (cols - 1) * gapX) / cols));
+  const cardH = Math.max(0.14, Math.min(0.24, (0.82 - (rows - 1) * gapY) / rows));
+  const totalW = cols * cardW + (cols - 1) * gapX;
+  const startX = Math.max(0.03, (1 - totalW) / 2);
+
+  const placementMap = new Map<string, { x: number; y: number; w: number; h: number }>();
+  indexed.forEach(({ it }, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = Math.min(1 - cardW, startX + col * (cardW + gapX));
+    const y = Math.min(1 - cardH, 0.09 + row * (cardH + gapY));
+    placementMap.set(it.id, {
+      x: Math.round(x * 1000) / 1000,
+      y: Math.round(y * 1000) / 1000,
+      w: Math.round(cardW * 1000) / 1000,
+      h: Math.round(cardH * 1000) / 1000,
+    });
+  });
+
+  return items.map((it) => {
+    const pos = placementMap.get(it.id);
+    return pos ? { ...it, ...pos } : it;
+  });
+}
+
+export function aggregateDotVotes(
+  responses: ResponseDoc[],
+  pageId: string,
+  resetNonce: number,
+  validStickyIds: Set<string>,
+  maxVotesPerStudent: number
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  const targetActId = `dotvote:${pageId.slice(0, 48)}`;
+  const quota = Math.max(1, Math.min(10, Math.round(maxVotesPerStudent)));
+
+  for (const r of responses) {
+    if (r.actId !== targetActId || (r.resetNonce ?? 0) !== resetNonce) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(r.answer);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) continue;
+    const picked = new Set<string>();
+    for (const rawId of parsed) {
+      if (typeof rawId === 'string' && validStickyIds.has(rawId)) {
+        picked.add(rawId);
+        if (picked.size >= quota) break;
+      }
+    }
+    for (const id of picked) {
+      counts[id] = (counts[id] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
