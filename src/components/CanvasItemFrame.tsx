@@ -19,6 +19,57 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { CanvasItem } from '../types';
+import {
+  computeResizedItemGeometry,
+  type ResizeHandleDirection,
+} from '../lib/canvasHelpers';
+
+const RESIZE_HANDLES: ReadonlyArray<{
+  dir: ResizeHandleDirection;
+  containerCls: string;
+  indicatorCls: string;
+}> = [
+  {
+    dir: 'n',
+    containerCls: 'inset-x-3.5 top-0 h-1 cursor-ns-resize items-start justify-center',
+    indicatorCls: 'h-1 w-8 rounded-full bg-cyan-400/75',
+  },
+  {
+    dir: 's',
+    containerCls: 'inset-x-3.5 bottom-0 h-1.5 cursor-ns-resize items-end justify-center pb-[1px]',
+    indicatorCls: 'h-1 w-8 rounded-full bg-cyan-400/75',
+  },
+  {
+    dir: 'w',
+    containerCls: 'inset-y-3.5 left-0 w-1.5 cursor-ew-resize items-center justify-start pl-[1px]',
+    indicatorCls: 'h-8 w-1 rounded-full bg-cyan-400/75',
+  },
+  {
+    dir: 'e',
+    containerCls: 'inset-y-3.5 right-0 w-1.5 cursor-ew-resize items-center justify-end pr-[1px]',
+    indicatorCls: 'h-8 w-1 rounded-full bg-cyan-400/75',
+  },
+  {
+    dir: 'nw',
+    containerCls: 'top-0 left-0 h-3.5 w-3.5 cursor-nwse-resize items-start justify-start p-0.5',
+    indicatorCls: 'h-2.5 w-2.5 rounded-tl border-t-2 border-l-2 border-cyan-400/85',
+  },
+  {
+    dir: 'ne',
+    containerCls: 'top-0 right-0 h-3.5 w-3.5 cursor-nesw-resize items-start justify-end p-0.5',
+    indicatorCls: 'h-2.5 w-2.5 rounded-tr border-t-2 border-r-2 border-cyan-400/85',
+  },
+  {
+    dir: 'sw',
+    containerCls: 'bottom-0 left-0 h-3.5 w-3.5 cursor-nesw-resize items-end justify-start p-0.5',
+    indicatorCls: 'h-2.5 w-2.5 rounded-bl border-b-2 border-l-2 border-cyan-400/85',
+  },
+  {
+    dir: 'se',
+    containerCls: 'bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize items-end justify-end p-0.5',
+    indicatorCls: 'h-2.5 w-2.5 rounded-br border-b-2 border-r-2 border-cyan-400/85',
+  },
+];
 
 interface CanvasItemFrameProps {
   item: CanvasItem;
@@ -76,6 +127,7 @@ export function CanvasItemFrame({
   const lastSyncRef = useRef<number>(0);
   const dragRef = useRef<{
     mode: 'drag' | 'resize' | 'pan';
+    direction?: ResizeHandleDirection;
     startX: number;
     startY: number;
     origX: number;
@@ -101,8 +153,12 @@ export function CanvasItemFrame({
     Boolean(onChangeViewport) &&
     (zoom !== 1 || item.type === 'image' || item.type === 'pdf_slide');
 
-  const beginPointer = (mode: 'drag' | 'resize' | 'pan', e: ReactPointerEvent<HTMLElement>) => {
-    if (!interactive) return;
+  const beginPointer = (
+    mode: 'drag' | 'resize' | 'pan',
+    e: ReactPointerEvent<HTMLElement>,
+    direction?: ResizeHandleDirection
+  ) => {
+    if (!interactive || e.button !== 0) return;
     if ((mode === 'drag' || mode === 'resize') && item.locked) return;
     e.preventDefault();
     e.stopPropagation();
@@ -111,6 +167,7 @@ export function CanvasItemFrame({
     lastSyncRef.current = Date.now();
     dragRef.current = {
       mode,
+      direction,
       startX: e.clientX,
       startY: e.clientY,
       origX: item.x,
@@ -150,9 +207,14 @@ export function CanvasItemFrame({
     }
     const minW = item.type === 'text' ? 0.1 : 0.16;
     const minH = item.type === 'text' ? 0.07 : 0.14;
-    const nextW = Math.max(minW, Math.min(1 - state.origX, state.origW + dx));
-    const nextH = Math.max(minH, Math.min(1 - state.origY, state.origH + dy));
-    return { kind: 'geom' as const, geom: { x: state.origX, y: state.origY, w: nextW, h: nextH } };
+    const geom = computeResizedItemGeometry(
+      { x: state.origX, y: state.origY, w: state.origW, h: state.origH },
+      state.direction ?? 'se',
+      dx,
+      dy,
+      { minW, minH }
+    );
+    return { kind: 'geom' as const, geom };
   };
 
   const movePointer = (e: ReactPointerEvent<HTMLElement>) => {
@@ -268,7 +330,7 @@ export function CanvasItemFrame({
           onPointerMove={movePointer}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          className={`absolute z-30 flex items-center justify-between gap-1 bg-slate-950/90 px-2.5 py-1 text-[11px] text-slate-300 backdrop-blur-sm select-none transition-opacity duration-150 ${
+          className={`absolute z-30 flex items-center justify-between gap-1 bg-slate-950/90 px-3.5 py-1 text-[11px] text-slate-300 backdrop-blur-sm select-none transition-opacity duration-150 ${
             frameless
               ? `inset-x-0 ${
                   activeGeom.y < 0.05
@@ -406,25 +468,27 @@ export function CanvasItemFrame({
         </div>
       </div>
 
-      {/* Bottom-Right Resize Handle */}
-      {interactive && !item.locked && (
-        <div
-          onPointerDown={(e) => beginPointer('resize', e)}
-          onPointerMove={movePointer}
-          onPointerUp={endPointer}
-          onPointerCancel={endPointer}
-          title="ลากเพื่อปรับขนาด"
-          className={`absolute bottom-0 right-0 z-20 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 touch-none transition-opacity duration-150 ${
-            selected
-              ? 'opacity-100'
-              : autoHideChrome
-                ? 'opacity-0 group-hover/frame:opacity-100'
-                : ''
-          }`}
-        >
-          <span className="h-2.5 w-2.5 rounded-br border-b-2 border-r-2 border-cyan-400/80" />
-        </div>
-      )}
+      {/* 8-Point Resize Handles (4 Edges + 4 Corners) */}
+      {interactive && !item.locked &&
+        RESIZE_HANDLES.map((handle) => (
+          <div
+            key={handle.dir}
+            onPointerDown={(e) => beginPointer('resize', e, handle.dir)}
+            onPointerMove={movePointer}
+            onPointerUp={endPointer}
+            onPointerCancel={endPointer}
+            title="ลากเพื่อปรับขนาด"
+            className={`absolute z-40 flex touch-none transition-opacity duration-150 ${handle.containerCls} ${
+              selected
+                ? 'opacity-100'
+                : autoHideChrome
+                  ? 'opacity-0 group-hover/frame:opacity-100'
+                  : 'opacity-75 hover:opacity-100'
+            }`}
+          >
+            <span className={handle.indicatorCls} />
+          </div>
+        ))}
     </div>
   );
 }

@@ -10,6 +10,7 @@ import {
   verifySignedBroadcast,
 } from '../lib/broadcastAuth';
 import {
+  computeResizedItemGeometry,
   createCanvasItem,
   createDefaultCanvasBoard,
   encodePresenterCommand,
@@ -918,5 +919,75 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
         hydrated.hydratedStage.payload.data.pages[0].items[0].data.url,
     ).toBe(bigImgA);
     expect(hydrated.hydratedStage.payload.data.pages[0].items[0].zoom).toBe(1.68);
+  });
+
+  it('computes 8-point edge and corner resizing with opposite-edge anchoring and clamps', () => {
+    const orig = { x: 0.3, y: 0.25, w: 0.4, h: 0.3 };
+
+    // Edges keep opposite edge anchored
+    const north = computeResizedItemGeometry(orig, 'n', 0.05, -0.1);
+    expect(north.x).toBeCloseTo(0.3, 6);
+    expect(north.w).toBeCloseTo(0.4, 6);
+    expect(north.y).toBeCloseTo(0.15, 6);
+    expect(north.y + north.h).toBeCloseTo(orig.y + orig.h, 6);
+
+    const south = computeResizedItemGeometry(orig, 's', 0.05, 0.15);
+    expect(south.x).toBeCloseTo(0.3, 6);
+    expect(south.y).toBeCloseTo(0.25, 6);
+    expect(south.h).toBeCloseTo(0.45, 6);
+
+    const west = computeResizedItemGeometry(orig, 'w', -0.1, 0.05);
+    expect(west.y).toBeCloseTo(0.25, 6);
+    expect(west.h).toBeCloseTo(0.3, 6);
+    expect(west.x).toBeCloseTo(0.2, 6);
+    expect(west.x + west.w).toBeCloseTo(orig.x + orig.w, 6);
+
+    const east = computeResizedItemGeometry(orig, 'e', 0.1, 0.05);
+    expect(east.x).toBeCloseTo(0.3, 6);
+    expect(east.y).toBeCloseTo(0.25, 6);
+    expect(east.w).toBeCloseTo(0.5, 6);
+
+    // Corners resize both axes cleanly with opposite corner anchored
+    const nw = computeResizedItemGeometry(orig, 'nw', -0.1, -0.05);
+    expect(nw.x).toBeCloseTo(0.2, 6);
+    expect(nw.y).toBeCloseTo(0.2, 6);
+    expect(nw.x + nw.w).toBeCloseTo(orig.x + orig.w, 6);
+    expect(nw.y + nw.h).toBeCloseTo(orig.y + orig.h, 6);
+
+    const ne = computeResizedItemGeometry(orig, 'ne', 0.1, -0.05);
+    expect(ne.x).toBeCloseTo(0.3, 6);
+    expect(ne.w).toBeCloseTo(0.5, 6);
+    expect(ne.y).toBeCloseTo(0.2, 6);
+    expect(ne.y + ne.h).toBeCloseTo(orig.y + orig.h, 6);
+
+    const sw = computeResizedItemGeometry(orig, 'sw', -0.1, 0.1);
+    expect(sw.x).toBeCloseTo(0.2, 6);
+    expect(sw.x + sw.w).toBeCloseTo(orig.x + orig.w, 6);
+    expect(sw.y).toBeCloseTo(0.25, 6);
+    expect(sw.h).toBeCloseTo(0.4, 6);
+
+    const se = computeResizedItemGeometry(orig, 'se', 0.15, 0.15);
+    expect(se.x).toBeCloseTo(0.3, 6);
+    expect(se.y).toBeCloseTo(0.25, 6);
+    expect(se.w).toBeCloseTo(0.55, 6);
+    expect(se.h).toBeCloseTo(0.45, 6);
+
+    // Clamping to [0, 1] canvas edges
+    const clampNW = computeResizedItemGeometry(orig, 'nw', -1, -1);
+    expect(clampNW.x).toBe(0);
+    expect(clampNW.y).toBe(0);
+    expect(clampNW.x + clampNW.w).toBeCloseTo(orig.x + orig.w, 6);
+    expect(clampNW.y + clampNW.h).toBeCloseTo(orig.y + orig.h, 6);
+
+    const clampSE = computeResizedItemGeometry(orig, 'se', 2, 2);
+    expect(clampSE.x + clampSE.w).toBeCloseTo(1, 6);
+    expect(clampSE.y + clampSE.h).toBeCloseTo(1, 6);
+
+    // Respects custom minimum size for text boxes without shifting opposite corner
+    const minNW = computeResizedItemGeometry(orig, 'nw', 0.9, 0.9, { minW: 0.1, minH: 0.07 });
+    expect(minNW.w).toBeCloseTo(0.1, 6);
+    expect(minNW.h).toBeCloseTo(0.07, 6);
+    expect(minNW.x + minNW.w).toBeCloseTo(orig.x + orig.w, 6);
+    expect(minNW.y + minNW.h).toBeCloseTo(orig.y + orig.h, 6);
   });
 });

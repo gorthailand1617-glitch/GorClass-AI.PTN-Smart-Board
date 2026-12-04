@@ -106,6 +106,7 @@ interface SmartBoardCanvasProps {
   onAwardPoint?: (sid: string, delta: number) => void;
   onDropTool?: (type: CanvasItemType, nx: number, ny: number) => void;
   canvasElementRef?: React.MutableRefObject<HTMLCanvasElement | null>;
+  boardContainerRef?: React.MutableRefObject<HTMLDivElement | null>;
 }
 
 export function SmartBoardCanvas({
@@ -152,6 +153,7 @@ export function SmartBoardCanvas({
   onAwardPoint,
   onDropTool,
   canvasElementRef,
+  boardContainerRef,
 }: SmartBoardCanvasProps) {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
@@ -580,7 +582,10 @@ export function SmartBoardCanvas({
 
   return (
     <div
-      ref={outerRef}
+      ref={(el) => {
+        outerRef.current = el;
+        if (boardContainerRef) boardContainerRef.current = el;
+      }}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       className="relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none"

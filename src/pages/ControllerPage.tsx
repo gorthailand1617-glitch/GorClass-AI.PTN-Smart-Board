@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
   ArrowRight,
-  Bold,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -21,7 +17,6 @@ import {
   FolderOpen,
   Highlighter,
   Image as ImageIcon,
-  Italic,
   Lasso,
   Layers,
   Link2,
@@ -33,7 +28,6 @@ import {
   MonitorOff,
   MousePointer2,
   Pen,
-  Plus,
   QrCode,
   Radio,
   RefreshCw,
@@ -46,7 +40,6 @@ import {
   Timer,
   Trash2,
   Type,
-  Underline,
   Undo2,
   Unlock,
   Users,
@@ -63,6 +56,7 @@ import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
+import { TextFormatFloatingBar } from '../components/TextFormatFloatingBar';
 import { TeacherEdgeDrawers, type DrawerTab } from '../components/TeacherEdgeDrawers';
 import {
   TeacherNotificationToasts,
@@ -109,10 +103,7 @@ import type {
   SessionDoc,
   SharedResourcePush,
   TeacherSettings,
-  TextAlign,
-  TextBgStyle,
   TextBoxData,
-  TextFontFamily,
   TrafficLightStats,
   TrafficLightVote,
   WhiteboardStroke,
@@ -259,6 +250,7 @@ export function ControllerPage() {
   const processedPresenterCmdRef = useRef<string>('');
   const lastSoundStreamRef = useRef<number>(0);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -2091,6 +2083,7 @@ export function ControllerPage() {
                 selectedItemId={selectedItemId}
                 autoFocusTextItemId={autoFocusTextItemId}
                 canvasElementRef={inkCanvasRef}
+                boardContainerRef={boardContainerRef}
                 onSelectItem={(id) => {
                   setSelectedItemId(id);
                   if (id) setLassoSelection(null);
@@ -2163,212 +2156,33 @@ export function ControllerPage() {
             </div>
           </div>
 
-          {/* CONTEXTUAL TEXT FORMATTING TOOLBAR */}
-          {(interactionMode === 'text' || Boolean(selectedTextItem)) && (
-            <div className="mt-1.5 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-500/40 bg-slate-900/95 px-3 py-1.5 text-xs shadow-lg">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 px-2 py-1 text-[11px] font-bold text-cyan-200">
-                  <Type className="h-3.5 w-3.5" />
-                  ตัวอักษร
-                </span>
-
-                {/* Font Size (- / select / +) */}
-                <div className="flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveTextStyle({ fontSize: Math.max(16, activeTextStyle.fontSize - 4) })
-                    }
-                    title="ลดขนาดตัวอักษร"
-                    className="rounded px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800 hover:text-white"
-                  >
-                    -
-                  </button>
-                  <select
-                    value={activeTextStyle.fontSize}
-                    onChange={(e) =>
-                      updateActiveTextStyle({ fontSize: Number(e.target.value) || 32 })
-                    }
-                    aria-label="ขนาดตัวอักษร"
-                    className="bg-transparent px-1 py-0.5 font-mono text-[11px] font-bold text-cyan-200 outline-none"
-                  >
-                    {Array.from(
-                      new Set([16, 20, 24, 28, 32, 40, 48, 64, 80, 96, activeTextStyle.fontSize]),
-                    )
-                      .sort((a, b) => a - b)
-                      .map((sz) => (
-                        <option key={sz} value={sz} className="bg-slate-900 text-slate-100">
-                          {sz}px
-                        </option>
-                      ))}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateActiveTextStyle({ fontSize: Math.min(96, activeTextStyle.fontSize + 4) })
-                    }
-                    title="เพิ่มขนาดตัวอักษร"
-                    className="rounded px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800 hover:text-white"
-                  >
-                    +
-                  </button>
-                </div>
-
-                {/* Font Family */}
-                <select
-                  value={activeTextStyle.fontFamily}
-                  onChange={(e) =>
-                    updateActiveTextStyle({ fontFamily: e.target.value as TextFontFamily })
+          {/* FLOATING CONTEXTUAL TEXT FORMATTING TOOLBAR */}
+          <TextFormatFloatingBar
+            visible={interactionMode === 'text' || Boolean(selectedTextItem)}
+            placementMode={interactionMode === 'text'}
+            anchorBox={
+              selectedTextItem
+                ? {
+                    x: selectedTextItem.x,
+                    y: selectedTextItem.y,
+                    w: selectedTextItem.w,
+                    h: selectedTextItem.h,
                   }
-                  aria-label="รูปแบบตัวอักษร"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200 outline-none"
-                >
-                  <option value="sans">ปกติ (Sans)</option>
-                  <option value="display">หัวข้อ (Display)</option>
-                  <option value="serif">มีเชิง (Serif)</option>
-                  <option value="mono">โค้ด (Mono)</option>
-                </select>
-
-                {/* Style: Bold / Italic / Underline */}
-                <div className="flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => updateActiveTextStyle({ bold: !activeTextStyle.bold })}
-                    title="ตัวหนา"
-                    className={`rounded p-1 ${
-                      activeTextStyle.bold
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Bold className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateActiveTextStyle({ italic: !activeTextStyle.italic })}
-                    title="ตัวเอียง"
-                    className={`rounded p-1 ${
-                      activeTextStyle.italic
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Italic className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateActiveTextStyle({ underline: !activeTextStyle.underline })}
-                    title="ขีดเส้นใต้"
-                    className={`rounded p-1 ${
-                      activeTextStyle.underline
-                        ? 'bg-cyan-500 text-slate-950'
-                        : 'text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Underline className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                {/* Alignment */}
-                <div className="flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
-                  {(
-                    [
-                      { value: 'left', label: 'ชิดซ้าย', icon: AlignLeft },
-                      { value: 'center', label: 'กึ่งกลาง', icon: AlignCenter },
-                      { value: 'right', label: 'ชิดขวา', icon: AlignRight },
-                    ] as const
-                  ).map(({ value, label, icon: Icon }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => updateActiveTextStyle({ align: value as TextAlign })}
-                      title={label}
-                      className={`rounded p-1 ${
-                        activeTextStyle.align === value
-                          ? 'bg-indigo-500 text-white'
-                          : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                    </button>
-                  ))}
-                </div>
-
-                {/* Background Style */}
-                <div className="flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
-                  {(
-                    [
-                      { value: 'none', label: 'โปร่งใส' },
-                      { value: 'dark', label: 'ทึบมืด' },
-                      { value: 'light', label: 'ทึบสว่าง' },
-                      { value: 'tinted', label: 'ไฮไลต์' },
-                    ] as const
-                  ).map(({ value, label }) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => updateActiveTextStyle({ bgStyle: value as TextBgStyle })}
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        activeTextStyle.bgStyle === value
-                          ? 'bg-cyan-500 text-slate-950'
-                          : 'text-slate-300 hover:bg-slate-800'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Inline Color */}
-                <input
-                  type="color"
-                  value={activeTextStyle.color}
-                  onChange={(e) => updateActiveTextStyle({ color: e.target.value })}
-                  title="สีตัวอักษร"
-                  className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                {interactionMode === 'text' ? (
-                  <>
-                    <span className="text-[11px] text-cyan-200">คลิกบนกระดานเพื่อวาง</span>
-                    <button
-                      type="button"
-                      onClick={() => handlePlaceText(0.33, 0.38)}
-                      className="rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-cyan-400"
-                    >
-                      วางกลางจอ
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    {selectedTextItem && (
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicateItem(selectedTextItem.id)}
-                        title="คัดลอกกล่องข้อความเพิ่ม (+)"
-                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        คัดลอก
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedItemId(null);
-                        setAutoFocusTextItemId(null);
-                      }}
-                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800"
-                    >
-                      เสร็จสิ้น
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
+                : null
+            }
+            boardContainerRef={boardContainerRef}
+            style={activeTextStyle}
+            presetColors={PEN_PRESET_COLORS}
+            onUpdateStyle={updateActiveTextStyle}
+            onPlaceCenter={() => handlePlaceText(0.33, 0.38)}
+            onDuplicate={
+              selectedTextItem ? () => handleDuplicateItem(selectedTextItem.id) : undefined
+            }
+            onDone={() => {
+              setSelectedItemId(null);
+              setAutoFocusTextItemId(null);
+            }}
+          />
 
           {/* BOTTOM FLOATING ICON-ONLY TOOLBAR */}
           <div className="mt-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/95 px-2.5 py-1.5 text-xs shadow-xl">

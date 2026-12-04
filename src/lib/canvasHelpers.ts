@@ -678,3 +678,43 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
   }
   return sanitized;
 }
+
+export type ResizeHandleDirection = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se';
+
+export function computeResizedItemGeometry(
+  orig: { x: number; y: number; w: number; h: number },
+  direction: ResizeHandleDirection,
+  dx: number,
+  dy: number,
+  limits?: { minW?: number; minH?: number }
+): { x: number; y: number; w: number; h: number } {
+  const minW = limits?.minW ?? 0.16;
+  const minH = limits?.minH ?? 0.14;
+
+  let x = orig.x;
+  let y = orig.y;
+  let w = orig.w;
+  let h = orig.h;
+
+  if (direction.includes('e')) {
+    const maxW = Math.max(minW, 1 - orig.x);
+    w = Math.max(minW, Math.min(maxW, orig.w + dx));
+  } else if (direction.includes('w')) {
+    const origRight = orig.x + orig.w;
+    const maxX = Math.max(0, origRight - minW);
+    x = Math.max(0, Math.min(maxX, orig.x + dx));
+    w = Math.max(minW, origRight - x);
+  }
+
+  if (direction.includes('s')) {
+    const maxH = Math.max(minH, 1 - orig.y);
+    h = Math.max(minH, Math.min(maxH, orig.h + dy));
+  } else if (direction.includes('n')) {
+    const origBottom = orig.y + orig.h;
+    const maxY = Math.max(0, origBottom - minH);
+    y = Math.max(0, Math.min(maxY, orig.y + dy));
+    h = Math.max(minH, origBottom - y);
+  }
+
+  return { x, y, w, h };
+}
