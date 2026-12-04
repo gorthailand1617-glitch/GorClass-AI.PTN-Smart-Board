@@ -1,10 +1,10 @@
 import {
+  useEffect,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import {
   ArrowUpToLine,
@@ -20,7 +20,11 @@ import {
 } from 'lucide-react';
 import type { CanvasItem } from '../types';
 import {
+  clampItemPan,
+  clampItemZoom,
+  computePinchViewport,
   computeResizedItemGeometry,
+  computeWheelViewport,
   type ResizeHandleDirection,
 } from '../lib/canvasHelpers';
 
@@ -97,6 +101,28 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   );
 }
 
+function hasScrollableAncestor(
+  target: EventTarget | null,
+  boundary: HTMLElement,
+  deltaY: number
+): boolean {
+  let el: Element | null = target instanceof Element ? target : null;
+  while (el && el !== boundary) {
+    const overflowY = window.getComputedStyle(el).overflowY;
+    const canScrollY =
+      overflowY === 'auto' ||
+      overflowY === 'scroll' ||
+      overflowY === 'overlay' ||
+      el.tagName === 'TEXTAREA';
+    if (canScrollY && el.scrollHeight > el.clientHeight + 1) {
+      if (deltaY < 0 && el.scrollTop > 0) return true;
+      if (deltaY > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
 export function CanvasItemFrame({
   item,
   interactive,
@@ -116,6 +142,7 @@ export function CanvasItemFrame({
   children,
 }: CanvasItemFrameProps) {
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const [prevGeom, setPrevGeom] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [previewGeom, setPreviewGeom] = useState<{
     x: number;
@@ -123,8 +150,21 @@ export function CanvasItemFrame({
     w: number;
     h: number;
   } | null>(null);
+  const [previewZoom, setPreviewZoom] = useState<number | null>(null);
   const [previewPan, setPreviewPan] = useState<{ panX: number; panY: number } | null>(null);
   const lastSyncRef = useRef<number>(0);
+  const lastPinchSyncRef = useRef<number>(0);
+  const wheelSettleTimerRef = useRef<number | null>(null);
+  const activeTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    id1: number;
+    id2: number;
+    startP1: { x: number; y: number };
+    startP2: { x: number; y: number };
+    origZoom: number;
+    origPanX: number;
+    origPanY: number;
+  } | null>(null);
   const dragRef = useRef<{
     mode: 'drag' | 'resize' | 'pan';
     direction?: ResizeHandleDirection;
@@ -141,25 +181,171 @@ export function CanvasItemFrame({
   const activeGeom = previewGeom ?? { x: item.x, y: item.y, w: item.w, h: item.h };
   const isMaximized =
     activeGeom.x <= 0.02 && activeGeom.y <= 0.02 && activeGeom.w >= 0.96 && activeGeom.h >= 0.95;
-  const zoom = Number.isFinite(item.zoom) ? Math.max(0.5, Math.min(2.5, item.zoom!)) : 1;
-  const basePanX = Number.isFinite(item.panX) ? Math.max(-1.5, Math.min(1.5, item.panX!)) : 0;
-  const basePanY = Number.isFinite(item.panY) ? Math.max(-1.5, Math.min(1.5, item.panY!)) : 0;
+  const zoom = clampItemZoom(item.zoom);
+  const basePanX = clampItemPan(item.panX);
+  const basePanY = clampItemPan(item.panY);
+  const activeZoom = previewZoom ?? zoom;
   const activePanX = previewPan ? previewPan.panX : basePanX;
   const activePanY = previewPan ? previewPan.panY : basePanY;
+  const canZoomContent =
+    interactive && !passThroughPointer && item.type !== 'text' && Boolean(onChangeViewport);
   const canPanContent =
-    interactive &&
-    !passThroughPointer &&
-    item.type !== 'text' &&
-    Boolean(onChangeViewport) &&
-    (zoom !== 1 || item.type === 'image' || item.type === 'pdf_slide');
+    canZoomContent && (activeZoom !== 1 || item.type === 'image' || item.type === 'pdf_slide');
+
+  const latestViewportRef = useRef<{ zoom: number; panX: number; panY: number }>({
+    zoom,
+    panX: basePanX,
+    panY: basePanY,
+  });
+  if (
+    previewZoom === null &&
+    previewPan === null &&
+    !pinchRef.current &&
+    dragRef.current?.mode !== 'pan'
+  ) {
+    latestViewportRef.current = { zoom, panX: basePanX, panY: basePanY };
+  }
+
+  const callbacksRef = useRef({
+    itemId: item.id,
+    onChangeViewport,
+    passThroughPointer,
+  });
+  callbacksRef.current = {
+    itemId: item.id,
+    onChangeViewport,
+    passThroughPointer,
+  };
+
+  const clearWheelSettleTimer = () => {
+    if (wheelSettleTimerRef.current !== null) {
+      window.clearTimeout(wheelSettleTimerRef.current);
+      wheelSettleTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    const frameEl = frameRef.current;
+    const viewportEl = viewportRef.current;
+    if (!frameEl || !interactive || item.type === 'text' || !onChangeViewport) return;
+
+    const onNativeWheel = (e: WheelEvent) => {
+      const { itemId, onChangeViewport: commitViewport, passThroughPointer: passThrough } =
+        callbacksRef.current;
+      if (passThrough || !commitViewport || e.deltaY === 0) return;
+      if (e.target instanceof Element && e.target.closest('select')) return;
+      if (!(e.ctrlKey || e.metaKey) && hasScrollableAncestor(e.target, frameEl, e.deltaY)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const targetBox = (viewportEl ?? frameEl).getBoundingClientRect();
+      const focalNormX =
+        targetBox.width > 0
+          ? (e.clientX - (targetBox.left + targetBox.width / 2)) / targetBox.width
+          : 0;
+      const focalNormY =
+        targetBox.height > 0
+          ? (e.clientY - (targetBox.top + targetBox.height / 2)) / targetBox.height
+          : 0;
+
+      const next = computeWheelViewport(latestViewportRef.current, e.deltaY, {
+        ctrlKey: e.ctrlKey || e.metaKey,
+        deltaMode: e.deltaMode,
+        focalNormX,
+        focalNormY,
+      });
+
+      latestViewportRef.current = next;
+      setPreviewZoom(next.zoom);
+      setPreviewPan({ panX: next.panX, panY: next.panY });
+
+      const now = Date.now();
+      if (now - lastSyncRef.current >= 33) {
+        lastSyncRef.current = now;
+        commitViewport(itemId, next);
+      }
+
+      clearWheelSettleTimer();
+      wheelSettleTimerRef.current = window.setTimeout(() => {
+        wheelSettleTimerRef.current = null;
+        if (pinchRef.current || dragRef.current?.mode === 'pan') return;
+        commitViewport(callbacksRef.current.itemId, latestViewportRef.current);
+        setPreviewZoom(null);
+        setPreviewPan(null);
+      }, 140);
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!callbacksRef.current.passThroughPointer && e.touches.length >= 2) {
+        e.preventDefault();
+      }
+    };
+
+    const onGesture = (e: Event) => {
+      if (!callbacksRef.current.passThroughPointer) {
+        e.preventDefault();
+      }
+    };
+
+    const onGlobalTouchEnd = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' || !activeTouchPointersRef.current.has(e.pointerId)) return;
+      activeTouchPointersRef.current.delete(e.pointerId);
+      if (
+        pinchRef.current &&
+        (e.pointerId === pinchRef.current.id1 || e.pointerId === pinchRef.current.id2)
+      ) {
+        const finalViewport = latestViewportRef.current;
+        pinchRef.current = null;
+        dragRef.current = null;
+        setPreviewZoom(null);
+        setPreviewPan(null);
+        callbacksRef.current.onChangeViewport?.(callbacksRef.current.itemId, finalViewport);
+      }
+    };
+
+    const onWindowBlur = () => {
+      activeTouchPointersRef.current.clear();
+      if (pinchRef.current) {
+        const finalViewport = latestViewportRef.current;
+        pinchRef.current = null;
+        dragRef.current = null;
+        setPreviewZoom(null);
+        setPreviewPan(null);
+        callbacksRef.current.onChangeViewport?.(callbacksRef.current.itemId, finalViewport);
+      }
+    };
+
+    frameEl.addEventListener('wheel', onNativeWheel, { passive: false });
+    viewportEl?.addEventListener('touchmove', onTouchMove, { passive: false });
+    viewportEl?.addEventListener('gesturestart', onGesture, { passive: false });
+    viewportEl?.addEventListener('gesturechange', onGesture, { passive: false });
+    window.addEventListener('pointerup', onGlobalTouchEnd);
+    window.addEventListener('pointercancel', onGlobalTouchEnd);
+    window.addEventListener('blur', onWindowBlur);
+
+    return () => {
+      frameEl.removeEventListener('wheel', onNativeWheel);
+      viewportEl?.removeEventListener('touchmove', onTouchMove);
+      viewportEl?.removeEventListener('gesturestart', onGesture);
+      viewportEl?.removeEventListener('gesturechange', onGesture);
+      window.removeEventListener('pointerup', onGlobalTouchEnd);
+      window.removeEventListener('pointercancel', onGlobalTouchEnd);
+      window.removeEventListener('blur', onWindowBlur);
+      clearWheelSettleTimer();
+    };
+  }, [interactive, item.type, Boolean(onChangeViewport)]);
 
   const beginPointer = (
     mode: 'drag' | 'resize' | 'pan',
     e: ReactPointerEvent<HTMLElement>,
     direction?: ResizeHandleDirection
   ) => {
-    if (!interactive || e.button !== 0) return;
+    if (!interactive || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if ((mode === 'drag' || mode === 'resize') && item.locked) return;
+    if (mode === 'pan') {
+      clearWheelSettleTimer();
+    }
     e.preventDefault();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -174,8 +360,8 @@ export function CanvasItemFrame({
       origY: item.y,
       origW: item.w,
       origH: item.h,
-      origPanX: basePanX,
-      origPanY: basePanY,
+      origPanX: activePanX,
+      origPanY: activePanY,
     };
   };
 
@@ -184,7 +370,7 @@ export function CanvasItemFrame({
     if (!state) return null;
 
     if (state.mode === 'pan') {
-      const box = frameRef.current?.getBoundingClientRect();
+      const box = (viewportRef.current ?? frameRef.current)?.getBoundingClientRect();
       const dx = (e.clientX - state.startX) / Math.max(1, box?.width ?? 300);
       const dy = (e.clientY - state.startY) / Math.max(1, box?.height ?? 200);
       return {
@@ -223,6 +409,11 @@ export function CanvasItemFrame({
     e.preventDefault();
     const now = Date.now();
     if (next.kind === 'pan') {
+      latestViewportRef.current = {
+        ...latestViewportRef.current,
+        panX: next.panX,
+        panY: next.panY,
+      };
       setPreviewPan({ panX: next.panX, panY: next.panY });
       if (now - lastSyncRef.current >= 40) {
         lastSyncRef.current = now;
@@ -247,6 +438,11 @@ export function CanvasItemFrame({
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     }
     if (finalPatch?.kind === 'pan') {
+      latestViewportRef.current = {
+        ...latestViewportRef.current,
+        panX: finalPatch.panX,
+        panY: finalPatch.panY,
+      };
       onChangeViewport?.(item.id, { panX: finalPatch.panX, panY: finalPatch.panY });
     } else if (finalPatch?.kind === 'geom') {
       onChangeGeometry(item.id, finalPatch.geom);
@@ -265,19 +461,128 @@ export function CanvasItemFrame({
   };
 
   const stepZoom = (delta: number) => {
-    const next = Math.max(0.5, Math.min(2.5, Math.round((zoom + delta) * 100) / 100));
-    onChangeViewport?.(item.id, { zoom: next });
+    clearWheelSettleTimer();
+    const next = clampItemZoom(latestViewportRef.current.zoom + delta);
+    const nextViewport = { ...latestViewportRef.current, zoom: next };
+    latestViewportRef.current = nextViewport;
+    setPreviewZoom(null);
+    onChangeViewport?.(item.id, nextViewport);
   };
 
   const resetViewport = () => {
+    clearWheelSettleTimer();
+    latestViewportRef.current = { zoom: 1, panX: 0, panY: 0 };
+    setPreviewZoom(null);
+    setPreviewPan(null);
     onChangeViewport?.(item.id, { zoom: 1, panX: 0, panY: 0 });
   };
 
-  const handleWheelZoom = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!interactive || item.type === 'text' || !(e.ctrlKey || e.metaKey) || !onChangeViewport) return;
-    e.preventDefault();
-    e.stopPropagation();
-    stepZoom(e.deltaY < 0 ? 0.15 : -0.15);
+  const handleViewportPointerDownCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!canZoomContent || e.pointerType !== 'touch') return;
+    activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (activeTouchPointersRef.current.size === 2 && !pinchRef.current) {
+      clearWheelSettleTimer();
+      dragRef.current = null;
+      const [[id1, startP1], [id2, startP2]] = Array.from(activeTouchPointersRef.current.entries());
+      pinchRef.current = {
+        id1,
+        id2,
+        startP1,
+        startP2,
+        origZoom: latestViewportRef.current.zoom,
+        origPanX: latestViewportRef.current.panX,
+        origPanY: latestViewportRef.current.panY,
+      };
+      lastPinchSyncRef.current = Date.now();
+      const targetEl = viewportRef.current;
+      if (targetEl) {
+        try {
+          targetEl.setPointerCapture(id1);
+        } catch {
+          // Pointer capture may fail on synthetic or non-active pointers
+        }
+        try {
+          targetEl.setPointerCapture(id2);
+        } catch {
+          // Pointer capture may fail on synthetic or non-active pointers
+        }
+      }
+      onSelect?.(item.id);
+      onBringToFront(item.id);
+    }
+  };
+
+  const handleViewportPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (pinchRef.current || activeTouchPointersRef.current.size >= 2) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!canPanContent || isInteractiveTarget(e.target)) return;
+    beginPointer('pan', e);
+  };
+
+  const handleViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && activeTouchPointersRef.current.has(e.pointerId)) {
+      activeTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    if (pinchRef.current) {
+      const curP1 = activeTouchPointersRef.current.get(pinchRef.current.id1);
+      const curP2 = activeTouchPointersRef.current.get(pinchRef.current.id2);
+      if (!curP1 || !curP2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const box = viewportRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const next = computePinchViewport(
+        {
+          zoom: pinchRef.current.origZoom,
+          panX: pinchRef.current.origPanX,
+          panY: pinchRef.current.origPanY,
+        },
+        pinchRef.current.startP1,
+        pinchRef.current.startP2,
+        curP1,
+        curP2,
+        box
+      );
+      latestViewportRef.current = next;
+      setPreviewZoom(next.zoom);
+      setPreviewPan({ panX: next.panX, panY: next.panY });
+      const now = Date.now();
+      if (now - lastPinchSyncRef.current >= 40) {
+        lastPinchSyncRef.current = now;
+        onChangeViewport?.(item.id, next);
+      }
+      return;
+    }
+    movePointer(e);
+  };
+
+  const handleViewportPointerUpOrCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchPointersRef.current.delete(e.pointerId);
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore capture release errors
+      }
+      if (
+        pinchRef.current &&
+        (e.pointerId === pinchRef.current.id1 || e.pointerId === pinchRef.current.id2)
+      ) {
+        const finalViewport = latestViewportRef.current;
+        pinchRef.current = null;
+        dragRef.current = null;
+        setPreviewZoom(null);
+        setPreviewPan(null);
+        onChangeViewport?.(item.id, finalViewport);
+        return;
+      }
+    }
+    endPointer(e);
   };
 
   const frameSurfaceCls = frameless
@@ -309,7 +614,6 @@ export function CanvasItemFrame({
         onSelect?.(item.id);
         onContextMenu(item.id, e);
       }}
-      onWheel={handleWheelZoom}
       style={{
         left: `${activeGeom.x * 100}%`,
         top: `${activeGeom.y * 100}%`,
@@ -373,7 +677,7 @@ export function CanvasItemFrame({
                   title="รีเซ็ตซูม 100% และตำแหน่งกลาง"
                   className="px-1 font-mono text-[10px] font-bold text-cyan-200 hover:text-white"
                 >
-                  {Math.round(zoom * 100)}%
+                  {Math.round(activeZoom * 100)}%
                 </button>
                 <button
                   type="button"
@@ -434,35 +738,44 @@ export function CanvasItemFrame({
         </div>
       )}
 
-      {/* No Scrollbars: Hold & Drag Anywhere Inside Window to Pan Content 1:1 */}
+      {/* No Scrollbars: Scroll Wheel / 2-Finger Pinch to Zoom, Drag Inside Window to Pan 1:1 */}
       <div
-        onPointerDown={(e) => {
-          if (!canPanContent || isInteractiveTarget(e.target)) return;
-          beginPointer('pan', e);
-        }}
-        onPointerMove={movePointer}
-        onPointerUp={endPointer}
-        onPointerCancel={endPointer}
+        ref={viewportRef}
+        onPointerDownCapture={handleViewportPointerDownCapture}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUpOrCancel}
+        onPointerCancel={handleViewportPointerUpOrCancel}
         onDoubleClick={(e) => {
           if (!interactive || isInteractiveTarget(e.target)) return;
-          if (zoom !== 1 || activePanX !== 0 || activePanY !== 0) {
+          if (activeZoom !== 1 || activePanX !== 0 || activePanY !== 0) {
             resetViewport();
           }
         }}
-        title={canPanContent ? 'กดค้างแล้วลากเพื่อเลื่อนดูภาพ/เอกสาร (ดับเบิลคลิกเพื่อรีเซ็ต)' : undefined}
+        title={
+          canZoomContent
+            ? 'เลื่อนลูกกลิ้งเมาส์หรือจีบนิ้วเพื่อซูม • ลากเพื่อเลื่อนดูด้านใน • ดับเบิลคลิกเพื่อรีเซ็ต'
+            : undefined
+        }
         className={`relative h-full w-full overflow-hidden ${frameless ? 'rounded-2xl p-0' : 'p-2.5'} ${
-          canPanContent ? 'cursor-grab active:cursor-grabbing touch-none' : ''
+          canPanContent
+            ? 'cursor-grab active:cursor-grabbing touch-none'
+            : canZoomContent
+              ? 'touch-pan-y'
+              : ''
         }`}
       >
         <div
           style={{
             transform:
-              zoom === 1 && activePanX === 0 && activePanY === 0
+              activeZoom === 1 && activePanX === 0 && activePanY === 0
                 ? undefined
-                : `translate(${activePanX * 100}%, ${activePanY * 100}%) scale(${zoom})`,
+                : `translate(${activePanX * 100}%, ${activePanY * 100}%) scale(${activeZoom})`,
             transformOrigin: 'center center',
           }}
-          className={`h-full w-full ${interactive && !previewPan ? 'transition-transform duration-75' : ''}`}
+          className={`h-full w-full ${
+            interactive && !previewPan && previewZoom === null ? 'transition-transform duration-75' : ''
+          }`}
         >
           {children}
         </div>

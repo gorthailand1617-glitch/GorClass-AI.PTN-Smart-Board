@@ -10,7 +10,11 @@ import {
   verifySignedBroadcast,
 } from '../lib/broadcastAuth';
 import {
+  clampItemPan,
+  clampItemZoom,
+  computePinchViewport,
   computeResizedItemGeometry,
+  computeWheelViewport,
   createCanvasItem,
   createDefaultCanvasBoard,
   encodePresenterCommand,
@@ -989,5 +993,141 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(minNW.h).toBeCloseTo(0.07, 6);
     expect(minNW.x + minNW.w).toBeCloseTo(orig.x + orig.w, 6);
     expect(minNW.y + minNW.h).toBeCloseTo(orig.y + orig.h, 6);
+  });
+
+  it('computes scroll-wheel and 2-finger pinch zoom with focal-point anchoring and [0.5, 4] bounds', () => {
+    // 1. Clamping helpers
+    expect(clampItemZoom(undefined)).toBe(1);
+    expect(clampItemZoom(0.1)).toBe(0.5);
+    expect(clampItemZoom(6.5)).toBe(4);
+    expect(clampItemZoom(3.25)).toBe(3.25);
+    expect(clampItemPan(Number.NaN)).toBe(0);
+    expect(clampItemPan(-3)).toBe(-1.5);
+    expect(clampItemPan(2.4)).toBe(1.5);
+
+    // 2. Standard mouse wheel zoom in/out, deltaMode=1, trackpad ctrlKey, micro-delta anti-stall
+    const wheelIn = computeWheelViewport({ zoom: 1, panX: 0, panY: 0 }, -100);
+    expect(wheelIn.zoom).toBeGreaterThan(1);
+    const wheelOut = computeWheelViewport({ zoom: 1.5, panX: 0, panY: 0 }, 100);
+    expect(wheelOut.zoom).toBeLessThan(1.5);
+
+    const lineModeIn = computeWheelViewport({ zoom: 1, panX: 0, panY: 0 }, -3, { deltaMode: 1 });
+    expect(lineModeIn.zoom).toBeGreaterThan(1);
+
+    const trackpadPinchIn = computeWheelViewport({ zoom: 1, panX: 0, panY: 0 }, -40, {
+      ctrlKey: true,
+    });
+    expect(trackpadPinchIn.zoom).toBeGreaterThan(1.25);
+
+    const microUp = computeWheelViewport({ zoom: 1, panX: 0, panY: 0 }, -1);
+    expect(microUp.zoom).toBe(1.01);
+    const microDown = computeWheelViewport({ zoom: 1, panX: 0, panY: 0 }, 1);
+    expect(microDown.zoom).toBe(0.99);
+
+    const clampedMax = computeWheelViewport({ zoom: 3.9, panX: 0, panY: 0 }, -200, {
+      ctrlKey: true,
+    });
+    expect(clampedMax.zoom).toBe(4);
+    const clampedMin = computeWheelViewport({ zoom: 0.55, panX: 0, panY: 0 }, 200, {
+      ctrlKey: true,
+    });
+    expect(clampedMin.zoom).toBe(0.5);
+
+    // 3. Off-center cursor focal anchoring & clean return when zooming back out
+    const zoomedAtCursor = computeWheelViewport({ zoom: 1, panX: 0, panY: 0 }, -500, {
+      focalNormX: 0.25,
+      focalNormY: -0.25,
+    });
+    const ratioIn = zoomedAtCursor.zoom / 1;
+    expect(zoomedAtCursor.panX).toBeCloseTo(0.25 - ratioIn * 0.25, 5);
+    expect(zoomedAtCursor.panY).toBeCloseTo(-0.25 - ratioIn * -0.25, 5);
+
+    const zoomedBack = computeWheelViewport(zoomedAtCursor, 240, {
+      ctrlKey: true,
+      focalNormX: 0.25,
+      focalNormY: -0.25,
+    });
+    // Point under cursor stays consistent across zoom steps
+    const expectedLocalX = (0.25 - zoomedAtCursor.panX) / zoomedAtCursor.zoom;
+    const actualLocalX = (0.25 - zoomedBack.panX) / zoomedBack.zoom;
+    expect(actualLocalX).toBeCloseTo(expectedLocalX, 4);
+
+    // 4. 2-finger pinch-to-zoom math
+    const box = { left: 100, top: 50, width: 400, height: 300 };
+
+    // Doubling centered finger spread doubles zoom from 1 -> 2
+    const pinchDouble = computePinchViewport(
+      { zoom: 1, panX: 0, panY: 0 },
+      { x: 250, y: 200 },
+      { x: 350, y: 200 },
+      { x: 200, y: 200 },
+      { x: 400, y: 200 },
+      box
+    );
+    expect(pinchDouble.zoom).toBe(2);
+    expect(pinchDouble.panX).toBeCloseTo(0, 6);
+    expect(pinchDouble.panY).toBeCloseTo(0, 6);
+
+    // Halving finger spread halves zoom from 2 -> 1
+    const pinchHalf = computePinchViewport(
+      { zoom: 2, panX: 0, panY: 0 },
+      { x: 200, y: 200 },
+      { x: 400, y: 200 },
+      { x: 250, y: 200 },
+      { x: 350, y: 200 },
+      box
+    );
+    expect(pinchHalf.zoom).toBe(1);
+
+    // Off-center spread keeps midpoint locked under fingers
+    const pinchOffCenter = computePinchViewport(
+      { zoom: 1, panX: 0, panY: 0 },
+      { x: 380, y: 125 },
+      { x: 420, y: 125 },
+      { x: 360, y: 125 },
+      { x: 440, y: 125 },
+      box
+    );
+    // Midpoint (400, 125) relative to center (300, 200) is (+0.25, -0.25)
+    expect(pinchOffCenter.zoom).toBe(2);
+    expect(pinchOffCenter.panX).toBeCloseTo(-0.25, 5);
+    expect(pinchOffCenter.panY).toBeCloseTo(0.25, 5);
+
+    // Equal-distance 2-finger pan moves content 1:1
+    const pinchPanOnly = computePinchViewport(
+      { zoom: 2, panX: 0, panY: 0 },
+      { x: 250, y: 200 },
+      { x: 350, y: 200 },
+      { x: 330, y: 260 },
+      { x: 430, y: 260 },
+      box
+    );
+    expect(pinchPanOnly.zoom).toBe(2);
+    expect(pinchPanOnly.panX).toBeCloseTo(80 / 400, 5);
+    expect(pinchPanOnly.panY).toBeCloseTo(60 / 300, 5);
+
+    // Tiny finger distance (< 8px) safely returns clamped original viewport
+    const tinyPinch = computePinchViewport(
+      { zoom: 1.5, panX: 0.2, panY: -0.1 },
+      { x: 300, y: 200 },
+      { x: 304, y: 200 },
+      { x: 200, y: 200 },
+      { x: 400, y: 200 },
+      box
+    );
+    expect(tinyPinch).toEqual({ zoom: 1.5, panX: 0.2, panY: -0.1 });
+
+    // Clamps zoom to 4 and pan to [-1.5, 1.5]
+    const pinchClamped = computePinchViewport(
+      { zoom: 2, panX: 0, panY: 0 },
+      { x: 290, y: 200 },
+      { x: 310, y: 200 },
+      { x: 1000, y: 800 },
+      { x: 1600, y: 800 },
+      box
+    );
+    expect(pinchClamped.zoom).toBe(4);
+    expect(pinchClamped.panX).toBe(1.5);
+    expect(pinchClamped.panY).toBe(1.5);
   });
 });

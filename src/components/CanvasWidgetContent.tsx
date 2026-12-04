@@ -1150,6 +1150,7 @@ function TimerWidget({
   if (computed.isRunning) {
     return (
       <div
+        data-no-pan="true"
         onClick={() => {
           if (interactive) setTapShowControls((v) => !v);
         }}

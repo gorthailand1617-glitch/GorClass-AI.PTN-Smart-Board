@@ -609,7 +609,13 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
               ? page.backgroundImage
               : undefined,
           backgroundFit: page.backgroundFit === 'contain' ? 'contain' : 'cover',
-          items: page.items.map((item) => {
+          items: page.items.map((rawItem) => {
+            const item: CanvasItem = {
+              ...rawItem,
+              zoom: clampItemZoom(rawItem.zoom),
+              panX: clampItemPan(rawItem.panX),
+              panY: clampItemPan(rawItem.panY),
+            };
             if (item.data.kind === 'note' && !item.data.data.isRevealed) {
               const { answerPreview: _omit, ...restNote } = item.data.data;
               return {
@@ -717,4 +723,117 @@ export function computeResizedItemGeometry(
   }
 
   return { x, y, w, h };
+}
+
+export const MIN_ITEM_ZOOM = 0.5;
+export const MAX_ITEM_ZOOM = 4;
+export const MIN_ITEM_PAN = -1.5;
+export const MAX_ITEM_PAN = 1.5;
+
+export function clampItemZoom(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 1;
+  const clamped = Math.max(MIN_ITEM_ZOOM, Math.min(MAX_ITEM_ZOOM, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function clampItemPan(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(MIN_ITEM_PAN, Math.min(MAX_ITEM_PAN, value));
+}
+
+export function computeWheelViewport(
+  orig: { zoom: number; panX: number; panY: number },
+  deltaY: number,
+  opts?: {
+    ctrlKey?: boolean;
+    deltaMode?: number;
+    focalNormX?: number;
+    focalNormY?: number;
+  }
+): { zoom: number; panX: number; panY: number } {
+  const baseZoom = clampItemZoom(orig.zoom);
+  const basePanX = clampItemPan(orig.panX);
+  const basePanY = clampItemPan(orig.panY);
+
+  if (!Number.isFinite(deltaY) || deltaY === 0) {
+    return { zoom: baseZoom, panX: basePanX, panY: basePanY };
+  }
+
+  const modeScale = opts?.deltaMode === 1 ? 32 : opts?.deltaMode === 2 ? 200 : 1;
+  const delta = deltaY * modeScale;
+
+  const factor = opts?.ctrlKey
+    ? Math.exp(-Math.max(-80, Math.min(80, delta)) * 0.008)
+    : Math.exp(-Math.max(-240, Math.min(240, delta)) * 0.0012);
+
+  let nextZoom = clampItemZoom(baseZoom * factor);
+  if (nextZoom === baseZoom) {
+    if (delta < 0 && baseZoom < MAX_ITEM_ZOOM) {
+      nextZoom = clampItemZoom(baseZoom + 0.01);
+    } else if (delta > 0 && baseZoom > MIN_ITEM_ZOOM) {
+      nextZoom = clampItemZoom(baseZoom - 0.01);
+    }
+  }
+
+  if (nextZoom <= 1 && baseZoom <= 1) {
+    return { zoom: nextZoom, panX: basePanX, panY: basePanY };
+  }
+
+  const cx = Math.max(-0.5, Math.min(0.5, Number.isFinite(opts?.focalNormX) ? opts!.focalNormX! : 0));
+  const cy = Math.max(-0.5, Math.min(0.5, Number.isFinite(opts?.focalNormY) ? opts!.focalNormY! : 0));
+  const scaleRatio = nextZoom / baseZoom;
+
+  let nextPanX = clampItemPan(cx - scaleRatio * (cx - basePanX));
+  let nextPanY = clampItemPan(cy - scaleRatio * (cy - basePanY));
+  if (Math.abs(nextZoom - 1) < 0.001) {
+    if (Math.abs(nextPanX) < 0.015) nextPanX = 0;
+    if (Math.abs(nextPanY) < 0.015) nextPanY = 0;
+  }
+
+  return { zoom: nextZoom, panX: nextPanX, panY: nextPanY };
+}
+
+export function computePinchViewport(
+  orig: { zoom: number; panX: number; panY: number },
+  startP1: { x: number; y: number },
+  startP2: { x: number; y: number },
+  curP1: { x: number; y: number },
+  curP2: { x: number; y: number },
+  box: { left: number; top: number; width: number; height: number }
+): { zoom: number; panX: number; panY: number } {
+  const baseZoom = clampItemZoom(orig.zoom);
+  const basePanX = clampItemPan(orig.panX);
+  const basePanY = clampItemPan(orig.panY);
+
+  const startDist = Math.hypot(startP2.x - startP1.x, startP2.y - startP1.y);
+  const curDist = Math.hypot(curP2.x - curP1.x, curP2.y - curP1.y);
+  if (
+    !Number.isFinite(startDist) ||
+    !Number.isFinite(curDist) ||
+    startDist < 8 ||
+    box.width <= 0 ||
+    box.height <= 0
+  ) {
+    return { zoom: baseZoom, panX: basePanX, panY: basePanY };
+  }
+
+  const nextZoom = clampItemZoom(baseZoom * (curDist / startDist));
+  const scaleRatio = nextZoom / baseZoom;
+
+  const boxCenterX = box.left + box.width / 2;
+  const boxCenterY = box.top + box.height / 2;
+  const startMidX = (startP1.x + startP2.x) / 2;
+  const startMidY = (startP1.y + startP2.y) / 2;
+  const curMidX = (curP1.x + curP2.x) / 2;
+  const curMidY = (curP1.y + curP2.y) / 2;
+
+  const cx0 = (startMidX - boxCenterX) / box.width;
+  const cy0 = (startMidY - boxCenterY) / box.height;
+  const cx1 = (curMidX - boxCenterX) / box.width;
+  const cy1 = (curMidY - boxCenterY) / box.height;
+
+  const nextPanX = clampItemPan(cx1 - scaleRatio * (cx0 - basePanX));
+  const nextPanY = clampItemPan(cy1 - scaleRatio * (cy0 - basePanY));
+
+  return { zoom: nextZoom, panX: nextPanX, panY: nextPanY };
 }

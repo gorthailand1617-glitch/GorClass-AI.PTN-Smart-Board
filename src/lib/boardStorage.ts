@@ -8,7 +8,7 @@ import type {
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
-import { sanitizeHexColor, sanitizeTextBoxData } from './canvasHelpers';
+import { clampItemPan, clampItemZoom, sanitizeHexColor, sanitizeTextBoxData } from './canvasHelpers';
 import { isSafeExternalResourceUrl, isSafeMediaImageSrc, parseMediaUrl } from './mediaParser';
 
 const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
@@ -142,9 +142,9 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
       ? Math.max(item.type === 'text' ? 0.07 : 0.12, Math.min(1, item.h))
       : 0.35,
     zIndex: Number.isFinite(item.zIndex) ? Math.max(0, Math.min(1000, item.zIndex)) : 1,
-    zoom: Number.isFinite(item.zoom) ? Math.max(0.5, Math.min(2.5, item.zoom!)) : 1,
-    panX: Number.isFinite(item.panX) ? Math.max(-1.5, Math.min(1.5, item.panX!)) : 0,
-    panY: Number.isFinite(item.panY) ? Math.max(-1.5, Math.min(1.5, item.panY!)) : 0,
+    zoom: clampItemZoom(item.zoom),
+    panX: clampItemPan(item.panX),
+    panY: clampItemPan(item.panY),
     locked: Boolean(item.locked),
     data: item.data,
   };
