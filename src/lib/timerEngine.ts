@@ -326,6 +326,40 @@ export function playPhaseChime(type: 'phase' | 'complete' | 'pick'): void {
   }
 }
 
+/**
+ * Distinct urgent dual-tone alarm when classroom sound exceeds teacher threshold.
+ */
+export function playSoundAlertBeep(): void {
+  if (typeof window === 'undefined') return;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
+
+  try {
+    const ctx = new AudioCtx();
+    [880, 1174.66, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + i * 0.13;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.24, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.12);
+    });
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 800);
+  } catch {
+    // Ignore autoplay restriction
+  }
+}
+
 export function speakThai(text: string): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {

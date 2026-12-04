@@ -7,6 +7,7 @@ import {
   FileText,
   Hand,
   Link2,
+  Monitor,
   RotateCcw,
   Send,
   TrafficCone,
@@ -41,6 +42,8 @@ interface TeacherEdgeDrawersProps {
   notesSaved: boolean;
   roster: PickedStudentRef[];
   sharedResource: SharedResourcePush | null;
+  activePresenterSid: string | null;
+  onTogglePresenter: (student: AttendanceDoc | null) => void;
   onResetTrafficLight: () => void;
   onClearHandRaise: (sid?: string) => void;
   onAwardPoint: (sid: string, delta: number) => void;
@@ -66,6 +69,8 @@ export function TeacherEdgeDrawers({
   notesSaved,
   roster,
   sharedResource,
+  activePresenterSid,
+  onTogglePresenter,
   onResetTrafficLight,
   onClearHandRaise,
   onAwardPoint,
@@ -326,26 +331,44 @@ export function TeacherEdgeDrawers({
                       ยังไม่มีนักเรียนเช็กชื่อเข้าห้อง
                     </div>
                   ) : (
-                    filteredAttendance.map((st) => (
-                      <div
-                        key={st.sid}
-                        className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono font-bold text-cyan-300">
-                            {st.no}
-                          </span>
-                          <span className="font-semibold text-white">{st.nickname}</span>
+                    filteredAttendance.map((st) => {
+                      const isPresenter = activePresenterSid === st.sid;
+                      return (
+                        <div
+                          key={st.sid}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            isPresenter
+                              ? 'border-emerald-400/60 bg-emerald-950/35'
+                              : 'border-slate-800 bg-slate-900/70'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono font-bold text-cyan-300">
+                              {st.no}
+                            </span>
+                            <span className="truncate font-semibold text-white">{st.nickname}</span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onTogglePresenter(isPresenter ? null : st)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                                isPresenter
+                                  ? 'bg-rose-500/25 text-rose-200 hover:bg-rose-500/35'
+                                  : 'bg-indigo-600 text-white hover:bg-indigo-500'
+                              }`}
+                              title={isPresenter ? 'ยึดสิทธิ์คุมจอคืน' : 'อนุญาตให้นักเรียนคนนี้ควบคุมจอใหญ่'}
+                            >
+                              <Monitor className="h-3 w-3" />
+                              {isPresenter ? 'ยึดสิทธิ์คืน' : 'ให้คุมจอ'}
+                            </button>
+                            <span className="inline-flex items-center gap-1 text-emerald-300">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            </span>
+                          </div>
                         </div>
-                        <span className="inline-flex items-center gap-1 text-emerald-300">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          {new Date(st.joinedAt).toLocaleTimeString('th-TH', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
 

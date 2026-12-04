@@ -59,12 +59,15 @@ import {
 } from '../components/TeacherNotificationToasts';
 import { useLessonRecorder } from '../hooks/useLessonRecorder';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import { downloadBoardProject, parseBoardProject } from '../lib/boardStorage';
 import {
   createCanvasItem,
   createDefaultCanvasBoard,
   createEmptyCanvasPage,
+  hashStudentPresenter,
   makePublicCommentId,
+  parsePresenterCommand,
 } from '../lib/canvasHelpers';
 import { downloadAttendanceCsv } from '../lib/csvExport';
 import { compressImageFileToDataUrl, parseMediaUrl } from '../lib/mediaParser';
@@ -208,10 +211,19 @@ export function ControllerPage() {
   const [undoStack, setUndoStack] = useState<ControllerUndoSnapshot[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [toasts, setToasts] = useState<TeacherToastItem[]>([]);
+  const [activePresenterSid, setActivePresenterSid] = useState<string | null>(null);
 
   const notesHydratedRef = useRef(false);
   const boardRef = useRef<CanvasBoardPayload>(board);
   boardRef.current = board;
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+  const activePresenterSidRef = useRef<string | null>(activePresenterSid);
+  activePresenterSidRef.current = activePresenterSid;
+  const slideDecksRef = useRef(slideDecks);
+  slideDecksRef.current = slideDecks;
+  const processedPresenterCmdRef = useRef<string>('');
+  const lastSoundStreamRef = useRef<number>(0);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -228,6 +240,7 @@ export function ControllerPage() {
   const toastTimersRef = useRef<Map<string, number>>(new Map());
 
   const recorder = useLessonRecorder();
+  const tabletSoundMeter = useStageSoundMeter();
 
   const sendBeat = useCallback(async () => {
     if (!pin) return;
@@ -646,6 +659,215 @@ export function ControllerPage() {
   const activePage: CanvasPage =
     board.pages[board.activePageIndex] ?? board.pages[0] ?? createEmptyCanvasPage(0);
 
+  const hasSoundWidgetOnPage = activePage.items.some((it) => it.data.kind === 'sound');
+
+  useEffect(() => {
+    if (!hasSoundWidgetOnPage && tabletSoundMeter.isListening) {
+      tabletSoundMeter.stopListening();
+    }
+  }, [hasSoundWidgetOnPage, tabletSoundMeter.isListening, tabletSoundMeter.stopListening]);
+
+  // Stream tablet mic VU bars & dB live to Stage (~180ms) whenever teacher enables mic in Sound widget
+  useEffect(() => {
+    if (!tabletSoundMeter.isListening || !hasSoundWidgetOnPage) return;
+    const now = Date.now();
+    if (now - lastSoundStreamRef.current < 180) return;
+    lastSoundStreamRef.current = now;
+
+    const curr = boardRef.current;
+    const idx = curr.activePageIndex;
+    const pg = curr.pages[idx];
+    if (!pg) return;
+
+    const liveSnap = {
+      db: tabletSoundMeter.db,
+      peakDb: tabletSoundMeter.peakDb,
+      bars: tabletSoundMeter.bars,
+      ts: now,
+    };
+    const nextPages = curr.pages.map((p, i) =>
+      i !== idx
+        ? p
+        : {
+            ...p,
+            items: p.items.map((it) =>
+              it.data.kind === 'sound'
+                ? { ...it, data: { kind: 'sound' as const, data: { ...it.data.data, liveMeter: liveSnap } } }
+                : it,
+            ),
+          },
+    );
+    void commitBoard({ ...curr, pages: nextPages });
+  }, [
+    tabletSoundMeter.isListening,
+    tabletSoundMeter.db,
+    tabletSoundMeter.peakDb,
+    tabletSoundMeter.bars,
+    hasSoundWidgetOnPage,
+    commitBoard,
+  ]);
+
+  // Apply authorized delegated Student Presenter commands cleanly
+  useEffect(() => {
+    const presenterSid = activePresenterSidRef.current;
+    if (!presenterSid || sessionRef.current?.isLocked) return;
+
+    const cmdRow = activityResponses.find((r) => r.actId === 'presenter_cmd' && r.sid === presenterSid);
+    if (!cmdRow) return;
+
+    const grantedAt = boardRef.current.presenter?.grantedAt ?? 0;
+    if (cmdRow.ts < grantedAt) return;
+
+    const dedupKey = `${cmdRow.ts}:${cmdRow.answer}`;
+    if (processedPresenterCmdRef.current === dedupKey) return;
+    processedPresenterCmdRef.current = dedupKey;
+
+    const cmd = parsePresenterCommand(cmdRow.answer);
+    if (!cmd) return;
+
+    const curr = boardRef.current;
+    const pageIdx = curr.activePageIndex;
+    const page = curr.pages[pageIdx] ?? curr.pages[0];
+    if (!page) return;
+
+    if (cmd.kind === 'page') {
+      const nextIdx = Math.max(0, Math.min(curr.pages.length - 1, pageIdx + cmd.delta));
+      if (nextIdx !== pageIdx) {
+        void commitBoard({ ...curr, activePageIndex: nextIdx });
+      }
+      return;
+    }
+
+    if (cmd.kind === 'laser') {
+      void commitBoard({
+        ...curr,
+        laser: { x: cmd.x, y: cmd.y, active: cmd.active, ts: Date.now() },
+      });
+      return;
+    }
+
+    if (cmd.kind === 'stroke') {
+      const nextPages = curr.pages.map((p, idx) =>
+        idx === pageIdx ? { ...p, strokes: [...p.strokes, cmd.stroke].slice(-300) } : p,
+      );
+      void commitBoard({ ...curr, pages: nextPages });
+      return;
+    }
+
+    if (cmd.kind === 'undo_stroke') {
+      if (page.strokes.length === 0) return;
+      const nextPages = curr.pages.map((p, idx) =>
+        idx === pageIdx ? { ...p, strokes: p.strokes.slice(0, -1) } : p,
+      );
+      void commitBoard({ ...curr, pages: nextPages });
+      return;
+    }
+
+    if (cmd.kind === 'slide') {
+      const deck = slideDecksRef.current[cmd.itemId];
+      if (!deck || deck.length === 0) return;
+      const nextPages = curr.pages.map((p, idx) =>
+        idx !== pageIdx
+          ? p
+          : {
+              ...p,
+              items: p.items.map((it) => {
+                if (it.id !== cmd.itemId || it.data.kind !== 'pdf_slide') return it;
+                const nextSlideIdx = Math.max(
+                  0,
+                  Math.min(deck.length - 1, (it.data.slideIndex ?? 0) + cmd.delta),
+                );
+                return {
+                  ...it,
+                  data: {
+                    ...it.data,
+                    slideIndex: nextSlideIdx,
+                    url: deck[nextSlideIdx].dataUrl,
+                    title: deck[nextSlideIdx].title,
+                  },
+                };
+              }),
+            },
+      );
+      void commitBoard({ ...curr, pages: nextPages });
+      return;
+    }
+
+    if (cmd.kind === 'dice') {
+      const nextPages = curr.pages.map((p, idx) =>
+        idx !== pageIdx
+          ? p
+          : {
+              ...p,
+              items: p.items.map((it) => {
+                if (it.id !== cmd.itemId || it.data.kind !== 'dice') return it;
+                const cnt = it.data.data.count;
+                return {
+                  ...it,
+                  data: {
+                    kind: 'dice' as const,
+                    data: {
+                      count: cnt,
+                      values: Array.from({ length: cnt }, () => Math.floor(Math.random() * 6) + 1),
+                      rollNonce: it.data.data.rollNonce + 1,
+                    },
+                  },
+                };
+              }),
+            },
+      );
+      void commitBoard({ ...curr, pages: nextPages });
+      return;
+    }
+
+    if (cmd.kind === 'yt') {
+      const nextPages = curr.pages.map((p, idx) =>
+        idx !== pageIdx
+          ? p
+          : {
+              ...p,
+              items: p.items.map((it) => {
+                if (it.id !== cmd.itemId || it.data.kind !== 'youtube') return it;
+                return {
+                  ...it,
+                  data: {
+                    ...it.data,
+                    ytCommand: {
+                      action: cmd.action,
+                      nonce: (it.data.ytCommand?.nonce ?? 0) + 1,
+                    },
+                  },
+                };
+              }),
+            },
+      );
+      void commitBoard({ ...curr, pages: nextPages });
+    }
+  }, [activityResponses, commitBoard]);
+
+  const handleTogglePresenter = async (student: AttendanceDoc | null) => {
+    const nextSid = student ? student.sid : null;
+    activePresenterSidRef.current = nextSid;
+    setActivePresenterSid(nextSid);
+    processedPresenterCmdRef.current = '';
+    if (pin) {
+      await sync.clearActivityResponses(pin, 'presenter_cmd').catch(() => {});
+    }
+    const nextPresenter = student
+      ? {
+          presenterHash: hashStudentPresenter(pin, student.sid),
+          no: student.no,
+          nickname: student.nickname,
+          canDraw: true,
+          grantedAt: Date.now(),
+        }
+      : null;
+    await commitBoard(
+      { ...boardRef.current, presenter: nextPresenter },
+      student ? `ให้ #${student.no} ${student.nickname} คุมจอ` : 'ยึดสิทธิ์คุมจอคืน',
+    );
+  };
+
   const updateActivePage = (updater: (page: CanvasPage) => CanvasPage, undoLabel?: string) => {
     const curr = boardRef.current;
     const nextPages = curr.pages.map((p, idx) =>
@@ -809,13 +1031,26 @@ export function ControllerPage() {
     const { snapshot, remaining } = popUndo(undoStack);
     if (!snapshot || !session) return;
     setUndoStack(remaining);
-    await sync.updateStage(pin, snapshot.stage);
+    const restoredStage =
+      snapshot.stage.payload.kind === 'canvas'
+        ? {
+            ...snapshot.stage,
+            payload: {
+              kind: 'canvas' as const,
+              data: {
+                ...snapshot.stage.payload.data,
+                presenter: boardRef.current.presenter ?? null,
+              },
+            },
+          }
+        : snapshot.stage;
+    await sync.updateStage(pin, restoredStage);
     if (snapshot.isLocked !== session.isLocked) {
       await sync.setLocked(pin, snapshot.isLocked);
     }
-    if (snapshot.stage.payload.kind === 'canvas') {
-      boardRef.current = snapshot.stage.payload.data;
-      setBoard(snapshot.stage.payload.data);
+    if (restoredStage.payload.kind === 'canvas') {
+      boardRef.current = restoredStage.payload.data;
+      setBoard(restoredStage.payload.data);
     }
   };
 
@@ -826,6 +1061,8 @@ export function ControllerPage() {
     setUndoStack([]);
     setPickedStudentIds([]);
     setScores({});
+    setActivePresenterSid(null);
+    processedPresenterCmdRef.current = '';
     setPin(nextPin);
   };
 
@@ -1322,12 +1559,37 @@ export function ControllerPage() {
             </div>
           )}
 
+          {board.presenter && (
+            <div className="mb-1.5 flex flex-wrap items-center justify-center gap-2 rounded-full border border-emerald-400/50 bg-emerald-950/75 px-3.5 py-1 text-xs font-bold text-emerald-200 shadow">
+              <span>
+                🎮 กำลังให้สิทธิ์คุมจอใหญ่: #{board.presenter.no} {board.presenter.nickname}
+              </span>
+              {session?.isLocked && (
+                <button
+                  type="button"
+                  onClick={() => void sync.setLocked(pin, false)}
+                  className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-extrabold text-slate-950"
+                >
+                  ปลดล็อกให้เด็กกด
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleTogglePresenter(null)}
+                className="rounded-full bg-rose-500/80 px-2.5 py-0.5 text-[10px] font-bold text-white hover:bg-rose-500"
+              >
+                ยึดสิทธิ์คืน
+              </button>
+            </div>
+          )}
+
           {/* 16:9 Canvas Container */}
           <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
-            <div className="w-full max-w-5xl">
+            <div className="w-full max-w-[min(100%,calc((100vh-11rem)*16/9),64rem)]">
               <SmartBoardCanvas
                 page={activePage}
                 laser={board.laser}
+                presenter={board.presenter}
                 interactive
                 interactionMode={interactionMode}
                 activeTool={activeTool}
@@ -1340,6 +1602,7 @@ export function ControllerPage() {
                 attendance={attendance}
                 activityResponses={activityResponses}
                 nowMs={nowMs}
+                stageSoundMeter={tabletSoundMeter}
                 slideDecks={slideDecks}
                 canvasElementRef={inkCanvasRef}
                 onStrokesChange={(nextStrokes: WhiteboardStroke[]) =>
@@ -1357,10 +1620,10 @@ export function ControllerPage() {
                     items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)),
                   }))
                 }
-                onUpdateItemZoom={(id, zoom) =>
+                onUpdateItemViewport={(id, patch) =>
                   updateActivePage((p) => ({
                     ...p,
-                    items: p.items.map((it) => (it.id === id ? { ...it, zoom } : it)),
+                    items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)),
                   }))
                 }
                 onBringItemToFront={(id) => {
@@ -1608,6 +1871,8 @@ export function ControllerPage() {
           notesSaved={notesSaved}
           roster={roster}
           sharedResource={board.sharedResource ?? null}
+          activePresenterSid={activePresenterSid}
+          onTogglePresenter={(student) => void handleTogglePresenter(student)}
           onResetTrafficLight={() => void sync.resetTrafficLight(pin, trafficNonce + 1)}
           onClearHandRaise={(targetSid) =>
             void sync.clearActivityResponses(pin, 'hand_raise', targetSid)

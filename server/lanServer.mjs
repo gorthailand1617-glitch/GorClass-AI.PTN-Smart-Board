@@ -103,10 +103,21 @@ function sanitizeStage(stage) {
     Array.isArray(next.payload.data.pages)
   ) {
     const board = next.payload.data;
+    const cleanPresenter =
+      board.presenter && typeof board.presenter === 'object' && !Array.isArray(board.presenter)
+        ? {
+            presenterHash: String(board.presenter.presenterHash || '').slice(0, 64),
+            no: String(board.presenter.no || '-').slice(0, 10),
+            nickname: String(board.presenter.nickname || '').slice(0, 40),
+            canDraw: Boolean(board.presenter.canDraw),
+            grantedAt: Number(board.presenter.grantedAt) || 0,
+          }
+        : null;
     next.payload = {
       kind: 'canvas',
       data: {
         ...board,
+        presenter: cleanPresenter,
         pages: board.pages.map((page) => ({
           ...page,
           items: Array.isArray(page.items)

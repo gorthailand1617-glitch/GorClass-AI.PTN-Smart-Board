@@ -25,11 +25,18 @@ interface CanvasItemFrameProps {
   autoHideChrome?: boolean;
   boardRef: React.RefObject<HTMLDivElement | null>;
   onChangeGeometry: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
-  onChangeZoom?: (id: string, zoom: number) => void;
+  onChangeViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onBringToFront: (id: string) => void;
   onToggleLock: (id: string) => void;
   onDelete: (id: string) => void;
   children: ReactNode;
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest('button, input, textarea, select, a, iframe, [data-no-pan="true"]'),
+  );
 }
 
 export function CanvasItemFrame({
@@ -39,12 +46,13 @@ export function CanvasItemFrame({
   autoHideChrome = false,
   boardRef,
   onChangeGeometry,
-  onChangeZoom,
+  onChangeViewport,
   onBringToFront,
   onToggleLock,
   onDelete,
   children,
 }: CanvasItemFrameProps) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const [prevGeom, setPrevGeom] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const [previewGeom, setPreviewGeom] = useState<{
     x: number;
@@ -52,24 +60,37 @@ export function CanvasItemFrame({
     w: number;
     h: number;
   } | null>(null);
+  const [previewPan, setPreviewPan] = useState<{ panX: number; panY: number } | null>(null);
   const lastSyncRef = useRef<number>(0);
   const dragRef = useRef<{
-    mode: 'drag' | 'resize';
+    mode: 'drag' | 'resize' | 'pan';
     startX: number;
     startY: number;
     origX: number;
     origY: number;
     origW: number;
     origH: number;
+    origPanX: number;
+    origPanY: number;
   } | null>(null);
 
   const activeGeom = previewGeom ?? { x: item.x, y: item.y, w: item.w, h: item.h };
   const isMaximized =
     activeGeom.x <= 0.02 && activeGeom.y <= 0.02 && activeGeom.w >= 0.96 && activeGeom.h >= 0.95;
   const zoom = Number.isFinite(item.zoom) ? Math.max(0.5, Math.min(2.5, item.zoom!)) : 1;
+  const basePanX = Number.isFinite(item.panX) ? Math.max(-1.5, Math.min(1.5, item.panX!)) : 0;
+  const basePanY = Number.isFinite(item.panY) ? Math.max(-1.5, Math.min(1.5, item.panY!)) : 0;
+  const activePanX = previewPan ? previewPan.panX : basePanX;
+  const activePanY = previewPan ? previewPan.panY : basePanY;
+  const canPanContent =
+    interactive &&
+    !passThroughPointer &&
+    Boolean(onChangeViewport) &&
+    (zoom !== 1 || item.type === 'image' || item.type === 'pdf_slide');
 
-  const beginPointer = (mode: 'drag' | 'resize', e: ReactPointerEvent<HTMLElement>) => {
-    if (!interactive || item.locked) return;
+  const beginPointer = (mode: 'drag' | 'resize' | 'pan', e: ReactPointerEvent<HTMLElement>) => {
+    if (!interactive) return;
+    if ((mode === 'drag' || mode === 'resize') && item.locked) return;
     e.preventDefault();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -83,13 +104,28 @@ export function CanvasItemFrame({
       origY: item.y,
       origW: item.w,
       origH: item.h,
+      origPanX: basePanX,
+      origPanY: basePanY,
     };
   };
 
   const computePatch = (e: ReactPointerEvent<HTMLElement>) => {
     const state = dragRef.current;
+    if (!state) return null;
+
+    if (state.mode === 'pan') {
+      const box = frameRef.current?.getBoundingClientRect();
+      const dx = (e.clientX - state.startX) / Math.max(1, box?.width ?? 300);
+      const dy = (e.clientY - state.startY) / Math.max(1, box?.height ?? 200);
+      return {
+        kind: 'pan' as const,
+        panX: Math.max(-1.5, Math.min(1.5, state.origPanX + dx)),
+        panY: Math.max(-1.5, Math.min(1.5, state.origPanY + dy)),
+      };
+    }
+
     const board = boardRef.current;
-    if (!state || !board) return null;
+    if (!board) return null;
     const rect = board.getBoundingClientRect();
     const dx = (e.clientX - state.startX) / Math.max(1, rect.width);
     const dy = (e.clientY - state.startY) / Math.max(1, rect.height);
@@ -97,35 +133,46 @@ export function CanvasItemFrame({
     if (state.mode === 'drag') {
       const nextX = Math.max(0, Math.min(1 - state.origW, state.origX + dx));
       const nextY = Math.max(0, Math.min(1 - state.origH, state.origY + dy));
-      return { x: nextX, y: nextY, w: state.origW, h: state.origH };
+      return { kind: 'geom' as const, geom: { x: nextX, y: nextY, w: state.origW, h: state.origH } };
     }
     const nextW = Math.max(0.16, Math.min(1 - state.origX, state.origW + dx));
     const nextH = Math.max(0.14, Math.min(1 - state.origY, state.origH + dy));
-    return { x: state.origX, y: state.origY, w: nextW, h: nextH };
+    return { kind: 'geom' as const, geom: { x: state.origX, y: state.origY, w: nextW, h: nextH } };
   };
 
   const movePointer = (e: ReactPointerEvent<HTMLElement>) => {
     const next = computePatch(e);
     if (!next) return;
     e.preventDefault();
-    setPreviewGeom(next);
     const now = Date.now();
+    if (next.kind === 'pan') {
+      setPreviewPan({ panX: next.panX, panY: next.panY });
+      if (now - lastSyncRef.current >= 40) {
+        lastSyncRef.current = now;
+        onChangeViewport?.(item.id, { panX: next.panX, panY: next.panY });
+      }
+      return;
+    }
+    setPreviewGeom(next.geom);
     if (now - lastSyncRef.current >= 40) {
       lastSyncRef.current = now;
-      onChangeGeometry(item.id, next);
+      onChangeGeometry(item.id, next.geom);
     }
   };
 
   const endPointer = (e: ReactPointerEvent<HTMLElement>) => {
     if (!dragRef.current) return;
-    const finalGeom = computePatch(e);
+    const finalPatch = computePatch(e);
     dragRef.current = null;
     setPreviewGeom(null);
+    setPreviewPan(null);
     if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
       (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     }
-    if (finalGeom) {
-      onChangeGeometry(item.id, finalGeom);
+    if (finalPatch?.kind === 'pan') {
+      onChangeViewport?.(item.id, { panX: finalPatch.panX, panY: finalPatch.panY });
+    } else if (finalPatch?.kind === 'geom') {
+      onChangeGeometry(item.id, finalPatch.geom);
     }
   };
 
@@ -142,18 +189,23 @@ export function CanvasItemFrame({
 
   const stepZoom = (delta: number) => {
     const next = Math.max(0.5, Math.min(2.5, Math.round((zoom + delta) * 100) / 100));
-    onChangeZoom?.(item.id, next);
+    onChangeViewport?.(item.id, { zoom: next });
+  };
+
+  const resetViewport = () => {
+    onChangeViewport?.(item.id, { zoom: 1, panX: 0, panY: 0 });
   };
 
   const handleWheelZoom = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!interactive || !(e.ctrlKey || e.metaKey) || !onChangeZoom) return;
+    if (!interactive || !(e.ctrlKey || e.metaKey) || !onChangeViewport) return;
     e.preventDefault();
     e.stopPropagation();
-    stepZoom(e.deltaY < 0 ? 0.1 : -0.1);
+    stepZoom(e.deltaY < 0 ? 0.15 : -0.15);
   };
 
   return (
     <div
+      ref={frameRef}
       onPointerDownCapture={() => {
         if (interactive && !passThroughPointer) {
           onBringToFront(item.id);
@@ -167,7 +219,7 @@ export function CanvasItemFrame({
         height: `${activeGeom.h * 100}%`,
         zIndex: item.zIndex,
       }}
-      className={`group/frame absolute flex flex-col overflow-hidden rounded-2xl border shadow-2xl ${
+      className={`group/frame absolute overflow-hidden rounded-2xl border shadow-2xl ${
         previewGeom ? '' : 'transition-all duration-150'
       } ${
         autoHideChrome
@@ -177,19 +229,19 @@ export function CanvasItemFrame({
             : 'border-slate-700/70 bg-slate-900/90 backdrop-blur-md'
       } ${passThroughPointer ? 'pointer-events-none' : 'pointer-events-auto'}`}
     >
-      {/* Teacher Control Header Bar */}
+      {/* Floating Overlay Teacher Control Header Bar (keeps exact 1:1 Stage inner dimensions) */}
       {interactive && (
         <div
           onPointerDown={(e) => beginPointer('drag', e)}
           onPointerMove={movePointer}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          className={`flex shrink-0 items-center justify-between gap-1 border-b border-slate-800 bg-slate-950/85 px-2.5 py-1.5 text-[11px] text-slate-300 select-none transition-opacity duration-150 ${
+          className={`absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-1 border-b border-slate-800/90 bg-slate-950/85 px-2.5 py-1 text-[11px] text-slate-300 backdrop-blur-sm select-none transition-opacity duration-150 ${
             item.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing touch-none'
           } ${
             autoHideChrome
               ? 'opacity-0 pointer-events-none group-hover/frame:opacity-100 group-hover/frame:pointer-events-auto'
-              : ''
+              : 'opacity-85 hover:opacity-100'
           }`}
         >
           <div className="flex items-center gap-1.5 truncate font-semibold text-cyan-300">
@@ -201,7 +253,7 @@ export function CanvasItemFrame({
             className="flex items-center gap-0.5"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {onChangeZoom && (
+            {onChangeViewport && (
               <div className="mr-1 flex items-center rounded bg-slate-900/90 px-0.5 text-[10px]">
                 <button
                   type="button"
@@ -213,8 +265,8 @@ export function CanvasItemFrame({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onChangeZoom(item.id, 1)}
-                  title="รีเซ็ตซูม 100%"
+                  onClick={resetViewport}
+                  title="รีเซ็ตซูม 100% และตำแหน่งกลาง"
                   className="px-1 font-mono text-[10px] font-bold text-cyan-200 hover:text-white"
                 >
                   {Math.round(zoom * 100)}%
@@ -267,29 +319,38 @@ export function CanvasItemFrame({
         </div>
       )}
 
-      {/* Independently Zoomable Widget Content */}
-      <div className="relative flex-1 overflow-auto p-2.5">
-        {zoom === 1 ? (
-          <div className="h-full w-full">{children}</div>
-        ) : (
-          <div
-            style={{
-              width: zoom > 1 ? `${zoom * 100}%` : '100%',
-              height: zoom > 1 ? `${zoom * 100}%` : '100%',
-            }}
-          >
-            <div
-              style={{
-                width: `${100 / zoom}%`,
-                height: `${100 / zoom}%`,
-                transform: `scale(${zoom})`,
-                transformOrigin: 'top left',
-              }}
-            >
-              {children}
-            </div>
-          </div>
-        )}
+      {/* No Scrollbars: Hold & Drag Anywhere Inside Window to Pan Content 1:1 */}
+      <div
+        onPointerDown={(e) => {
+          if (!canPanContent || isInteractiveTarget(e.target)) return;
+          beginPointer('pan', e);
+        }}
+        onPointerMove={movePointer}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
+        onDoubleClick={(e) => {
+          if (!interactive || isInteractiveTarget(e.target)) return;
+          if (zoom !== 1 || activePanX !== 0 || activePanY !== 0) {
+            resetViewport();
+          }
+        }}
+        title={canPanContent ? 'กดค้างแล้วลากเพื่อเลื่อนดูภาพ/เอกสาร (ดับเบิลคลิกเพื่อรีเซ็ต)' : undefined}
+        className={`relative h-full w-full overflow-hidden p-2.5 ${
+          canPanContent ? 'cursor-grab active:cursor-grabbing touch-none' : ''
+        }`}
+      >
+        <div
+          style={{
+            transform:
+              zoom === 1 && activePanX === 0 && activePanY === 0
+                ? undefined
+                : `translate(${activePanX * 100}%, ${activePanY * 100}%) scale(${zoom})`,
+            transformOrigin: 'center center',
+          }}
+          className={`h-full w-full ${previewPan ? '' : 'transition-transform duration-100'}`}
+        >
+          {children}
+        </div>
       </div>
 
       {/* Bottom-Right Resize Handle */}

@@ -740,13 +740,14 @@ export function StagePage() {
         )}
 
         {stage.payload.kind === 'canvas' && (
-          <div className="w-full max-w-6xl">
+          <div className="w-full max-w-[min(100%,calc((100vh-5.5rem)*16/9))]">
             <SmartBoardCanvas
               page={
                 stage.payload.data.pages[stage.payload.data.activePageIndex] ??
                 stage.payload.data.pages[0]
               }
               laser={stage.payload.data.laser}
+              presenter={stage.payload.data.presenter}
               interactive={false}
               pin={session.pin}
               joinUrl={joinUrl}

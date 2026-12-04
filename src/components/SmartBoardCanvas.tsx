@@ -17,11 +17,15 @@ import type {
   PickedStudentRef,
   ResponseDoc,
   ScreenShadeState,
+  StudentPresenterRef,
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
 import { CanvasItemFrame } from './CanvasItemFrame';
 import { CanvasWidgetContent } from './CanvasWidgetContent';
+
+const VIRTUAL_BOARD_W = 1280;
+const VIRTUAL_BOARD_H = 720;
 
 export type BoardInteractionMode = 'select' | 'draw' | 'laser';
 
@@ -35,6 +39,7 @@ interface BoardCommentPopup {
 interface SmartBoardCanvasProps {
   page: CanvasPage;
   laser?: LaserPointerState;
+  presenter?: StudentPresenterRef | null;
   interactive: boolean;
   interactionMode?: BoardInteractionMode;
   activeTool?: WhiteboardTool;
@@ -53,7 +58,7 @@ interface SmartBoardCanvasProps {
   onLaserChange?: (laser: LaserPointerState) => void;
   onShadeChange?: (shade: ScreenShadeState) => void;
   onUpdateItemGeometry?: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
-  onUpdateItemZoom?: (id: string, zoom: number) => void;
+  onUpdateItemViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onBringItemToFront?: (id: string) => void;
   onToggleItemLock?: (id: string) => void;
   onDeleteItem?: (id: string) => void;
@@ -69,6 +74,7 @@ interface SmartBoardCanvasProps {
 export function SmartBoardCanvas({
   page,
   laser,
+  presenter,
   interactive,
   interactionMode = 'select',
   activeTool = 'pen',
@@ -87,7 +93,7 @@ export function SmartBoardCanvas({
   onLaserChange,
   onShadeChange,
   onUpdateItemGeometry,
-  onUpdateItemZoom,
+  onUpdateItemViewport,
   onBringItemToFront,
   onToggleItemLock,
   onDeleteItem,
@@ -99,9 +105,11 @@ export function SmartBoardCanvas({
   onDropTool,
   canvasElementRef,
 }: SmartBoardCanvasProps) {
+  const outerRef = useRef<HTMLDivElement | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [mirrorScale, setMirrorScale] = useState<number>(1);
 
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
   const [commentPopups, setCommentPopups] = useState<BoardCommentPopup[]>([]);
@@ -157,18 +165,17 @@ export function SmartBoardCanvas({
   }, [page.items]);
 
   const paintLayers = useCallback(() => {
-    const board = boardRef.current;
     const bgCanvas = bgCanvasRef.current;
     const inkCanvas = inkCanvasRef.current;
-    if (!board || !bgCanvas || !inkCanvas) return;
+    if (!bgCanvas || !inkCanvas) return;
 
     if (canvasElementRef) {
       canvasElementRef.current = inkCanvas;
     }
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.max(320, Math.round(board.clientWidth));
-    const height = Math.max(180, Math.round(board.clientHeight));
+    const width = VIRTUAL_BOARD_W;
+    const height = VIRTUAL_BOARD_H;
 
     for (const c of [bgCanvas, inkCanvas]) {
       if (c.width !== Math.round(width * dpr) || c.height !== Math.round(height * dpr)) {
@@ -200,12 +207,18 @@ export function SmartBoardCanvas({
   }, [paintLayers, draftStroke]);
 
   useEffect(() => {
-    const el = boardRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const obs = new ResizeObserver(() => paintLayers());
+    const el = outerRef.current;
+    if (!el) return;
+    const updateScale = () => {
+      const w = el.clientWidth;
+      if (w > 0) setMirrorScale(w / VIRTUAL_BOARD_W);
+    };
+    updateScale();
+    if (typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(updateScale);
     obs.observe(el);
     return () => obs.disconnect();
-  }, [paintLayers]);
+  }, []);
 
   const handleInkPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!interactive || !inkCanvasRef.current) return;
@@ -322,34 +335,52 @@ export function SmartBoardCanvas({
 
   return (
     <div
-      ref={boardRef}
+      ref={outerRef}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
       className="relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none"
     >
-      {/* Layer 1: Background & Educational Templates */}
-      <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
+      {/* Unified 1280x720 Virtual Stage scaled identically across Controller Tablet & Stage TV */}
+      <div
+        ref={boardRef}
+        style={{
+          width: VIRTUAL_BOARD_W,
+          height: VIRTUAL_BOARD_H,
+          transform: `scale(${mirrorScale})`,
+          transformOrigin: 'top left',
+        }}
+        className="relative overflow-hidden"
+      >
+        {/* Layer 1: Background & Educational Templates */}
+        <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
 
-      {/* Layer 2: Freeform Media & Interactive Classroom Widgets */}
-      <div className="absolute inset-0 z-10 pointer-events-none">
-        {sortedItems.map((item) => {
-          const autoHideChrome =
-            item.data.kind === 'timer' &&
-            Boolean(item.data.data.isRunning);
-          return (
-            <CanvasItemFrame
-              key={item.id}
-              item={item}
-              interactive={interactive}
-              passThroughPointer={inkCaptureActive}
-              autoHideChrome={autoHideChrome}
-              boardRef={boardRef}
-              onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
-              onChangeZoom={(id, zoom) => onUpdateItemZoom?.(id, zoom)}
-              onBringToFront={(id) => onBringItemToFront?.(id)}
-              onToggleLock={(id) => onToggleItemLock?.(id)}
-              onDelete={(id) => onDeleteItem?.(id)}
-            >
+        {/* Active Student Presenter Pill on Mirror */}
+        {presenter && (
+          <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-emerald-400/45 bg-emerald-950/90 px-3.5 py-1 text-xs font-bold text-emerald-200 shadow-lg backdrop-blur">
+            🎮 นักเรียนกำลังคุมจอ: #{presenter.no} {presenter.nickname}
+          </div>
+        )}
+
+        {/* Layer 2: Freeform Media & Interactive Classroom Widgets */}
+        <div className="absolute inset-0 z-10 pointer-events-none">
+          {sortedItems.map((item) => {
+            const autoHideChrome =
+              item.data.kind === 'timer' &&
+              Boolean(item.data.data.isRunning);
+            return (
+              <CanvasItemFrame
+                key={item.id}
+                item={item}
+                interactive={interactive}
+                passThroughPointer={inkCaptureActive}
+                autoHideChrome={autoHideChrome}
+                boardRef={boardRef}
+                onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
+                onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
+                onBringToFront={(id) => onBringItemToFront?.(id)}
+                onToggleLock={(id) => onToggleItemLock?.(id)}
+                onDelete={(id) => onDeleteItem?.(id)}
+              >
             <CanvasWidgetContent
               item={item}
               interactive={interactive}
@@ -457,6 +488,7 @@ export function SmartBoardCanvas({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

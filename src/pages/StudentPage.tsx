@@ -17,8 +17,9 @@ import {
 } from 'lucide-react';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { StudentPresenterDeck } from '../components/StudentPresenterDeck';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
-import { extractActiveStudentActivities } from '../lib/canvasHelpers';
+import { extractActiveStudentActivities, hashStudentPresenter } from '../lib/canvasHelpers';
 import { isSafeExternalResourceUrl } from '../lib/mediaParser';
 import { computeTimerDisplay, formatMmSs } from '../lib/timerEngine';
 import { createStudentSync } from '../services/sync';
@@ -396,6 +397,32 @@ export function StudentPage() {
             {activityFeedback}
           </div>
         )}
+
+        {/* Delegated Student Presenter Control Deck (when Teacher grants control) */}
+        {session?.stage.payload.kind === 'canvas' &&
+          session.stage.payload.data.presenter &&
+          session.stage.payload.data.presenter.presenterHash ===
+            hashStudentPresenter(joined.pin, joined.sid) && (
+            <StudentPresenterDeck
+              pin={joined.pin}
+              board={session.stage.payload.data}
+              nowMs={nowMs}
+              disabled={isLocked}
+              onSendCommand={async (encoded) => {
+                try {
+                  await sync.submitActivityResponse(
+                    joined.pin,
+                    'presenter_cmd',
+                    joined.sid,
+                    encoded,
+                    0,
+                  );
+                } catch (err) {
+                  setActivityFeedback(err instanceof Error ? err.message : 'ส่งคำสั่งคุมจอไม่สำเร็จ');
+                }
+              }}
+            />
+          )}
 
         {/* Quick Hand Raise + Shared Resource Link */}
         <div className="flex flex-wrap items-center gap-2.5">

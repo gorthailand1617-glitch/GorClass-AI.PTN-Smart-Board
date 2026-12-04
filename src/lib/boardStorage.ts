@@ -137,6 +137,8 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     h: Number.isFinite(item.h) ? Math.max(0.12, Math.min(1, item.h)) : 0.35,
     zIndex: Number.isFinite(item.zIndex) ? Math.max(0, Math.min(1000, item.zIndex)) : 1,
     zoom: Number.isFinite(item.zoom) ? Math.max(0.5, Math.min(2.5, item.zoom!)) : 1,
+    panX: Number.isFinite(item.panX) ? Math.max(-1.5, Math.min(1.5, item.panX!)) : 0,
+    panY: Number.isFinite(item.panY) ? Math.max(-1.5, Math.min(1.5, item.panY!)) : 0,
     locked: Boolean(item.locked),
     data: item.data,
   };
@@ -342,6 +344,8 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
           typeof s.label === 'string' && s.label.trim()
             ? s.label.slice(0, 120)
             : 'วัดระดับเสียงในห้อง',
+        alertSound: s.alertSound !== false,
+        liveMeter: null,
       },
     };
   } else if (itemData.kind === 'randomizer') {
@@ -483,6 +487,7 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
       pages,
       activePageIndex,
       sharedResource,
+      presenter: null,
     },
     notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 5000) : '',
     answerKey: typeof obj.answerKey === 'string' ? obj.answerKey.slice(0, 2000) : '',

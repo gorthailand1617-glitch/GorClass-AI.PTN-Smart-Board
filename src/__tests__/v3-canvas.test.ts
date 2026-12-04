@@ -12,7 +12,10 @@ import {
 import {
   createCanvasItem,
   createDefaultCanvasBoard,
+  encodePresenterCommand,
   extractActiveStudentActivities,
+  hashStudentPresenter,
+  parsePresenterCommand,
   sanitizeStageForPublic,
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
@@ -362,6 +365,88 @@ describe('v3.0 Canvas Helpers, Media & Board Storage', () => {
         payload: { kind: 'canvas', data: { pages: [], activePageIndex: 0 } },
       }),
     ).toBe(false);
+  });
+
+  it('supports v3.2 student presenter hashes, <=500 char commands, and panX/panY/liveMeter sanitization', () => {
+    // 1. Presenter hash never exposes raw sid
+    const hash = hashStudentPresenter('1973', 'secret-student-uuid');
+    expect(hash.startsWith('prs-')).toBe(true);
+    expect(hash).not.toContain('secret-student-uuid');
+    expect(hash).toBe(hashStudentPresenter('1973', 'secret-student-uuid'));
+
+    // 2. Encode long 100-point stroke into <= 480 chars and parse back safely
+    const longStroke = Array.from({ length: 100 }, (_, i) => [i / 100, (i % 10) / 10] as [number, number]);
+    const encoded = encodePresenterCommand({
+      kind: 'stroke',
+      stroke: { id: 's1', tool: 'pen', color: '#22d3ee', width: 4, points: longStroke },
+      nonce: 42,
+    });
+    expect(encoded.length).toBeLessThanOrEqual(480);
+    const decoded = parsePresenterCommand(encoded);
+    expect(decoded?.kind).toBe('stroke');
+    if (decoded?.kind === 'stroke') {
+      expect(decoded.stroke.points.length).toBeGreaterThan(5);
+      expect(decoded.stroke.color).toBe('#22d3ee');
+    }
+
+    // Malformed / oversized / invalid presenter command rejected
+    expect(parsePresenterCommand('not json')).toBeNull();
+    expect(parsePresenterCommand(JSON.stringify({ k: 'p', d: 99, n: 1 }))).toBeNull();
+
+    // 3. sanitizeStageForPublic strips accidental `sid` on presenter, and boardStorage sanitizes pan & resets presenter/liveMeter
+    const board = createDefaultCanvasBoard();
+    const imgItem = createCanvasItem('image', {
+      panX: 5,
+      panY: -5,
+      zoom: 1.8,
+      data: {
+        kind: 'image',
+        mediaType: 'image',
+        title: 'Slide 1',
+        url: 'https://cdn.example.com/slide.png',
+        annotations: [],
+      },
+    });
+    const soundItem = createCanvasItem('sound', {
+      data: {
+        kind: 'sound',
+        data: {
+          thresholdDb: 70,
+          sensitivity: 'normal',
+          label: 'Lab',
+          alertSound: true,
+          liveMeter: { db: 80, peakDb: 82, bars: [10], ts: 1234 },
+        },
+      },
+    });
+    board.pages[0].items.push(imgItem, soundItem);
+    board.presenter = {
+      presenterHash: hash,
+      no: '5',
+      nickname: 'กอร์',
+      canDraw: true,
+      grantedAt: 100,
+      sid: 'leak-sid',
+    } as any;
+
+    const sanitized = sanitizeStageForPublic({
+      widget: 'canvas',
+      payload: { kind: 'canvas', data: board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: 0,
+    });
+    if (sanitized.payload.kind !== 'canvas') throw new Error('Expected canvas');
+    expect((sanitized.payload.data.presenter as any)?.sid).toBeUndefined();
+
+    const imported = parseBoardProject(serializeBoardProject({ title: 'v3.2', board }));
+    expect(imported.board.presenter).toBeNull();
+    expect(imported.board.pages[0].items[0].panX).toBe(1.5);
+    expect(imported.board.pages[0].items[0].panY).toBe(-1.5);
+    const impSound = imported.board.pages[0].items[1].data;
+    expect(impSound.kind === 'sound' && impSound.data.liveMeter).toBeNull();
   });
 });
 

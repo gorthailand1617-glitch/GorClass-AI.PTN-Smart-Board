@@ -85,10 +85,19 @@ export interface NamePickerPayload {
   ttsEnabled: boolean;
 }
 
+export interface SoundLiveMeterSnapshot {
+  db: number;
+  peakDb: number;
+  bars: number[];
+  ts: number;
+}
+
 export interface SoundMeterPayload {
   thresholdDb: number;
   sensitivity: SoundSensitivity;
   label: string;
+  alertSound?: boolean;
+  liveMeter?: SoundLiveMeterSnapshot | null;
 }
 
 /**
@@ -274,6 +283,8 @@ export interface CanvasItem {
   h: number;
   zIndex: number;
   zoom?: number;
+  panX?: number;
+  panY?: number;
   locked?: boolean;
   data: CanvasItemData;
 }
@@ -305,11 +316,29 @@ export interface CanvasPage {
   shade: ScreenShadeState;
 }
 
+export interface StudentPresenterRef {
+  presenterHash: string;
+  no: string;
+  nickname: string;
+  canDraw: boolean;
+  grantedAt: number;
+}
+
+export type PresenterCommand =
+  | { kind: 'page'; delta: -1 | 1; nonce: number }
+  | { kind: 'slide'; itemId: string; delta: -1 | 1; nonce: number }
+  | { kind: 'stroke'; stroke: WhiteboardStroke; nonce: number }
+  | { kind: 'undo_stroke'; nonce: number }
+  | { kind: 'laser'; x: number; y: number; active: boolean; nonce: number }
+  | { kind: 'dice'; itemId: string; nonce: number }
+  | { kind: 'yt'; itemId: string; action: 'play' | 'pause'; nonce: number };
+
 export interface CanvasBoardPayload {
   pages: CanvasPage[];
   activePageIndex: number;
   laser?: LaserPointerState;
   sharedResource?: SharedResourcePush | null;
+  presenter?: StudentPresenterRef | null;
 }
 
 export interface TeacherSettings {

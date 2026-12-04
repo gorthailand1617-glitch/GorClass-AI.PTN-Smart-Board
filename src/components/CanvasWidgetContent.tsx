@@ -11,7 +11,6 @@ import {
   MessageSquare,
   Mic,
   MicOff,
-  Minus,
   Pause,
   Pin,
   Play,
@@ -23,6 +22,8 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import {
   formatMmSs,
   pauseTimerPayload,
   playPhaseChime,
+  playSoundAlertBeep,
   resetTimerPayload,
   skipTimerPhasePayload,
   speakThai,
@@ -50,6 +52,7 @@ import type {
   PickedStudentRef,
   PollData,
   ResponseDoc,
+  SoundMeterPayload,
   SoundSensitivity,
   TimerPayload,
 } from '../types';
@@ -155,7 +158,12 @@ export function CanvasWidgetContent({
       <div className="flex h-full flex-col gap-2">
         <div className="relative flex-1 overflow-hidden rounded-xl bg-black">
           {safeSrc ? (
-            <img src={safeSrc} alt={data.title} className="h-full w-full object-contain" />
+            <img
+              src={safeSrc}
+              alt={data.title}
+              draggable={false}
+              className="h-full w-full select-none object-contain"
+            />
           ) : (
             <div className="flex h-full items-center justify-center text-xs text-slate-400">
               ไม่มีภาพ
@@ -380,143 +388,16 @@ export function CanvasWidgetContent({
     );
   }
 
-  // 6. SOUND LEVEL METER
+  // 6. SOUND LEVEL METER (Flashing VU Equalizer Bars + Over-Threshold Alarm)
   if (data.kind === 'sound') {
-    const s = data.data;
-    const isOver = Boolean(stageSoundMeter?.isListening && stageSoundMeter.db >= s.thresholdDb);
     return (
-      <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
-        <div className="text-[11px] font-bold text-cyan-300">
-          {s.label || 'วัดระดับเสียง'} (เกณฑ์ {s.thresholdDb} dB)
-        </div>
-        {interactive ? (
-          <div className="flex w-full flex-1 flex-col justify-between gap-2 px-1">
-            <input
-              type="text"
-              value={s.label}
-              onChange={(e) =>
-                onUpdateData(item.id, {
-                  kind: 'sound',
-                  data: { ...s, label: e.target.value },
-                })
-              }
-              placeholder="หัวข้อการวัดเสียง..."
-              className="w-full rounded-lg bg-slate-950 px-2 py-1 text-center text-[11px] font-semibold text-white outline-none focus:ring-1 focus:ring-cyan-400"
-            />
-            <div className="flex items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateData(item.id, {
-                    kind: 'sound',
-                    data: { ...s, thresholdDb: Math.max(55, s.thresholdDb - 5) },
-                  })
-                }
-                className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-bold text-slate-200 hover:bg-slate-800"
-              >
-                <Minus className="h-3 w-3" /> 5
-              </button>
-              <div className="font-mono text-2xl font-extrabold text-white">{s.thresholdDb} dB</div>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateData(item.id, {
-                    kind: 'sound',
-                    data: { ...s, thresholdDb: Math.min(95, s.thresholdDb + 5) },
-                  })
-                }
-                className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-bold text-slate-200 hover:bg-slate-800"
-              >
-                <Plus className="h-3 w-3" /> 5
-              </button>
-            </div>
-            <input
-              type="range"
-              min={55}
-              max={95}
-              value={s.thresholdDb}
-              onChange={(e) =>
-                onUpdateData(item.id, {
-                  kind: 'sound',
-                  data: { ...s, thresholdDb: Number.parseInt(e.target.value, 10) },
-                })
-              }
-              className="w-full accent-cyan-400"
-            />
-            <div className="grid grid-cols-3 gap-1 text-[10px]">
-              {(
-                [
-                  { id: 'quiet', label: 'เงียบ (62dB)', db: 62 },
-                  { id: 'normal', label: 'ปกติ (75dB)', db: 75 },
-                  { id: 'lively', label: 'คึกคัก (86dB)', db: 86 },
-                ] as Array<{ id: SoundSensitivity; label: string; db: number }>
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() =>
-                    onUpdateData(item.id, {
-                      kind: 'sound',
-                      data: { ...s, sensitivity: opt.id, thresholdDb: opt.db },
-                    })
-                  }
-                  className={`rounded-lg py-1 font-bold ${
-                    s.sensitivity === opt.id
-                      ? 'bg-cyan-500 text-slate-950'
-                      : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2">
-            {isOver && (
-              <div className="inline-flex items-center gap-1 rounded-full bg-rose-500/25 px-3 py-1 text-xs font-bold text-rose-200">
-                <AlertTriangle className="h-3.5 w-3.5" /> เสียงดังเกิน {s.thresholdDb} dB!
-              </div>
-            )}
-            <div
-              className={`font-mono text-4xl font-extrabold ${
-                !stageSoundMeter?.isListening
-                  ? 'text-slate-300'
-                  : isOver
-                    ? 'text-rose-400'
-                    : 'text-emerald-300'
-              }`}
-            >
-              {stageSoundMeter?.isListening ? `${stageSoundMeter.db} dB` : '-- dB'}
-            </div>
-            {stageSoundMeter && (
-              <button
-                type="button"
-                onClick={() =>
-                  stageSoundMeter.isListening
-                    ? stageSoundMeter.stopListening()
-                    : void stageSoundMeter.startListening()
-                }
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold ${
-                  stageSoundMeter.isListening
-                    ? 'bg-rose-500/25 text-rose-200'
-                    : 'bg-cyan-500 text-slate-950'
-                }`}
-              >
-                {stageSoundMeter.isListening ? (
-                  <>
-                    <MicOff className="h-3.5 w-3.5" /> ปิดไมค์
-                  </>
-                ) : (
-                  <>
-                    <Mic className="h-3.5 w-3.5" /> เปิดไมค์ Stage
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      <SoundMeterWidget
+        s={data.data}
+        nowMs={nowMs}
+        interactive={interactive}
+        soundMeter={stageSoundMeter}
+        onChange={(nextSound) => onUpdateData(item.id, { kind: 'sound', data: nextSound })}
+      />
     );
   }
 
@@ -992,6 +873,223 @@ export function CanvasWidgetContent({
   }
 
   return null;
+}
+
+function SoundMeterWidget({
+  s,
+  nowMs,
+  interactive,
+  soundMeter,
+  onChange,
+}: {
+  s: SoundMeterPayload;
+  nowMs: number;
+  interactive: boolean;
+  soundMeter?: ReturnType<typeof useStageSoundMeter>;
+  onChange: (next: SoundMeterPayload) => void;
+}) {
+  const localActive = Boolean(soundMeter?.isListening);
+  const remoteFresh = Boolean(s.liveMeter && nowMs - s.liveMeter.ts < 3000);
+  const isActive = localActive || (!interactive && remoteFresh);
+
+  const db = localActive
+    ? soundMeter!.db
+    : remoteFresh
+      ? s.liveMeter!.db
+      : 32;
+  const peakDb = localActive
+    ? soundMeter!.peakDb
+    : remoteFresh
+      ? s.liveMeter!.peakDb
+      : 32;
+  const bars = localActive
+    ? soundMeter!.bars
+    : remoteFresh
+      ? s.liveMeter!.bars
+      : Array.from({ length: 16 }, () => 8);
+
+  const isOver = isActive && db >= s.thresholdDb;
+  const lastAlertBeepRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!isOver || s.alertSound === false) return;
+    // Play audio alert ONLY from Stage TV (or Controller when its local mic is active); skip Student phone preview
+    if (!soundMeter || (interactive && !localActive)) return;
+    const now = Date.now();
+    if (now - lastAlertBeepRef.current >= 3500) {
+      lastAlertBeepRef.current = now;
+      playSoundAlertBeep();
+    }
+  }, [isOver, s.alertSound, soundMeter, interactive, localActive, db]);
+
+  return (
+    <div
+      className={`flex h-full flex-col items-center justify-between gap-2 rounded-xl p-1 text-center transition-colors ${
+        isOver ? 'animate-pulse bg-rose-950/60 ring-2 ring-rose-500' : ''
+      }`}
+    >
+      <div className="flex w-full items-center justify-between gap-1 text-[11px] font-bold text-cyan-300">
+        <span className="truncate">{s.label || 'วัดระดับเสียง'}</span>
+        <span className="shrink-0 font-mono text-slate-300">เกณฑ์ {s.thresholdDb} dB</span>
+      </div>
+
+      {/* Real-time 16-Bar VU Equalizer Visualizer + Flashing Over-Threshold Alarm */}
+      <div
+        className={`relative flex w-full flex-1 flex-col justify-end overflow-hidden rounded-xl border p-2 ${
+          isOver
+            ? 'border-rose-400/80 bg-rose-950/50'
+            : 'border-slate-800 bg-slate-950/85'
+        }`}
+      >
+        {isOver && (
+          <div className="mb-1 flex items-center justify-center gap-1 rounded-full bg-rose-500 px-2.5 py-0.5 text-[11px] font-extrabold text-white shadow-lg">
+            <AlertTriangle className="h-3.5 w-3.5 animate-bounce" />
+            เสียงดังเกิน {s.thresholdDb} dB! กรุณาเบาเสียง
+          </div>
+        )}
+
+        <div className="flex flex-1 items-end justify-center gap-1 pt-1">
+          {bars.map((barPct, idx) => {
+            const barDbEstimate = 30 + Math.round((barPct / 100) * 68);
+            const barHot = isActive && (isOver || barDbEstimate >= s.thresholdDb);
+            const barMid = isActive && !barHot && barDbEstimate >= s.thresholdDb - 10;
+            return (
+              <div
+                key={idx}
+                style={{ height: `${isActive ? Math.max(10, barPct) : 10}%` }}
+                className={`flex-1 rounded-t-sm transition-all duration-75 ${
+                  !isActive
+                    ? 'bg-slate-800'
+                    : barHot
+                      ? 'bg-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.85)]'
+                      : barMid
+                        ? 'bg-amber-400 shadow-[0_0_6px_rgba(251,191,36,0.5)]'
+                        : 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.45)]'
+                }`}
+              />
+            );
+          })}
+        </div>
+
+        <div className="mt-1.5 flex items-baseline justify-between text-xs">
+          <span
+            className={`font-mono text-2xl font-extrabold ${
+              !isActive ? 'text-slate-400' : isOver ? 'text-rose-300' : 'text-emerald-300'
+            }`}
+          >
+            {isActive ? `${db} dB` : '-- dB'}
+          </span>
+          <span className="font-mono text-[10px] text-slate-400">
+            สูงสุด {isActive ? `${peakDb} dB` : '--'}
+          </span>
+        </div>
+      </div>
+
+      {/* Controls: Mic Button on BOTH Stage & Controller + Teacher Threshold Controls */}
+      <div className="w-full space-y-1.5">
+        <div className="flex items-center justify-center gap-1.5">
+          {soundMeter && (
+            <button
+              type="button"
+              onClick={() =>
+                soundMeter.isListening ? soundMeter.stopListening() : void soundMeter.startListening()
+              }
+              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                soundMeter.isListening
+                  ? 'bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/40'
+                  : 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+              }`}
+            >
+              {soundMeter.isListening ? (
+                <>
+                  <MicOff className="h-3.5 w-3.5" /> ปิดไมค์วัดเสียง
+                </>
+              ) : (
+                <>
+                  <Mic className="h-3.5 w-3.5" /> เปิดไมค์วัดเสียง
+                </>
+              )}
+            </button>
+          )}
+          {interactive && (
+            <button
+              type="button"
+              onClick={() => onChange({ ...s, alertSound: s.alertSound === false })}
+              title={s.alertSound === false ? 'เปิดเสียงเตือนเมื่อดังเกิน' : 'ปิดเสียงเตือน'}
+              className={`rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                s.alertSound === false
+                  ? 'border-slate-700 bg-slate-950 text-slate-400'
+                  : 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+              }`}
+            >
+              {s.alertSound === false ? (
+                <VolumeX className="h-3.5 w-3.5" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {soundMeter?.error && (
+          <div className="text-[10px] font-semibold text-rose-300">{soundMeter.error}</div>
+        )}
+
+        {interactive && (
+          <>
+            <div className="flex items-center gap-1.5 px-0.5">
+              <button
+                type="button"
+                onClick={() => onChange({ ...s, thresholdDb: Math.max(55, s.thresholdDb - 5) })}
+                className="inline-flex items-center rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-slate-200"
+              >
+                -5
+              </button>
+              <input
+                type="range"
+                min={55}
+                max={95}
+                value={s.thresholdDb}
+                onChange={(e) =>
+                  onChange({ ...s, thresholdDb: Number.parseInt(e.target.value, 10) })
+                }
+                className="flex-1 accent-cyan-400"
+              />
+              <button
+                type="button"
+                onClick={() => onChange({ ...s, thresholdDb: Math.min(95, s.thresholdDb + 5) })}
+                className="inline-flex items-center rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-[10px] font-bold text-slate-200"
+              >
+                +5
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1 text-[10px]">
+              {(
+                [
+                  { id: 'quiet', label: 'เงียบ (62)', db: 62 },
+                  { id: 'normal', label: 'ปกติ (75)', db: 75 },
+                  { id: 'lively', label: 'คึกคัก (86)', db: 86 },
+                ] as Array<{ id: SoundSensitivity; label: string; db: number }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChange({ ...s, sensitivity: opt.id, thresholdDb: opt.db })}
+                  className={`rounded-lg py-0.5 font-bold ${
+                    s.sensitivity === opt.id
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function TimerWidget({

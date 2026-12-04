@@ -6,9 +6,11 @@ import type {
   CanvasPage,
   CommentWallData,
   PollData,
+  PresenterCommand,
   SharedResourcePush,
   StageState,
   WhiteboardBackground,
+  WhiteboardTool,
 } from '../types';
 import { TIMER_PRESETS, createInitialTimerPayload } from './timerEngine';
 
@@ -304,6 +306,177 @@ export function makePublicCommentId(ts: number, no: string, text: string): strin
 }
 
 /**
+ * Generates an opaque, non-reversible dual-32-bit FNV-1a identifier for delegated Student Presenter checks.
+ * Never exposes the student's internal `sid` on public Stage payloads.
+ */
+export function hashStudentPresenter(pin: string, sid: string): string {
+  const input = `gorclass-presenter:${pin}:${sid}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `prs-${h1.toString(36)}-${h2.toString(36)}`;
+}
+
+const PRESENTER_STROKE_TOOLS = new Set<WhiteboardTool>(['pen', 'highlighter', 'eraser']);
+
+function downsampleStrokePoints(pts: Array<[number, number]>, maxPts = 30): Array<[number, number]> {
+  if (pts.length <= maxPts) return pts;
+  const out: Array<[number, number]> = [pts[0]];
+  const step = (pts.length - 1) / (maxPts - 1);
+  for (let i = 1; i < maxPts - 1; i += 1) {
+    out.push(pts[Math.round(i * step)]);
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+
+/**
+ * Encodes a student presenter command into compact JSON strictly <= 480 chars
+ * so it fits Supabase `session_responses.answer` (`<= 500` chars) without SQL changes.
+ */
+export function encodePresenterCommand(cmd: PresenterCommand): string {
+  if (cmd.kind === 'page') {
+    return JSON.stringify({ k: 'p', d: cmd.delta, n: cmd.nonce });
+  }
+  if (cmd.kind === 'slide') {
+    return JSON.stringify({ k: 'sl', id: cmd.itemId.slice(0, 64), d: cmd.delta, n: cmd.nonce });
+  }
+  if (cmd.kind === 'undo_stroke') {
+    return JSON.stringify({ k: 'u', n: cmd.nonce });
+  }
+  if (cmd.kind === 'laser') {
+    return JSON.stringify({
+      k: 'l',
+      x: Math.round(Math.max(0, Math.min(1, cmd.x)) * 999),
+      y: Math.round(Math.max(0, Math.min(1, cmd.y)) * 999),
+      a: cmd.active ? 1 : 0,
+      n: cmd.nonce,
+    });
+  }
+  if (cmd.kind === 'dice') {
+    return JSON.stringify({ k: 'di', id: cmd.itemId.slice(0, 64), n: cmd.nonce });
+  }
+  if (cmd.kind === 'yt') {
+    return JSON.stringify({
+      k: 'yt',
+      id: cmd.itemId.slice(0, 64),
+      a: cmd.action,
+      n: cmd.nonce,
+    });
+  }
+  // stroke: downsample & quantize coordinates to 0..999 until <= 480 chars
+  let maxPts = 30;
+  while (maxPts >= 8) {
+    const sampled = downsampleStrokePoints(cmd.stroke.points, maxPts);
+    const flatPts: number[] = [];
+    for (const [px, py] of sampled) {
+      flatPts.push(
+        Math.round(Math.max(0, Math.min(1, px)) * 999),
+        Math.round(Math.max(0, Math.min(1, py)) * 999),
+      );
+    }
+    const json = JSON.stringify({
+      k: 'st',
+      t: PRESENTER_STROKE_TOOLS.has(cmd.stroke.tool) ? cmd.stroke.tool : 'pen',
+      c: cmd.stroke.color.slice(0, 16),
+      w: Math.max(2, Math.min(16, Math.round(cmd.stroke.width))),
+      p: flatPts,
+      n: cmd.nonce,
+    });
+    if (json.length <= 480 || maxPts === 8) {
+      return json.slice(0, 480);
+    }
+    maxPts = Math.floor(maxPts * 0.7);
+  }
+  return JSON.stringify({ k: 'u', n: cmd.nonce });
+}
+
+export function parsePresenterCommand(raw: string): PresenterCommand | null {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > 500) return null;
+  let obj: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    obj = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+
+  const nonce = obj.n;
+  if (typeof nonce !== 'number' || !Number.isInteger(nonce) || nonce < 0) return null;
+
+  if (obj.k === 'p' && (obj.d === 1 || obj.d === -1)) {
+    return { kind: 'page', delta: obj.d, nonce };
+  }
+  if (obj.k === 'sl' && typeof obj.id === 'string' && obj.id.trim() && (obj.d === 1 || obj.d === -1)) {
+    return { kind: 'slide', itemId: obj.id.slice(0, 64), delta: obj.d, nonce };
+  }
+  if (obj.k === 'u') {
+    return { kind: 'undo_stroke', nonce };
+  }
+  if (
+    obj.k === 'l' &&
+    typeof obj.x === 'number' &&
+    typeof obj.y === 'number' &&
+    Number.isFinite(obj.x) &&
+    Number.isFinite(obj.y)
+  ) {
+    return {
+      kind: 'laser',
+      x: Math.max(0, Math.min(1, obj.x / 999)),
+      y: Math.max(0, Math.min(1, obj.y / 999)),
+      active: obj.a === 1,
+      nonce,
+    };
+  }
+  if (obj.k === 'di' && typeof obj.id === 'string' && obj.id.trim()) {
+    return { kind: 'dice', itemId: obj.id.slice(0, 64), nonce };
+  }
+  if (
+    obj.k === 'yt' &&
+    typeof obj.id === 'string' &&
+    obj.id.trim() &&
+    (obj.a === 'play' || obj.a === 'pause')
+  ) {
+    return { kind: 'yt', itemId: obj.id.slice(0, 64), action: obj.a, nonce };
+  }
+  if (obj.k === 'st' && Array.isArray(obj.p) && obj.p.length >= 2 && obj.p.length <= 80) {
+    const tool: WhiteboardTool = PRESENTER_STROKE_TOOLS.has(obj.t as WhiteboardTool)
+      ? (obj.t as WhiteboardTool)
+      : 'pen';
+    const color =
+      typeof obj.c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.c) ? obj.c : '#22d3ee';
+    const width =
+      typeof obj.w === 'number' && Number.isFinite(obj.w) ? Math.max(1, Math.min(20, obj.w)) : 4;
+    const points: Array<[number, number]> = [];
+    for (let i = 0; i + 1 < obj.p.length; i += 2) {
+      const rx = obj.p[i];
+      const ry = obj.p[i + 1];
+      if (typeof rx === 'number' && typeof ry === 'number' && Number.isFinite(rx) && Number.isFinite(ry)) {
+        points.push([Math.max(0, Math.min(1, rx / 999)), Math.max(0, Math.min(1, ry / 999))]);
+      }
+    }
+    if (points.length === 0) return null;
+    return {
+      kind: 'stroke',
+      stroke: {
+        id: `pst-${Date.now()}-${nonce}`,
+        tool,
+        color,
+        width,
+        points,
+      },
+      nonce,
+    };
+  }
+  return null;
+}
+
+/**
  * Strips unrevealed answers and internal student IDs (`sid`) before writing/broadcasting StageState to public `/stage` or `/join`.
  */
 export function sanitizeStageForPublic(stage: StageState): StageState {
@@ -325,10 +498,21 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
 
   if (sanitized.payload.kind === 'canvas') {
     const board = sanitized.payload.data;
+    const cleanPresenter =
+      board.presenter && typeof board.presenter === 'object' && !Array.isArray(board.presenter)
+        ? {
+            presenterHash: String(board.presenter.presenterHash || '').slice(0, 64),
+            no: String(board.presenter.no || '-').slice(0, 10),
+            nickname: String(board.presenter.nickname || '').slice(0, 40),
+            canDraw: Boolean(board.presenter.canDraw),
+            grantedAt: Number(board.presenter.grantedAt) || 0,
+          }
+        : null;
     sanitized.payload = {
       kind: 'canvas',
       data: {
         ...board,
+        presenter: cleanPresenter,
         pages: board.pages.map((page) => ({
           ...page,
           items: page.items.map((item) => {
