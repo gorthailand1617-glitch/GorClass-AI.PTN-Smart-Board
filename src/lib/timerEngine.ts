@@ -46,9 +46,40 @@ export function createInitialTimerPayload(
 ): TimerPayload {
   const firstPhase = preset.phases[0];
   return {
+    mode: 'countdown',
     phases: preset.phases.map((p) => ({ ...p })),
     currentPhaseIndex: 0,
     remainingSec: firstPhase ? firstPhase.durationSec : 60,
+    isRunning: false,
+    startedAtMs: null,
+    updatedAtMs: nowMs,
+    ttsEnabled,
+  };
+}
+
+export function createCustomTimerPayload(
+  mode: 'countdown' | 'stopwatch',
+  durationSec: number,
+  label?: string,
+  ttsEnabled = true,
+  nowMs = Date.now(),
+): TimerPayload {
+  const safeDuration =
+    mode === 'stopwatch'
+      ? Math.max(0, Math.min(86400, Math.round(durationSec)))
+      : Math.max(5, Math.min(86400, Math.round(durationSec)));
+  return {
+    mode,
+    phases: [
+      {
+        id: mode === 'stopwatch' ? 'stopwatch' : 'custom',
+        label: label?.trim() || (mode === 'stopwatch' ? 'จับเวลาเดินหน้า' : 'จับเวลากำหนดเอง'),
+        durationSec: safeDuration,
+        color: mode === 'stopwatch' ? 'indigo' : 'cyan',
+      },
+    ],
+    currentPhaseIndex: 0,
+    remainingSec: mode === 'stopwatch' ? 0 : safeDuration,
     isRunning: false,
     startedAtMs: null,
     updatedAtMs: nowMs,
@@ -82,12 +113,42 @@ export function computeTimerDisplay(payload: TimerPayload, nowMs = Date.now()): 
     };
   }
 
-  const safeIndex = Math.min(Math.max(0, payload.currentPhaseIndex), phases.length - 1);
+  const rawIdx = Number.isInteger(payload.currentPhaseIndex) ? payload.currentPhaseIndex : 0;
+  const safeIndex = Math.min(Math.max(0, rawIdx), phases.length - 1);
   const basePhase = phases[safeIndex];
+  const safeDuration = Number.isFinite(basePhase.durationSec)
+    ? Math.max(0, basePhase.durationSec)
+    : 60;
+  const safeRemaining = Number.isFinite(payload.remainingSec)
+    ? Math.max(0, payload.remainingSec)
+    : safeDuration;
+  const safeStartedAt =
+    typeof payload.startedAtMs === 'number' && Number.isFinite(payload.startedAtMs)
+      ? payload.startedAtMs
+      : null;
 
-  if (!payload.isRunning || payload.startedAtMs === null) {
-    const clampedRemaining = Math.max(0, Math.min(basePhase.durationSec, Math.ceil(payload.remainingSec)));
-    const ratio = basePhase.durationSec > 0 ? clampedRemaining / basePhase.durationSec : 0;
+  // Count-up Stopwatch mode (`remainingSec` holds accumulated elapsed seconds)
+  if (payload.mode === 'stopwatch') {
+    const liveDelta =
+      payload.isRunning && safeStartedAt !== null
+        ? Math.max(0, (nowMs - safeStartedAt) / 1000)
+        : 0;
+    const elapsedSec = Math.floor(safeRemaining + liveDelta);
+    const progressRatio =
+      safeDuration > 0 ? Math.min(1, elapsedSec / safeDuration) : (elapsedSec % 60) / 60;
+    return {
+      phaseIndex: 0,
+      currentPhase: basePhase,
+      remainingSec: elapsedSec,
+      isRunning: Boolean(payload.isRunning),
+      isCompleted: false,
+      progressRatio,
+    };
+  }
+
+  if (!payload.isRunning || safeStartedAt === null) {
+    const clampedRemaining = Math.max(0, Math.min(safeDuration, Math.ceil(safeRemaining)));
+    const ratio = safeDuration > 0 ? clampedRemaining / safeDuration : 0;
     return {
       phaseIndex: safeIndex,
       currentPhase: basePhase,
@@ -98,15 +159,16 @@ export function computeTimerDisplay(payload: TimerPayload, nowMs = Date.now()): 
     };
   }
 
-  let elapsedSec = Math.max(0, (nowMs - payload.startedAtMs) / 1000);
+  let elapsedSec = Math.max(0, (nowMs - safeStartedAt) / 1000);
   let idx = safeIndex;
-  let rem = Math.max(0, payload.remainingSec);
+  let rem = safeRemaining;
 
   while (elapsedSec >= rem) {
     elapsedSec -= rem;
     if (idx < phases.length - 1) {
       idx += 1;
-      rem = Math.max(1, phases[idx].durationSec);
+      const nextDur = phases[idx].durationSec;
+      rem = Number.isFinite(nextDur) ? Math.max(1, nextDur) : 60;
     } else {
       return {
         phaseIndex: phases.length - 1,
@@ -121,7 +183,10 @@ export function computeTimerDisplay(payload: TimerPayload, nowMs = Date.now()): 
 
   const remainingSec = Math.max(0, Math.ceil(rem - elapsedSec));
   const activePhase = phases[idx];
-  const progressRatio = activePhase.durationSec > 0 ? remainingSec / activePhase.durationSec : 0;
+  const activeDur = Number.isFinite(activePhase.durationSec)
+    ? Math.max(0, activePhase.durationSec)
+    : 60;
+  const progressRatio = activeDur > 0 ? remainingSec / activeDur : 0;
 
   return {
     phaseIndex: idx,
@@ -135,6 +200,16 @@ export function computeTimerDisplay(payload: TimerPayload, nowMs = Date.now()): 
 
 export function startTimerPayload(payload: TimerPayload, nowMs = Date.now()): TimerPayload {
   const computed = computeTimerDisplay(payload, nowMs);
+  if (payload.mode === 'stopwatch') {
+    return {
+      ...payload,
+      currentPhaseIndex: 0,
+      remainingSec: computed.remainingSec,
+      isRunning: true,
+      startedAtMs: nowMs,
+      updatedAtMs: nowMs,
+    };
+  }
   if (computed.isCompleted) {
     const first = payload.phases[0];
     return {
@@ -169,7 +244,7 @@ export function pauseTimerPayload(payload: TimerPayload, nowMs = Date.now()): Ti
 }
 
 export function skipTimerPhasePayload(payload: TimerPayload, nowMs = Date.now()): TimerPayload {
-  if (!payload.phases.length) return payload;
+  if (payload.mode === 'stopwatch' || !payload.phases.length) return payload;
   const computed = computeTimerDisplay(payload, nowMs);
   const nextIdx = Math.min(payload.phases.length - 1, computed.phaseIndex + 1);
   const nextPhase = payload.phases[nextIdx];
@@ -184,6 +259,16 @@ export function skipTimerPhasePayload(payload: TimerPayload, nowMs = Date.now())
 }
 
 export function resetTimerPayload(payload: TimerPayload, nowMs = Date.now()): TimerPayload {
+  if (payload.mode === 'stopwatch') {
+    return {
+      ...payload,
+      currentPhaseIndex: 0,
+      remainingSec: 0,
+      isRunning: false,
+      startedAtMs: null,
+      updatedAtMs: nowMs,
+    };
+  }
   const first = payload.phases[0];
   return {
     ...payload,

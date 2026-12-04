@@ -59,6 +59,7 @@ export interface TimerPhase {
 }
 
 export interface TimerPayload {
+  mode?: 'countdown' | 'stopwatch';
   phases: TimerPhase[];
   currentPhaseIndex: number;
   remainingSec: number;
@@ -200,6 +201,7 @@ export interface BuzzerWinnerItem {
 export interface RandomizerData {
   mode: RandomizerMode;
   customOptions: string[];
+  customRoles?: string[];
   selectedText: string | null;
   selectedSubtext?: string;
   spinNonce: number;
@@ -221,6 +223,7 @@ export interface PollData {
 export interface CommentWallData {
   prompt: string;
   autoApprove: boolean;
+  displayMode?: 'wall' | 'popup';
   comments: ApprovedCommentItem[];
   resetNonce: number;
 }
@@ -270,6 +273,7 @@ export interface CanvasItem {
   w: number;
   h: number;
   zIndex: number;
+  zoom?: number;
   locked?: boolean;
   data: CanvasItemData;
 }
@@ -342,6 +346,8 @@ export interface StageState {
   isRevealed: boolean;
   trafficResetNonce: number;
   updatedAt: number;
+  /** Ephemeral ECDSA P-256 public JWK written ONLY by the session owner (Postgres RLS) for signed live Broadcast frames. */
+  teacherPubKey?: Record<string, unknown>;
 }
 
 export interface SessionDoc {

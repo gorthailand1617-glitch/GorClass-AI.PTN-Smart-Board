@@ -16,6 +16,8 @@ export function isSupabaseConfigured(): boolean {
 }
 
 let cachedClient: SupabaseClient | null = null;
+let cachedUserId: string | null = null;
+let authPromise: Promise<string> | null = null;
 
 export function getSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured()) return null;
@@ -28,9 +30,12 @@ export function getSupabaseClient(): SupabaseClient | null {
       },
       realtime: {
         params: {
-          eventsPerSecond: 10,
+          eventsPerSecond: 30,
         },
       },
+    });
+    cachedClient.auth.onAuthStateChange((_event, session) => {
+      cachedUserId = session?.user?.id ?? null;
     });
   }
   return cachedClient;
@@ -42,14 +47,30 @@ export async function ensureSupabaseAnonymousAuth(): Promise<string> {
     throw new Error('Supabase ยังไม่ได้ตั้งค่าใน .env');
   }
 
-  const { data: sessionData } = await client.auth.getSession();
-  if (sessionData.session?.user) {
-    return sessionData.session.user.id;
+  if (cachedUserId) {
+    return cachedUserId;
   }
 
-  const { data, error } = await client.auth.signInAnonymously();
-  if (error || !data.user) {
-    throw new Error('ไม่สามารถยืนยันตัวตนแบบ Anonymous กับ Supabase ได้');
+  if (!authPromise) {
+    authPromise = (async () => {
+      try {
+        const { data: sessionData } = await client.auth.getSession();
+        if (sessionData.session?.user) {
+          cachedUserId = sessionData.session.user.id;
+          return cachedUserId;
+        }
+
+        const { data, error } = await client.auth.signInAnonymously();
+        if (error || !data.user) {
+          throw new Error('ไม่สามารถยืนยันตัวตนแบบ Anonymous กับ Supabase ได้');
+        }
+        cachedUserId = data.user.id;
+        return cachedUserId;
+      } finally {
+        authPromise = null;
+      }
+    })();
   }
-  return data.user.id;
+
+  return authPromise;
 }

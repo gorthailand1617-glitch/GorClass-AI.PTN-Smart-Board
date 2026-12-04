@@ -86,6 +86,13 @@ export function createCanvasItem(
         data: {
           mode: 'students',
           customOptions: ['กลุ่ม 1', 'กลุ่ม 2', 'กลุ่ม 3', 'กลุ่ม 4'],
+          customRoles: [
+            'หัวหน้ากลุ่ม',
+            'เลขานุการ',
+            'ผู้ควบคุมเวลา',
+            'ผู้นำเสนอ',
+            'ผู้ตรวจสอบความถูกต้อง',
+          ],
           selectedText: null,
           spinNonce: 0,
           remainingCount: 0,
@@ -140,6 +147,7 @@ export function createCanvasItem(
         data: {
           prompt: 'ร่วมแสดงความคิดเห็น / ส่งคำตอบสั้นๆ',
           autoApprove: true,
+          displayMode: 'wall',
           comments: [],
           resetNonce: 0,
         },

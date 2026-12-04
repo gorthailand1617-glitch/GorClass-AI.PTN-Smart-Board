@@ -129,14 +129,16 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
   }
 
   const nextItem: CanvasItem = {
-    ...item,
     id: item.id.slice(0, 80),
+    type: item.type,
     x: Number.isFinite(item.x) ? Math.max(0, Math.min(0.92, item.x)) : 0.08,
     y: Number.isFinite(item.y) ? Math.max(0, Math.min(0.92, item.y)) : 0.08,
     w: Number.isFinite(item.w) ? Math.max(0.14, Math.min(1, item.w)) : 0.4,
     h: Number.isFinite(item.h) ? Math.max(0.12, Math.min(1, item.h)) : 0.35,
     zIndex: Number.isFinite(item.zIndex) ? Math.max(0, Math.min(1000, item.zIndex)) : 1,
+    zoom: Number.isFinite(item.zoom) ? Math.max(0.5, Math.min(2.5, item.zoom!)) : 1,
     locked: Boolean(item.locked),
+    data: item.data,
   };
 
   const itemData = nextItem.data;
@@ -195,12 +197,12 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     };
   } else if (itemData.kind === 'poll') {
     const p = itemData.data;
-    if (!Array.isArray(p.options)) return null;
+    if (!Array.isArray(p.options) || p.options.length < 2) return null;
     nextItem.data = {
       kind: 'poll',
       data: {
         question: typeof p.question === 'string' ? p.question.slice(0, 300) : 'โหวตคำตอบ',
-        options: p.options.slice(0, 5).map((opt, idx) => ({
+        options: p.options.slice(0, 8).map((opt, idx) => ({
           id: typeof opt?.id === 'string' ? opt.id.slice(0, 8) : String.fromCharCode(65 + idx),
           label: typeof opt?.label === 'string' ? opt.label.slice(0, 120) : `ตัวเลือก ${idx + 1}`,
         })),
@@ -218,6 +220,7 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
       data: {
         prompt: typeof cw.prompt === 'string' ? cw.prompt.slice(0, 300) : 'แสดงความคิดเห็น',
         autoApprove: Boolean(cw.autoApprove),
+        displayMode: cw.displayMode === 'popup' ? 'popup' : 'wall',
         comments: Array.isArray(cw.comments)
           ? cw.comments.slice(0, 100).map((c, idx) => ({
               id: typeof c?.id === 'string' ? c.id.slice(0, 64) : `cmt-imp-${idx}`,
@@ -284,7 +287,7 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
         label: typeof ph.label === 'string' ? ph.label.slice(0, 60) : `ช่วงที่ ${idx + 1}`,
         durationSec:
           typeof ph.durationSec === 'number' && Number.isFinite(ph.durationSec)
-            ? Math.max(5, Math.min(86400, Math.round(ph.durationSec)))
+            ? Math.max(0, Math.min(86400, Math.round(ph.durationSec)))
             : 300,
         color:
           ph.color === 'cyan' ||
@@ -303,6 +306,7 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     nextItem.data = {
       kind: 'timer',
       data: {
+        mode: t.mode === 'stopwatch' ? 'stopwatch' : 'countdown',
         phases,
         currentPhaseIndex,
         remainingSec:
@@ -355,6 +359,12 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
               .filter((x): x is string => typeof x === 'string')
               .map((x) => x.slice(0, 120))
           : ['กลุ่ม 1', 'กลุ่ม 2', 'กลุ่ม 3', 'กลุ่ม 4'],
+        customRoles: Array.isArray(r.customRoles)
+          ? r.customRoles
+              .slice(0, 50)
+              .filter((x): x is string => typeof x === 'string')
+              .map((x) => x.slice(0, 120))
+          : undefined,
         selectedText: typeof r.selectedText === 'string' ? r.selectedText.slice(0, 120) : null,
         selectedSubtext:
           typeof r.selectedSubtext === 'string' ? r.selectedSubtext.slice(0, 120) : undefined,

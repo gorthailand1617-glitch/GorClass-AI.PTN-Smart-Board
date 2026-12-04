@@ -8,8 +8,10 @@ import {
   Dices,
   Eye,
   EyeOff,
+  MessageSquare,
   Mic,
   MicOff,
+  Minus,
   Pause,
   Pin,
   Play,
@@ -20,6 +22,8 @@ import {
   SkipForward,
   Sparkles,
   Trash2,
+  Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -29,6 +33,7 @@ import { isSafeMediaImageSrc, isValidYouTubeId, parseMediaUrl } from '../lib/med
 import {
   TIMER_PRESETS,
   computeTimerDisplay,
+  createCustomTimerPayload,
   createInitialTimerPayload,
   formatMmSs,
   pauseTimerPayload,
@@ -43,10 +48,20 @@ import type {
   CanvasItem,
   CanvasItemData,
   PickedStudentRef,
+  PollData,
   ResponseDoc,
+  SoundSensitivity,
+  TimerPayload,
 } from '../types';
+import { Dice3DCube } from './Dice3DCube';
 
-const GROUP_ROLES = ['ประธานกลุ่ม', 'ผู้จดบันทึก', 'ผู้จับเวลา', 'ผู้นำเสนอ', 'ผู้ประสานงาน'];
+const DEFAULT_GROUP_ROLES = [
+  'หัวหน้ากลุ่ม',
+  'เลขานุการ',
+  'ผู้ควบคุมเวลา',
+  'ผู้นำเสนอ',
+  'ผู้ตรวจสอบความถูกต้อง',
+];
 
 interface CanvasWidgetContentProps {
   item: CanvasItem;
@@ -353,91 +368,15 @@ export function CanvasWidgetContent({
     );
   }
 
-  // 5. MULTI-PHASE TIMER
+  // 5. MULTI-PHASE & CUSTOM COUNTDOWN / STOPWATCH TIMER
   if (data.kind === 'timer') {
-    const t = data.data;
-    const computed = computeTimerDisplay(t, nowMs);
     return (
-      <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
-        <div className="w-full">
-          <div className="truncate text-[11px] font-bold uppercase tracking-wider text-cyan-300">
-            {computed.isCompleted ? 'หมดเวลา!' : computed.currentPhase?.label ?? 'จับเวลา'}
-          </div>
-          <div className="font-mono mt-1 text-4xl font-extrabold text-white md:text-5xl">
-            {formatMmSs(computed.remainingSec)}
-          </div>
-          <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-950">
-            <div
-              className={`h-full transition-all duration-300 ${
-                computed.isCompleted ? 'bg-emerald-500' : 'bg-cyan-400'
-              }`}
-              style={{ width: `${Math.round(computed.progressRatio * 100)}%` }}
-            />
-          </div>
-        </div>
-
-        {interactive && (
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateData(item.id, {
-                  kind: 'timer',
-                  data: computed.isRunning ? pauseTimerPayload(t) : startTimerPayload(t),
-                })
-              }
-              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold text-white ${
-                computed.isRunning ? 'bg-amber-600' : 'bg-emerald-600'
-              }`}
-            >
-              {computed.isRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-              {computed.isRunning ? 'พัก' : 'เริ่ม'}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateData(item.id, { kind: 'timer', data: skipTimerPhasePayload(t) })
-              }
-              className="rounded-xl border border-slate-700 bg-slate-950 p-1.5 text-slate-200 hover:bg-slate-800"
-              title="ข้ามขั้น"
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateData(item.id, { kind: 'timer', data: resetTimerPayload(t) })
-              }
-              className="rounded-xl border border-slate-700 bg-slate-950 p-1.5 text-slate-200 hover:bg-slate-800"
-              title="รีเซ็ต"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-            <select
-              value=""
-              onChange={(e) => {
-                const preset = TIMER_PRESETS.find((p) => p.id === e.target.value);
-                if (preset) {
-                  onUpdateData(item.id, {
-                    kind: 'timer',
-                    data: createInitialTimerPayload(preset, t.ttsEnabled),
-                  });
-                }
-              }}
-              className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200"
-            >
-              <option value="" disabled>
-                Preset...
-              </option>
-              {TIMER_PRESETS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
+      <TimerWidget
+        t={data.data}
+        nowMs={nowMs}
+        interactive={interactive}
+        onChange={(nextTimer) => onUpdateData(item.id, { kind: 'timer', data: nextTimer })}
+      />
     );
   }
 
@@ -448,11 +387,49 @@ export function CanvasWidgetContent({
     return (
       <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
         <div className="text-[11px] font-bold text-cyan-300">
-          วัดระดับเสียง (เกณฑ์ {s.thresholdDb} dB)
+          {s.label || 'วัดระดับเสียง'} (เกณฑ์ {s.thresholdDb} dB)
         </div>
         {interactive ? (
-          <div className="w-full space-y-2 px-1">
-            <div className="font-mono text-2xl font-extrabold text-white">{s.thresholdDb} dB</div>
+          <div className="flex w-full flex-1 flex-col justify-between gap-2 px-1">
+            <input
+              type="text"
+              value={s.label}
+              onChange={(e) =>
+                onUpdateData(item.id, {
+                  kind: 'sound',
+                  data: { ...s, label: e.target.value },
+                })
+              }
+              placeholder="หัวข้อการวัดเสียง..."
+              className="w-full rounded-lg bg-slate-950 px-2 py-1 text-center text-[11px] font-semibold text-white outline-none focus:ring-1 focus:ring-cyan-400"
+            />
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateData(item.id, {
+                    kind: 'sound',
+                    data: { ...s, thresholdDb: Math.max(55, s.thresholdDb - 5) },
+                  })
+                }
+                className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-bold text-slate-200 hover:bg-slate-800"
+              >
+                <Minus className="h-3 w-3" /> 5
+              </button>
+              <div className="font-mono text-2xl font-extrabold text-white">{s.thresholdDb} dB</div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateData(item.id, {
+                    kind: 'sound',
+                    data: { ...s, thresholdDb: Math.min(95, s.thresholdDb + 5) },
+                  })
+                }
+                className="inline-flex items-center rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-bold text-slate-200 hover:bg-slate-800"
+              >
+                <Plus className="h-3 w-3" /> 5
+              </button>
+            </div>
             <input
               type="range"
               min={55}
@@ -466,7 +443,33 @@ export function CanvasWidgetContent({
               }
               className="w-full accent-cyan-400"
             />
-            <p className="text-[10px] text-slate-400">ไมโครโฟนวัดเสียงเปิดที่ปุ่มบนจอทีวี (Stage)</p>
+            <div className="grid grid-cols-3 gap-1 text-[10px]">
+              {(
+                [
+                  { id: 'quiet', label: 'เงียบ (62dB)', db: 62 },
+                  { id: 'normal', label: 'ปกติ (75dB)', db: 75 },
+                  { id: 'lively', label: 'คึกคัก (86dB)', db: 86 },
+                ] as Array<{ id: SoundSensitivity; label: string; db: number }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() =>
+                    onUpdateData(item.id, {
+                      kind: 'sound',
+                      data: { ...s, sensitivity: opt.id, thresholdDb: opt.db },
+                    })
+                  }
+                  className={`rounded-lg py-1 font-bold ${
+                    s.sensitivity === opt.id
+                      ? 'bg-cyan-500 text-slate-950'
+                      : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2">
@@ -517,10 +520,12 @@ export function CanvasWidgetContent({
     );
   }
 
-  // 7. UNIVERSAL RANDOMIZER (Students / Custom Options / Group Roles)
+  // 7. UNIVERSAL RANDOMIZER (Students / Custom Options / Editable Group Roles)
   if (data.kind === 'randomizer') {
     const r = data.data;
     const remainingStudents = Math.max(0, roster.length - pickedStudentIds.length);
+    const activeRoles =
+      r.customRoles && r.customRoles.length > 0 ? r.customRoles : DEFAULT_GROUP_ROLES;
     return (
       <UniversalRandomizerWidget
         r={r}
@@ -533,12 +538,15 @@ export function CanvasWidgetContent({
         onChangeOptions={(customOptions) =>
           onUpdateData(item.id, { kind: 'randomizer', data: { ...r, customOptions } })
         }
+        onChangeRoles={(customRoles) =>
+          onUpdateData(item.id, { kind: 'randomizer', data: { ...r, customRoles } })
+        }
         onSpin={() => {
           if (r.mode === 'students') {
             onSpinStudent?.(item.id);
             return;
           }
-          const pool = r.mode === 'roles' ? GROUP_ROLES : r.customOptions.filter(Boolean);
+          const pool = r.mode === 'roles' ? activeRoles : r.customOptions.filter(Boolean);
           if (pool.length === 0) return;
           const pick = pool[Math.floor(Math.random() * pool.length)];
           onUpdateData(item.id, {
@@ -556,177 +564,23 @@ export function CanvasWidgetContent({
     );
   }
 
-  // 8. LIVE POLL
+  // 8. LIVE POLL (Add/Delete options up to 8 + Teacher-only per-option voter drilldown)
   if (data.kind === 'poll') {
     const p = data.data;
     const actId = `poll:${item.id}`;
     const pollRows = activityResponses.filter(
       (r) => r.actId === actId && (r.resetNonce ?? 0) === p.resetNonce,
     );
-    const counts: Record<string, number> = {};
-    for (const opt of p.options) counts[opt.id] = 0;
-    for (const r of pollRows) {
-      if (counts[r.answer] !== undefined) counts[r.answer] += 1;
-    }
-    const totalVotes = pollRows.length;
-
     return (
-      <div className="flex h-full flex-col justify-between gap-2">
-        <div className="space-y-1.5">
-          {interactive ? (
-            <input
-              type="text"
-              value={p.question}
-              onChange={(e) =>
-                onUpdateData(item.id, { kind: 'poll', data: { ...p, question: e.target.value } })
-              }
-              className="w-full rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:ring-1 focus:ring-cyan-400"
-            />
-          ) : (
-            <div className="font-display text-base font-extrabold text-white md:text-lg">
-              {p.question}
-            </div>
-          )}
-          <div className="text-[11px] text-cyan-300">ผู้ตอบโหวตทั้งหมด {totalVotes} คน</div>
-        </div>
-
-        <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
-          {p.options.map((opt) => {
-            const c = counts[opt.id] ?? 0;
-            const pct = totalVotes > 0 ? Math.round((c / totalVotes) * 100) : 0;
-            const isCorrect = p.correctOptionId === opt.id;
-            return (
-              <div key={opt.id} className="space-y-1">
-                <div className="flex items-center justify-between gap-1 text-xs">
-                  {interactive ? (
-                    <div className="flex flex-1 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateData(item.id, {
-                            kind: 'poll',
-                            data: { ...p, correctOptionId: isCorrect ? null : opt.id },
-                          })
-                        }
-                        title="ตั้งเป็นข้อที่ถูกต้อง"
-                        className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                          isCorrect ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'
-                        }`}
-                      >
-                        {opt.id}
-                      </button>
-                      <input
-                        type="text"
-                        value={opt.label}
-                        onChange={(e) =>
-                          onUpdateData(item.id, {
-                            kind: 'poll',
-                            data: {
-                              ...p,
-                              options: p.options.map((o) =>
-                                o.id === opt.id ? { ...o, label: e.target.value } : o,
-                              ),
-                            },
-                          })
-                        }
-                        className="flex-1 rounded bg-slate-950 px-2 py-0.5 text-[11px] text-white outline-none"
-                      />
-                    </div>
-                  ) : (
-                    <span
-                      className={`font-semibold ${
-                        p.showResults && isCorrect ? 'text-emerald-300' : 'text-slate-100'
-                      }`}
-                    >
-                      {opt.id}. {opt.label} {p.showResults && isCorrect ? '✓' : ''}
-                    </span>
-                  )}
-                  {(p.showResults || interactive) && (
-                    <span className="font-mono text-[11px] font-bold text-cyan-200">
-                      {c} ({pct}%)
-                    </span>
-                  )}
-                </div>
-                {(p.showResults || interactive) && (
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        (interactive || p.showResults) && isCorrect ? 'bg-emerald-400' : 'bg-cyan-400'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        {interactive && (
-          <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-800 pt-2 text-[11px]">
-            <div className="flex gap-1">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateData(item.id, {
-                    kind: 'poll',
-                    data: { ...p, showResults: !p.showResults },
-                  })
-                }
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-semibold text-slate-200"
-              >
-                {p.showResults ? 'ซ่อนผล/เฉลย' : 'แสดงผล/เฉลย'}
-              </button>
-              {p.options.length < 5 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextChar = String.fromCharCode(65 + p.options.length);
-                    onUpdateData(item.id, {
-                      kind: 'poll',
-                      data: {
-                        ...p,
-                        options: [...p.options, { id: nextChar, label: `ตัวเลือก ${nextChar}` }],
-                      },
-                    });
-                  }}
-                  className="inline-flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-semibold text-cyan-300"
-                >
-                  <Plus className="h-3 w-3" /> ตัวเลือก
-                </button>
-              )}
-            </div>
-            <div className="flex gap-1">
-              {p.correctOptionId && onAwardPoint && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    pollRows
-                      .filter((r) => r.answer === p.correctOptionId)
-                      .forEach((r) => onAwardPoint(r.sid, 1));
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 font-bold text-white"
-                >
-                  <Award className="h-3 w-3" /> +1 คนตอบถูก
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  onClearActivityResponses?.(actId);
-                  onUpdateData(item.id, {
-                    kind: 'poll',
-                    data: { ...p, resetNonce: p.resetNonce + 1 },
-                  });
-                }}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
-              >
-                รีเซ็ต
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+      <PollWidget
+        p={p}
+        pollRows={pollRows}
+        attendance={attendance}
+        interactive={interactive}
+        onChange={(nextPoll) => onUpdateData(item.id, { kind: 'poll', data: nextPoll })}
+        onClear={() => onClearActivityResponses?.(actId)}
+        onAwardPoint={onAwardPoint}
+      />
     );
   }
 
@@ -794,23 +648,46 @@ export function CanvasWidgetContent({
             </div>
           )}
           {interactive && (
-            <button
-              type="button"
-              onClick={() =>
-                onUpdateData(item.id, {
-                  kind: 'comment_wall',
-                  data: { ...cw, autoApprove: !cw.autoApprove },
-                })
-              }
-              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold ${
-                cw.autoApprove
-                  ? 'bg-emerald-500/20 text-emerald-200'
-                  : 'bg-amber-500/20 text-amber-200'
-              }`}
-            >
-              <ShieldCheck className="h-3 w-3" />
-              {cw.autoApprove ? 'ขึ้นจออัตโนมัติ' : `กรองก่อนขึ้นจอ (${pendingRows.length})`}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateData(item.id, {
+                    kind: 'comment_wall',
+                    data: {
+                      ...cw,
+                      displayMode: cw.displayMode === 'popup' ? 'wall' : 'popup',
+                    },
+                  })
+                }
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold ${
+                  cw.displayMode === 'popup'
+                    ? 'bg-indigo-500/30 text-indigo-100 ring-1 ring-indigo-400/50'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+                title="สลับการแสดงผลเป็นป้อปอัพเด้งบนจอใหญ่"
+              >
+                <MessageSquare className="h-3 w-3" />
+                {cw.displayMode === 'popup' ? 'ป้อปอัพเด้ง' : 'การ์ดปกติ'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateData(item.id, {
+                    kind: 'comment_wall',
+                    data: { ...cw, autoApprove: !cw.autoApprove },
+                  })
+                }
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold ${
+                  cw.autoApprove
+                    ? 'bg-emerald-500/20 text-emerald-200'
+                    : 'bg-amber-500/20 text-amber-200'
+                }`}
+              >
+                <ShieldCheck className="h-3 w-3" />
+                {cw.autoApprove ? 'ขึ้นจออัตโนมัติ' : `กรองก่อน (${pendingRows.length})`}
+              </button>
+            </div>
           )}
         </div>
 
@@ -1040,24 +917,36 @@ export function CanvasWidgetContent({
     );
   }
 
-  // 11. DICE
+  // 11. 3D ANIMATED DICE
   if (data.kind === 'dice') {
     const d = data.data;
     const sum = d.values.reduce((acc, v) => acc + v, 0);
+    const rollDice = (count = d.count) => {
+      playPhaseChime('pick');
+      onUpdateData(item.id, {
+        kind: 'dice',
+        data: {
+          count,
+          values: Array.from({ length: count }, () => Math.floor(Math.random() * 6) + 1),
+          rollNonce: d.rollNonce + 1,
+        },
+      });
+    };
     return (
       <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
         <div className="flex items-center gap-1.5 text-xs font-bold text-cyan-300">
           <Dices className="h-4 w-4" />
-          ทอยลูกเต๋า (รวม {sum})
+          ทอยลูกเต๋า 3D (รวม {sum})
         </div>
-        <div className="flex flex-wrap items-center justify-center gap-3">
+        <div className="flex flex-1 flex-wrap items-center justify-center gap-5 py-2">
           {d.values.map((val, i) => (
-            <div
-              key={`${d.rollNonce}-${i}`}
-              className="animate-spotlight flex h-14 w-14 items-center justify-center rounded-2xl border-2 border-cyan-400/50 bg-slate-950 font-mono text-3xl font-extrabold text-white shadow-lg"
-            >
-              {val}
-            </div>
+            <Dice3DCube
+              key={i}
+              value={val}
+              rollNonce={d.rollNonce}
+              index={i}
+              onClick={interactive ? () => rollDice() : undefined}
+            />
           ))}
         </div>
         {interactive && (
@@ -1066,16 +955,7 @@ export function CanvasWidgetContent({
               <button
                 key={cnt}
                 type="button"
-                onClick={() =>
-                  onUpdateData(item.id, {
-                    kind: 'dice',
-                    data: {
-                      count: cnt,
-                      values: Array.from({ length: cnt }, () => Math.floor(Math.random() * 6) + 1),
-                      rollNonce: d.rollNonce + 1,
-                    },
-                  })
-                }
+                onClick={() => rollDice(cnt)}
                 className={`rounded-lg px-2 py-1 text-[11px] font-bold ${
                   d.count === cnt ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'
                 }`}
@@ -1085,19 +965,10 @@ export function CanvasWidgetContent({
             ))}
             <button
               type="button"
-              onClick={() =>
-                onUpdateData(item.id, {
-                  kind: 'dice',
-                  data: {
-                    ...d,
-                    values: Array.from({ length: d.count }, () => Math.floor(Math.random() * 6) + 1),
-                    rollNonce: d.rollNonce + 1,
-                  },
-                })
-              }
-              className="rounded-xl bg-cyan-500 px-3 py-1 text-xs font-bold text-slate-950"
+              onClick={() => rollDice()}
+              className="rounded-xl bg-cyan-500 px-3 py-1 text-xs font-bold text-slate-950 hover:bg-cyan-400"
             >
-              ทอย!
+              ทอยลูกเต๋า!
             </button>
           </div>
         )}
@@ -1123,6 +994,476 @@ export function CanvasWidgetContent({
   return null;
 }
 
+function TimerWidget({
+  t,
+  nowMs,
+  interactive,
+  onChange,
+}: {
+  t: TimerPayload;
+  nowMs: number;
+  interactive: boolean;
+  onChange: (next: TimerPayload) => void;
+}) {
+  const computed = computeTimerDisplay(t, nowMs);
+  const mode = t.mode === 'stopwatch' ? 'stopwatch' : 'countdown';
+  const defaultSec = t.phases[0]?.durationSec ?? 180;
+  const [minsInput, setMinsInput] = useState(() => Math.floor(defaultSec / 60));
+  const [secsInput, setSecsInput] = useState(() => defaultSec % 60);
+  const [tapShowControls, setTapShowControls] = useState(false);
+
+  useEffect(() => {
+    setMinsInput(Math.floor(defaultSec / 60));
+    setSecsInput(defaultSec % 60);
+  }, [defaultSec, mode]);
+
+  const applyCustomDuration = (nextMode: 'countdown' | 'stopwatch', m: number, s: number) => {
+    const safeM = Math.max(0, Math.min(180, Math.trunc(Number.isFinite(m) ? m : 0)));
+    const safeS = Math.max(0, Math.min(59, Math.trunc(Number.isFinite(s) ? s : 0)));
+    setMinsInput(safeM);
+    setSecsInput(safeS);
+    const total = safeM * 60 + safeS;
+    onChange(
+      createCustomTimerPayload(
+        nextMode,
+        nextMode === 'countdown' ? Math.max(5, total) : total,
+        nextMode === 'stopwatch' ? 'จับเวลาเดินหน้า' : 'จับเวลาถอยหลัง',
+        t.ttsEnabled,
+      ),
+    );
+  };
+
+  // Requirement 5: When running, ONLY digits + progress bar appear until hover (or tap on tablet)
+  if (computed.isRunning) {
+    return (
+      <div
+        onClick={() => {
+          if (interactive) setTapShowControls((v) => !v);
+        }}
+        className="group relative flex h-full flex-col items-center justify-center gap-2 text-center"
+      >
+        <div
+          className={`text-[10px] font-bold uppercase tracking-wider text-cyan-300 transition-opacity duration-150 ${
+            tapShowControls ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          {mode === 'stopwatch' ? 'จับเวลาเดินหน้า' : computed.currentPhase?.label ?? 'จับเวลา'}
+        </div>
+
+        <div className="font-mono tabular-nums text-4xl font-extrabold text-white md:text-6xl">
+          {formatMmSs(computed.remainingSec)}
+        </div>
+
+        <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950">
+          <div
+            className={`h-full transition-all duration-300 ${
+              mode === 'stopwatch' ? 'bg-indigo-400' : 'bg-cyan-400'
+            }`}
+            style={{ width: `${Math.round(computed.progressRatio * 100)}%` }}
+          />
+        </div>
+
+        {interactive && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`flex items-center justify-center gap-1.5 transition-opacity duration-150 ${
+              tapShowControls
+                ? 'opacity-100 pointer-events-auto'
+                : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => onChange(pauseTimerPayload(t))}
+              className="inline-flex items-center gap-1 rounded-xl bg-amber-600 px-3 py-1 text-xs font-bold text-white"
+            >
+              <Pause className="h-3.5 w-3.5" /> พัก
+            </button>
+            {mode === 'countdown' && t.phases.length > 1 && (
+              <button
+                type="button"
+                onClick={() => onChange(skipTimerPhasePayload(t))}
+                className="rounded-xl border border-slate-700 bg-slate-950 p-1.5 text-slate-200 hover:bg-slate-800"
+                title="ข้ามขั้น"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onChange(resetTimerPayload(t))}
+              className="rounded-xl border border-slate-700 bg-slate-950 p-1.5 text-slate-200 hover:bg-slate-800"
+              title="รีเซ็ต"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
+      <div className="w-full">
+        <div className="truncate text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+          {computed.isCompleted
+            ? 'หมดเวลา!'
+            : mode === 'stopwatch'
+              ? 'จับเวลาเดินหน้า'
+              : computed.currentPhase?.label ?? 'จับเวลาถอยหลัง'}
+        </div>
+        <div className="font-mono tabular-nums mt-0.5 text-4xl font-extrabold text-white md:text-5xl">
+          {formatMmSs(computed.remainingSec)}
+        </div>
+        <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-950">
+          <div
+            className={`h-full transition-all duration-300 ${
+              computed.isCompleted
+                ? 'bg-emerald-500'
+                : mode === 'stopwatch'
+                  ? 'bg-indigo-400'
+                  : 'bg-cyan-400'
+            }`}
+            style={{ width: `${Math.round(computed.progressRatio * 100)}%` }}
+          />
+        </div>
+      </div>
+
+      {interactive && (
+        <div className="w-full space-y-1.5">
+          {/* Countdown vs Stopwatch Mode + Custom Minute/Second Inputs */}
+          <div className="grid grid-cols-2 gap-1 text-[10px]">
+            <button
+              type="button"
+              onClick={() => applyCustomDuration('countdown', minsInput, secsInput)}
+              className={`rounded-lg py-1 font-bold ${
+                mode === 'countdown' ? 'bg-cyan-500 text-slate-950' : 'bg-slate-950 text-slate-300'
+              }`}
+            >
+              นับถอยหลัง
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCustomDuration('stopwatch', minsInput, secsInput)}
+              className={`rounded-lg py-1 font-bold ${
+                mode === 'stopwatch' ? 'bg-indigo-500 text-white' : 'bg-slate-950 text-slate-300'
+              }`}
+            >
+              นับเดินหน้า
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1 text-[11px]">
+            <input
+              type="number"
+              min={0}
+              max={180}
+              value={minsInput}
+              onChange={(e) =>
+                applyCustomDuration(mode, Number.parseInt(e.target.value || '0', 10), secsInput)
+              }
+              className="w-12 rounded-lg bg-slate-950 px-1.5 py-0.5 text-center font-mono text-white outline-none"
+              title="นาที"
+            />
+            <span className="text-slate-400">น.</span>
+            <input
+              type="number"
+              min={0}
+              max={59}
+              value={secsInput}
+              onChange={(e) =>
+                applyCustomDuration(mode, minsInput, Number.parseInt(e.target.value || '0', 10))
+              }
+              className="w-12 rounded-lg bg-slate-950 px-1.5 py-0.5 text-center font-mono text-white outline-none"
+              title="วินาที"
+            />
+            <span className="text-slate-400">วิ</span>
+            {[1, 3, 5, 10].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => applyCustomDuration('countdown', m, 0)}
+                className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-slate-700"
+              >
+                {m}น
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onChange(startTimerPayload(t))}
+              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-500"
+            >
+              <Play className="h-3.5 w-3.5" /> เริ่ม
+            </button>
+            <button
+              type="button"
+              onClick={() => onChange(resetTimerPayload(t))}
+              className="rounded-xl border border-slate-700 bg-slate-950 p-1.5 text-slate-200 hover:bg-slate-800"
+              title="รีเซ็ต"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <select
+              value=""
+              onChange={(e) => {
+                const preset = TIMER_PRESETS.find((pr) => pr.id === e.target.value);
+                if (preset) {
+                  onChange(createInitialTimerPayload(preset, t.ttsEnabled));
+                }
+              }}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1 text-[10px] text-slate-200"
+            >
+              <option value="" disabled>
+                Preset...
+              </option>
+              {TIMER_PRESETS.map((pr) => (
+                <option key={pr.id} value={pr.id}>
+                  {pr.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PollWidget({
+  p,
+  pollRows,
+  attendance,
+  interactive,
+  onChange,
+  onClear,
+  onAwardPoint,
+}: {
+  p: PollData;
+  pollRows: ResponseDoc[];
+  attendance: AttendanceDoc[];
+  interactive: boolean;
+  onChange: (next: PollData) => void;
+  onClear: () => void;
+  onAwardPoint?: (sid: string, delta: number) => void;
+}) {
+  const [expandedOptId, setExpandedOptId] = useState<string | null>(null);
+  const attMap = useMemo(() => new Map(attendance.map((a) => [a.sid, a])), [attendance]);
+
+  const liveCounts: Record<string, number> = {};
+  const votersByOpt: Record<string, AttendanceDoc[]> = {};
+  for (const opt of p.options) {
+    liveCounts[opt.id] = 0;
+    votersByOpt[opt.id] = [];
+  }
+  for (const r of pollRows) {
+    if (liveCounts[r.answer] !== undefined) {
+      liveCounts[r.answer] += 1;
+      const stu = attMap.get(r.sid);
+      if (stu) votersByOpt[r.answer].push(stu);
+    }
+  }
+  // Stage (`interactive === false`) receives `activityResponses = []`, so read synced aggregate counts/total
+  const counts: Record<string, number> = interactive ? liveCounts : p.counts ?? {};
+  const totalVotes = interactive ? pollRows.length : p.total ?? 0;
+
+  return (
+    <div className="flex h-full flex-col justify-between gap-2">
+      <div className="space-y-1">
+        {interactive ? (
+          <input
+            type="text"
+            value={p.question}
+            onChange={(e) => onChange({ ...p, question: e.target.value })}
+            className="w-full rounded-lg bg-slate-950 px-2.5 py-1.5 text-xs font-bold text-white outline-none focus:ring-1 focus:ring-cyan-400"
+          />
+        ) : (
+          <div className="font-display text-base font-extrabold text-white md:text-lg">
+            {p.question}
+          </div>
+        )}
+        <div className="flex items-center justify-between text-[11px] text-cyan-300">
+          <span>ผู้ตอบโหวตทั้งหมด {totalVotes} คน</span>
+          {interactive && <span className="text-[10px] text-slate-400">คลิกตัวเลขผลเพื่อดูรายชื่อ</span>}
+        </div>
+      </div>
+
+      <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+        {p.options.map((opt) => {
+          const c = counts[opt.id] ?? 0;
+          const pct = totalVotes > 0 ? Math.round((c / totalVotes) * 100) : 0;
+          const isCorrect = p.correctOptionId === opt.id;
+          const voters = votersByOpt[opt.id] ?? [];
+          const isExpanded = interactive && expandedOptId === opt.id;
+          return (
+            <div key={opt.id} className="space-y-1">
+              <div className="flex items-center justify-between gap-1 text-xs">
+                {interactive ? (
+                  <div className="flex flex-1 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChange({ ...p, correctOptionId: isCorrect ? null : opt.id })
+                      }
+                      title="ตั้งเป็นข้อที่ถูกต้อง"
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        isCorrect ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {opt.id}
+                    </button>
+                    <input
+                      type="text"
+                      value={opt.label}
+                      onChange={(e) =>
+                        onChange({
+                          ...p,
+                          options: p.options.map((o) =>
+                            o.id === opt.id ? { ...o, label: e.target.value } : o,
+                          ),
+                        })
+                      }
+                      className="min-w-0 flex-1 rounded bg-slate-950 px-2 py-0.5 text-[11px] text-white outline-none"
+                    />
+                    {p.options.length > 2 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChange({
+                            ...p,
+                            options: p.options.filter((o) => o.id !== opt.id),
+                            correctOptionId: p.correctOptionId === opt.id ? null : p.correctOptionId,
+                          })
+                        }
+                        title="ลบตัวเลือกนี้"
+                        className="rounded p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <span
+                    className={`font-semibold ${
+                      p.showResults && isCorrect ? 'text-emerald-300' : 'text-slate-100'
+                    }`}
+                  >
+                    {opt.id}. {opt.label} {p.showResults && isCorrect ? '✓' : ''}
+                  </span>
+                )}
+                {(p.showResults || interactive) &&
+                  (interactive ? (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedOptId(isExpanded ? null : opt.id)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-950 px-1.5 py-0.5 font-mono text-[11px] font-bold text-cyan-200 hover:bg-slate-800"
+                      title="คลิกเพื่อดูรายชื่อนักเรียนที่เลือกข้อนี้"
+                    >
+                      <Users className="h-3 w-3" />
+                      {c} ({pct}%)
+                    </button>
+                  ) : (
+                    <span className="font-mono text-[11px] font-bold text-cyan-200">
+                      {c} ({pct}%)
+                    </span>
+                  ))}
+              </div>
+              {(p.showResults || interactive) && (
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      (interactive || p.showResults) && isCorrect ? 'bg-emerald-400' : 'bg-cyan-400'
+                    }`}
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              )}
+              {isExpanded && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/90 p-1.5 text-[10px] text-slate-200">
+                  {voters.length === 0 ? (
+                    <span className="text-slate-500">ยังไม่มีนักเรียนเลือกตัวเลือกนี้</span>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {voters.map((v) => (
+                        <span
+                          key={v.sid}
+                          className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-semibold text-cyan-200"
+                        >
+                          #{v.no} {v.nickname}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {interactive && (
+        <div className="flex flex-wrap items-center justify-between gap-1 border-t border-slate-800 pt-2 text-[11px]">
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => onChange({ ...p, showResults: !p.showResults })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-semibold text-slate-200"
+            >
+              {p.showResults ? 'ซ่อนผล/เฉลย' : 'แสดงผล/เฉลย'}
+            </button>
+            {p.options.length < 8 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const usedIds = new Set(p.options.map((o) => o.id));
+                  const nextChar =
+                    ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].find((ch) => !usedIds.has(ch)) ??
+                    String(p.options.length + 1);
+                  onChange({
+                    ...p,
+                    options: [...p.options, { id: nextChar, label: `ตัวเลือก ${nextChar}` }],
+                  });
+                }}
+                className="inline-flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-semibold text-cyan-300"
+              >
+                <Plus className="h-3 w-3" /> ตัวเลือก
+              </button>
+            )}
+          </div>
+          <div className="flex gap-1">
+            {p.correctOptionId && onAwardPoint && (
+              <button
+                type="button"
+                onClick={() => {
+                  pollRows
+                    .filter((r) => r.answer === p.correctOptionId)
+                    .forEach((r) => onAwardPoint(r.sid, 1));
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 font-bold text-white"
+              >
+                <Award className="h-3 w-3" /> +1 คนตอบถูก
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                onClear();
+                onChange({ ...p, resetNonce: p.resetNonce + 1 });
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-300"
+            >
+              รีเซ็ต
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function UniversalRandomizerWidget({
   r,
   interactive,
@@ -1130,6 +1471,7 @@ function UniversalRandomizerWidget({
   totalStudents,
   onChangeMode,
   onChangeOptions,
+  onChangeRoles,
   onSpin,
   onReset,
 }: {
@@ -1139,12 +1481,21 @@ function UniversalRandomizerWidget({
   totalStudents: number;
   onChangeMode: (mode: 'students' | 'options' | 'roles') => void;
   onChangeOptions: (opts: string[]) => void;
+  onChangeRoles: (roles: string[]) => void;
   onSpin: () => void;
   onReset: () => void;
 }) {
   const [optionsDraft, setOptionsDraft] = useState(() => r.customOptions.join(', '));
+  const [newRoleText, setNewRoleText] = useState('');
   const [spinning, setSpinning] = useState(false);
   const lastNonce = useRef(r.spinNonce);
+  const activeRoles =
+    r.customRoles && r.customRoles.length > 0 ? r.customRoles : DEFAULT_GROUP_ROLES;
+
+  const syncedOptionsText = r.customOptions.join(', ');
+  useEffect(() => {
+    setOptionsDraft(syncedOptionsText);
+  }, [syncedOptionsText]);
 
   useEffect(() => {
     if (r.spinNonce > 0 && r.spinNonce !== lastNonce.current) {
@@ -1232,6 +1583,60 @@ function UniversalRandomizerWidget({
           placeholder="คั่นด้วยจุลภาค เช่น กลุ่ม 1, กลุ่ม 2, ข้อ A"
           className="w-full rounded-lg bg-slate-950 px-2 py-1 text-[11px] text-white outline-none"
         />
+      )}
+
+      {interactive && r.mode === 'roles' && (
+        <div className="space-y-1.5 text-left">
+          <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+            {activeRoles.map((role, idx) => (
+              <span
+                key={`${role}-${idx}`}
+                className="inline-flex items-center gap-1 rounded-md border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-100"
+              >
+                {role}
+                {activeRoles.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onChangeRoles(activeRoles.filter((_, i) => i !== idx))}
+                    className="text-indigo-300 hover:text-rose-300"
+                    title="ลบบทบาท"
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+          <div className="flex gap-1">
+            <input
+              type="text"
+              value={newRoleText}
+              onChange={(e) => setNewRoleText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newRoleText.trim() && activeRoles.length < 50) {
+                  e.preventDefault();
+                  onChangeRoles([...activeRoles, newRoleText.trim().slice(0, 60)]);
+                  setNewRoleText('');
+                }
+              }}
+              placeholder="เพิ่มบทบาทใหม่..."
+              className="min-w-0 flex-1 rounded-lg bg-slate-950 px-2 py-1 text-[11px] text-white outline-none"
+            />
+            <button
+              type="button"
+              disabled={activeRoles.length >= 50}
+              onClick={() => {
+                if (!newRoleText.trim() || activeRoles.length >= 50) return;
+                onChangeRoles([...activeRoles, newRoleText.trim().slice(0, 60)]);
+                setNewRoleText('');
+              }}
+              className="rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-indigo-500"
+              title="เพิ่มบทบาท"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
       )}
 
       {interactive && (

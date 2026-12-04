@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { Eye } from 'lucide-react';
+import { Eye, MessageSquare } from 'lucide-react';
 import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import {
   appendPointIfFarEnough,
@@ -7,6 +7,7 @@ import {
   renderWhiteboardCanvas,
 } from '../lib/whiteboardEngine';
 import type {
+  ApprovedCommentItem,
   AttendanceDoc,
   CanvasItem,
   CanvasItemData,
@@ -23,6 +24,13 @@ import { CanvasItemFrame } from './CanvasItemFrame';
 import { CanvasWidgetContent } from './CanvasWidgetContent';
 
 export type BoardInteractionMode = 'select' | 'draw' | 'laser';
+
+interface BoardCommentPopup {
+  key: string;
+  no: string;
+  nickname: string;
+  text: string;
+}
 
 interface SmartBoardCanvasProps {
   page: CanvasPage;
@@ -45,6 +53,7 @@ interface SmartBoardCanvasProps {
   onLaserChange?: (laser: LaserPointerState) => void;
   onShadeChange?: (shade: ScreenShadeState) => void;
   onUpdateItemGeometry?: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
+  onUpdateItemZoom?: (id: string, zoom: number) => void;
   onBringItemToFront?: (id: string) => void;
   onToggleItemLock?: (id: string) => void;
   onDeleteItem?: (id: string) => void;
@@ -78,6 +87,7 @@ export function SmartBoardCanvas({
   onLaserChange,
   onShadeChange,
   onUpdateItemGeometry,
+  onUpdateItemZoom,
   onBringItemToFront,
   onToggleItemLock,
   onDeleteItem,
@@ -94,11 +104,57 @@ export function SmartBoardCanvas({
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
+  const [commentPopups, setCommentPopups] = useState<BoardCommentPopup[]>([]);
+  const seenPopupCommentIdsRef = useRef<Set<string>>(new Set());
+  const popupPrimedRef = useRef(false);
+  const popupTimersRef = useRef<Map<string, number>>(new Map());
   const isDrawingRef = useRef(false);
   const draftRef = useRef<WhiteboardStroke | null>(null);
   const lastLiveSyncRef = useRef<number>(0);
   const lastLaserSyncRef = useRef<number>(0);
   const shadeDragRef = useRef(false);
+
+  // Clear popup dismissal timers ONLY on component unmount so page/widget updates don't cancel active popups
+  useEffect(() => {
+    const timers = popupTimersRef.current;
+    return () => {
+      for (const tid of timers.values()) {
+        window.clearTimeout(tid);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  // Requirement 8: Auto-dismissing floating comment popups on board (`displayMode === 'popup'`)
+  useEffect(() => {
+    const popupComments: ApprovedCommentItem[] = [];
+    for (const item of page.items) {
+      if (item.data.kind === 'comment_wall' && item.data.data.displayMode === 'popup') {
+        popupComments.push(...item.data.data.comments);
+      }
+    }
+
+    if (!popupPrimedRef.current) {
+      for (const c of popupComments) seenPopupCommentIdsRef.current.add(c.id);
+      popupPrimedRef.current = true;
+      return;
+    }
+
+    for (const c of popupComments) {
+      if (!seenPopupCommentIdsRef.current.has(c.id)) {
+        seenPopupCommentIdsRef.current.add(c.id);
+        const key = `${c.id}-${c.ts}`;
+        setCommentPopups((prev) =>
+          [{ key, no: c.no, nickname: c.nickname, text: c.text }, ...prev].slice(0, 3),
+        );
+        const tid = window.setTimeout(() => {
+          popupTimersRef.current.delete(key);
+          setCommentPopups((prev) => prev.filter((p) => p.key !== key));
+        }, 6000);
+        popupTimersRef.current.set(key, tid);
+      }
+    }
+  }, [page.items]);
 
   const paintLayers = useCallback(() => {
     const board = boardRef.current;
@@ -189,7 +245,7 @@ export function SmartBoardCanvas({
 
     if (interactionMode === 'laser') {
       const now = Date.now();
-      if (now - lastLaserSyncRef.current >= 55) {
+      if (now - lastLaserSyncRef.current >= 33) {
         lastLaserSyncRef.current = now;
         onLaserChange?.({ x: pt[0], y: pt[1], active: true, ts: now });
       }
@@ -216,7 +272,7 @@ export function SmartBoardCanvas({
     setDraftStroke(updated);
 
     const now = Date.now();
-    if (now - lastLiveSyncRef.current >= 220) {
+    if (now - lastLiveSyncRef.current >= 45) {
       lastLiveSyncRef.current = now;
       onStrokesChange?.([...page.strokes, updated]);
     }
@@ -276,18 +332,24 @@ export function SmartBoardCanvas({
 
       {/* Layer 2: Freeform Media & Interactive Classroom Widgets */}
       <div className="absolute inset-0 z-10 pointer-events-none">
-        {sortedItems.map((item) => (
-          <CanvasItemFrame
-            key={item.id}
-            item={item}
-            interactive={interactive}
-            passThroughPointer={inkCaptureActive}
-            boardRef={boardRef}
-            onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
-            onBringToFront={(id) => onBringItemToFront?.(id)}
-            onToggleLock={(id) => onToggleItemLock?.(id)}
-            onDelete={(id) => onDeleteItem?.(id)}
-          >
+        {sortedItems.map((item) => {
+          const autoHideChrome =
+            item.data.kind === 'timer' &&
+            Boolean(item.data.data.isRunning);
+          return (
+            <CanvasItemFrame
+              key={item.id}
+              item={item}
+              interactive={interactive}
+              passThroughPointer={inkCaptureActive}
+              autoHideChrome={autoHideChrome}
+              boardRef={boardRef}
+              onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
+              onChangeZoom={(id, zoom) => onUpdateItemZoom?.(id, zoom)}
+              onBringToFront={(id) => onBringItemToFront?.(id)}
+              onToggleLock={(id) => onToggleItemLock?.(id)}
+              onDelete={(id) => onDeleteItem?.(id)}
+            >
             <CanvasWidgetContent
               item={item}
               interactive={interactive}
@@ -306,9 +368,30 @@ export function SmartBoardCanvas({
               onClearActivityResponses={onClearActivityResponses}
               onAwardPoint={onAwardPoint}
             />
-          </CanvasItemFrame>
-        ))}
+            </CanvasItemFrame>
+          );
+        })}
       </div>
+
+      {/* Auto-dismissing Floating Comment Popups on Stage & Controller */}
+      {commentPopups.length > 0 && (
+        <div className="pointer-events-none absolute bottom-4 right-4 z-30 flex w-80 max-w-[44%] flex-col gap-2">
+          {commentPopups.map((popup) => (
+            <div
+              key={popup.key}
+              className="animate-spotlight rounded-2xl border border-indigo-400/60 bg-slate-950/92 px-3.5 py-2.5 shadow-2xl backdrop-blur-md"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-300">
+                <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  #{popup.no} {popup.nickname}
+                </span>
+              </div>
+              <p className="mt-1 line-clamp-3 text-sm font-medium text-white">{popup.text}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Layer 3: Full-Board Ink Drawing + Shapes + Laser Pointer */}
       <canvas

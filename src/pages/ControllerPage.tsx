@@ -386,6 +386,7 @@ export function ControllerPage() {
           }),
         );
       }
+      boardRef.current = nextBoard;
       setBoard(nextBoard);
       if (!session) return;
       await sync.updateStage(pin, {
@@ -646,10 +647,11 @@ export function ControllerPage() {
     board.pages[board.activePageIndex] ?? board.pages[0] ?? createEmptyCanvasPage(0);
 
   const updateActivePage = (updater: (page: CanvasPage) => CanvasPage, undoLabel?: string) => {
-    const nextPages = board.pages.map((p, idx) =>
-      idx === board.activePageIndex ? updater(p) : p,
+    const curr = boardRef.current;
+    const nextPages = curr.pages.map((p, idx) =>
+      idx === curr.activePageIndex ? updater(p) : p,
     );
-    void commitBoard({ ...board, pages: nextPages }, undoLabel);
+    void commitBoard({ ...curr, pages: nextPages }, undoLabel);
   };
 
   const addItemToBoard = (type: CanvasItemType, nx?: number, ny?: number, extra?: Partial<CanvasItem>) => {
@@ -812,6 +814,7 @@ export function ControllerPage() {
       await sync.setLocked(pin, snapshot.isLocked);
     }
     if (snapshot.stage.payload.kind === 'canvas') {
+      boardRef.current = snapshot.stage.payload.data;
       setBoard(snapshot.stage.payload.data);
     }
   };
@@ -1010,7 +1013,10 @@ export function ControllerPage() {
             type="button"
             disabled={board.activePageIndex <= 0}
             onClick={() =>
-              void commitBoard({ ...board, activePageIndex: board.activePageIndex - 1 })
+              void commitBoard({
+                ...boardRef.current,
+                activePageIndex: Math.max(0, boardRef.current.activePageIndex - 1),
+              })
             }
             className="rounded p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
           >
@@ -1024,7 +1030,13 @@ export function ControllerPage() {
             type="button"
             disabled={board.activePageIndex >= board.pages.length - 1}
             onClick={() =>
-              void commitBoard({ ...board, activePageIndex: board.activePageIndex + 1 })
+              void commitBoard({
+                ...boardRef.current,
+                activePageIndex: Math.min(
+                  boardRef.current.pages.length - 1,
+                  boardRef.current.activePageIndex + 1,
+                ),
+              })
             }
             className="rounded p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
           >
@@ -1033,10 +1045,11 @@ export function ControllerPage() {
           <button
             type="button"
             onClick={() => {
-              const newPage = createEmptyCanvasPage(board.pages.length, activePage.background);
-              const nextPages = [...board.pages, newPage];
+              const curr = boardRef.current;
+              const newPage = createEmptyCanvasPage(curr.pages.length, activePage.background);
+              const nextPages = [...curr.pages, newPage];
               void commitBoard(
-                { ...board, pages: nextPages, activePageIndex: nextPages.length - 1 },
+                { ...curr, pages: nextPages, activePageIndex: nextPages.length - 1 },
                 'เพิ่มหน้ากระดาน',
               );
             }}
@@ -1049,12 +1062,13 @@ export function ControllerPage() {
             <button
               type="button"
               onClick={() => {
-                const nextPages = board.pages.filter((_, i) => i !== board.activePageIndex);
+                const curr = boardRef.current;
+                const nextPages = curr.pages.filter((_, i) => i !== curr.activePageIndex);
                 void commitBoard(
                   {
-                    ...board,
+                    ...curr,
                     pages: nextPages,
-                    activePageIndex: Math.min(board.activePageIndex, nextPages.length - 1),
+                    activePageIndex: Math.min(curr.activePageIndex, nextPages.length - 1),
                   },
                   'ลบหน้ากระดาน',
                 );
@@ -1332,7 +1346,7 @@ export function ControllerPage() {
                   updateActivePage((p) => ({ ...p, strokes: nextStrokes }))
                 }
                 onLaserChange={(laser) => {
-                  void commitBoard({ ...board, laser });
+                  void commitBoard({ ...boardRef.current, laser });
                 }}
                 onShadeChange={(shade: ScreenShadeState) =>
                   updateActivePage((p) => ({ ...p, shade }))
@@ -1343,15 +1357,30 @@ export function ControllerPage() {
                     items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)),
                   }))
                 }
-                onBringItemToFront={(id) =>
+                onUpdateItemZoom={(id, zoom) =>
+                  updateActivePage((p) => ({
+                    ...p,
+                    items: p.items.map((it) => (it.id === id ? { ...it, zoom } : it)),
+                  }))
+                }
+                onBringItemToFront={(id) => {
+                  const currPage =
+                    boardRef.current.pages[boardRef.current.activePageIndex] ??
+                    boardRef.current.pages[0];
+                  const target = currPage?.items.find((it) => it.id === id);
+                  if (!currPage || !target) return;
+                  const alreadyTop = currPage.items.every(
+                    (it) => it.id === id || target.zIndex > it.zIndex,
+                  );
+                  if (alreadyTop) return;
                   updateActivePage((p) => {
                     const maxZ = p.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
                     return {
                       ...p,
                       items: p.items.map((it) => (it.id === id ? { ...it, zIndex: maxZ + 1 } : it)),
                     };
-                  })
-                }
+                  });
+                }}
                 onToggleItemLock={(id) =>
                   updateActivePage((p) => ({
                     ...p,
@@ -1422,7 +1451,7 @@ export function ControllerPage() {
               </button>
             </div>
 
-            {/* Drawing Tools & Shapes */}
+            {/* Drawing Tools, Shapes + Quick Undo & Clear Ink */}
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
@@ -1452,6 +1481,30 @@ export function ControllerPage() {
                   <Icon className="h-3.5 w-3.5" />
                 </button>
               ))}
+
+              <span className="mx-1 h-5 w-px bg-slate-700" />
+
+              <button
+                type="button"
+                disabled={activePage.strokes.length === 0}
+                onClick={() =>
+                  updateActivePage((p) => ({ ...p, strokes: p.strokes.slice(0, -1) }))
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-35"
+                title="ย้อนเส้นล่าสุด"
+              >
+                <Undo2 className="h-3.5 w-3.5" /> ย้อนกลับ
+              </button>
+
+              <button
+                type="button"
+                disabled={activePage.strokes.length === 0}
+                onClick={() => updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก')}
+                className="rounded-lg border border-rose-500/35 bg-rose-500/15 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-35"
+                title="ล้างลายเส้นทั้งหน้า"
+              >
+                ล้างหมึก
+              </button>
             </div>
 
             {/* Colors & Width */}
@@ -1495,7 +1548,7 @@ export function ControllerPage() {
               ))}
             </div>
 
-            {/* Shade + Clear Ink + Background Template */}
+            {/* Shade + Background Template */}
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -1518,28 +1571,6 @@ export function ControllerPage() {
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" /> ม่านบัง
-              </button>
-
-              <button
-                type="button"
-                disabled={activePage.strokes.length === 0}
-                onClick={() =>
-                  updateActivePage((p) => ({ ...p, strokes: p.strokes.slice(0, -1) }))
-                }
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-200 disabled:opacity-35"
-                title="ย้อนเส้นล่าสุด"
-              >
-                <Undo2 className="h-3.5 w-3.5" />
-              </button>
-
-              <button
-                type="button"
-                disabled={activePage.strokes.length === 0}
-                onClick={() => updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก')}
-                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-rose-200 disabled:opacity-35"
-                title="ล้างลายเส้นทั้งหน้า"
-              >
-                ล้างหมึก
               </button>
 
               <select
@@ -1592,7 +1623,7 @@ export function ControllerPage() {
             setPickedStudentIds([]);
           }}
           onPushResource={(res: SharedResourcePush | null) => {
-            void commitBoard({ ...board, sharedResource: res }, 'แชร์ลิงก์ให้นักเรียน');
+            void commitBoard({ ...boardRef.current, sharedResource: res }, 'แชร์ลิงก์ให้นักเรียน');
           }}
         />
       </div>

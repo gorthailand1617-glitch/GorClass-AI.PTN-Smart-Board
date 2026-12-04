@@ -5,6 +5,11 @@ import WebSocket from 'ws';
 import { createLanServer } from '../../server/lanServer.mjs';
 import { parseBoardProject, serializeBoardProject } from '../lib/boardStorage';
 import {
+  createBroadcastSigner,
+  isValidBroadcastStage,
+  verifySignedBroadcast,
+} from '../lib/broadcastAuth';
+import {
   createCanvasItem,
   createDefaultCanvasBoard,
   extractActiveStudentActivities,
@@ -12,6 +17,13 @@ import {
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
 import { isSafeExternalResourceUrl, parseMediaUrl } from '../lib/mediaParser';
+import {
+  computeTimerDisplay,
+  createCustomTimerPayload,
+  pauseTimerPayload,
+  resetTimerPayload,
+  startTimerPayload,
+} from '../lib/timerEngine';
 import {
   createLanControllerSync,
   createLanStageSync,
@@ -189,6 +201,167 @@ describe('v3.0 Canvas Helpers, Media & Board Storage', () => {
     expect(parsedRand.kind === 'randomizer' && Array.isArray(parsedRand.data.customOptions)).toBe(true);
     expect(parsed.board.pages[0].strokes).toHaveLength(0);
     expect(parsed.roster).toHaveLength(1);
+  });
+
+  it('supports v3.1 stopwatch/custom timer, per-item zoom, customRoles, displayMode, and 8 poll options', () => {
+    // 1. Stopwatch & Custom Countdown math
+    const sw0 = createCustomTimerPayload('stopwatch', 0, 'Count Up', true, 1000);
+    expect(computeTimerDisplay(sw0, 1000).remainingSec).toBe(0);
+    const swRun = startTimerPayload(sw0, 1000);
+    expect(computeTimerDisplay(swRun, 6000).remainingSec).toBe(5);
+    const swPause = pauseTimerPayload(swRun, 6000);
+    expect(swPause.isRunning).toBe(false);
+    expect(swPause.remainingSec).toBe(5);
+    expect(resetTimerPayload(swPause, 7000).remainingSec).toBe(0);
+
+    // 2. Import/sanitize zoom, stopwatch mode, customRoles, displayMode, and 8 poll options
+    const board = createDefaultCanvasBoard();
+    const timer = createCanvasItem('timer', {
+      zoom: 1.75,
+      data: { kind: 'timer', data: sw0 },
+    });
+    const rand = createCanvasItem('randomizer', {
+      data: {
+        kind: 'randomizer',
+        data: {
+          mode: 'roles',
+          customOptions: ['A'],
+          customRoles: ['หัวหน้า', 'คนจด'],
+          selectedText: null,
+          spinNonce: 0,
+          remainingCount: 0,
+          totalCount: 0,
+          ttsEnabled: true,
+        },
+      },
+    });
+    const cw = createCanvasItem('comment_wall', {
+      data: {
+        kind: 'comment_wall',
+        data: { prompt: 'ถาม', autoApprove: true, displayMode: 'popup', comments: [], resetNonce: 0 },
+      },
+    });
+    const poll8 = createCanvasItem('poll', {
+      data: {
+        kind: 'poll',
+        data: {
+          question: 'Q',
+          options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'].map((id) => ({ id, label: id })),
+          counts: {},
+          total: 0,
+          showResults: true,
+          resetNonce: 0,
+        },
+      },
+    });
+    board.pages[0].items.push(timer, rand, cw, poll8);
+
+    const json = serializeBoardProject({ title: 'v3.1', board });
+    const parsed = parseBoardProject(json);
+    const items = parsed.board.pages[0].items;
+    expect(items[0].zoom).toBe(1.75);
+    expect(items[0].data.kind === 'timer' && items[0].data.data.mode).toBe('stopwatch');
+    expect(items[1].data.kind === 'randomizer' && items[1].data.data.customRoles).toEqual([
+      'หัวหน้า',
+      'คนจด',
+    ]);
+    expect(items[2].data.kind === 'comment_wall' && items[2].data.data.displayMode).toBe('popup');
+    expect(items[3].data.kind === 'poll' && items[3].data.data.options).toHaveLength(8);
+
+    // sanitizeStageForPublic keeps displayMode while preserving strict stage sanitization
+    const sanitized = sanitizeStageForPublic({
+      widget: 'canvas',
+      payload: { kind: 'canvas', data: parsed.board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: 0,
+    });
+    if (sanitized.payload.kind !== 'canvas') throw new Error('Expected canvas');
+    const scw = sanitized.payload.data.pages[0].items[2].data;
+    expect(scw.kind === 'comment_wall' && scw.data.displayMode).toBe('popup');
+
+    // NaN timer values never produce NaN remainingSec
+    const nanTimer = computeTimerDisplay({
+      mode: 'countdown',
+      phases: [{ id: 'p', label: 'P', durationSec: Number.NaN, color: 'cyan' }],
+      currentPhaseIndex: 0,
+      remainingSec: Number.NaN,
+      isRunning: true,
+      startedAtMs: Number.NaN,
+      updatedAtMs: 0,
+      ttsEnabled: false,
+    });
+    expect(Number.isFinite(nanTimer.remainingSec)).toBe(true);
+  });
+
+  it('signs and verifies ECDSA P-256 Broadcast frames and rejects forged/spoofed payloads', async () => {
+    const teacherSigner = await createBroadcastSigner();
+    const attackerSigner = await createBroadcastSigner();
+    expect(teacherSigner).not.toBeNull();
+    expect(attackerSigner).not.toBeNull();
+    if (!teacherSigner || !attackerSigner) return;
+
+    const board = createDefaultCanvasBoard();
+    const validStage = {
+      widget: 'canvas' as const,
+      payload: { kind: 'canvas' as const, data: board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: Date.now(),
+    };
+
+    const envelope = await teacherSigner.sign({ stage: validStage });
+    expect(envelope).not.toBeNull();
+
+    // Valid teacher frame passes
+    const verified = await verifySignedBroadcast<{ stage: unknown }>(
+      envelope,
+      teacherSigner.publicJwk,
+      0,
+    );
+    expect(verified).not.toBeNull();
+    expect(verified?.seq).toBe(1);
+    expect(isValidBroadcastStage(verified?.data.stage)).toBe(true);
+
+    // Replay with same/lower seq fails
+    const replay = await verifySignedBroadcast<{ stage: unknown }>(
+      envelope,
+      teacherSigner.publicJwk,
+      1,
+    );
+    expect(replay).toBeNull();
+
+    // Attacker signature fails against teacher public key
+    const spoofed = await attackerSigner.sign({ stage: validStage });
+    const rejected = await verifySignedBroadcast<{ stage: unknown }>(
+      spoofed,
+      teacherSigner.publicJwk,
+      0,
+    );
+    expect(rejected).toBeNull();
+
+    // Tampered raw payload fails signature check
+    const tampered = { ...envelope!, raw: envelope!.raw.replace('canvas', 'tamper') };
+    expect(await verifySignedBroadcast(tampered, teacherSigner.publicJwk, 0)).toBeNull();
+
+    // Structural validator rejects malformed canvas & extreme future timestamps
+    expect(isValidBroadcastStage({ updatedAt: Date.now() })).toBe(false);
+    expect(
+      isValidBroadcastStage({
+        ...validStage,
+        updatedAt: Number.MAX_SAFE_INTEGER,
+      }),
+    ).toBe(false);
+    expect(
+      isValidBroadcastStage({
+        ...validStage,
+        payload: { kind: 'canvas', data: { pages: [], activePageIndex: 0 } },
+      }),
+    ).toBe(false);
   });
 });
 

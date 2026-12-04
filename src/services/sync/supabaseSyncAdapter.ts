@@ -1,3 +1,9 @@
+import {
+  createBroadcastSigner,
+  isValidBroadcastStage,
+  verifySignedBroadcast,
+  type BroadcastSigner,
+} from '../../lib/broadcastAuth';
 import { sanitizeStageForPublic } from '../../lib/canvasHelpers';
 import { ensureSupabaseAnonymousAuth, getSupabaseClient } from '../../lib/supabase';
 import type {
@@ -137,7 +143,214 @@ function requireClient() {
   return client;
 }
 
+type RealtimeChannelLike = ReturnType<ReturnType<typeof requireClient>['channel']>;
+
+/**
+ * Shared signed Broadcast + Postgres WAL subscriber for Stage & Student.
+ * Receives ~20-50ms WebSocket Broadcast updates cryptographically verified against the
+ * Postgres-RLS-protected `teacherPubKey` (rejecting spoofed frames or stale DB WAL echoes).
+ */
+function attachSessionBroadcastAndDb(
+  sb: ReturnType<typeof requireClient>,
+  prefix: string,
+  pin: string,
+  initialFetch: (emit: (s: SessionDoc | null) => void) => Promise<void>,
+  onChange: (session: SessionDoc | null) => void,
+): UnsubscribeFn {
+  let active = true;
+  let latestSession: SessionDoc | null = null;
+  let lastStageUpdatedAt = 0;
+  let lastVerifiedSeq = 0;
+  let trustedPubKey: Record<string, unknown> | undefined;
+  let trustedKeyJson = '';
+
+  const emitDbSession = (next: SessionDoc | null) => {
+    if (!active) return;
+    if (!next) {
+      latestSession = null;
+      trustedPubKey = undefined;
+      trustedKeyJson = '';
+      onChange(null);
+      return;
+    }
+    if (next.stage?.teacherPubKey && typeof next.stage.teacherPubKey === 'object') {
+      const nextJson = JSON.stringify(next.stage.teacherPubKey);
+      if (nextJson !== trustedKeyJson) {
+        trustedKeyJson = nextJson;
+        trustedPubKey = next.stage.teacherPubKey;
+        lastVerifiedSeq = 0;
+      }
+    }
+    if (latestSession && next.stage.updatedAt < lastStageUpdatedAt) {
+      latestSession = { ...next, stage: latestSession.stage };
+    } else {
+      lastStageUpdatedAt = Math.max(lastStageUpdatedAt, next.stage.updatedAt);
+      latestSession = next;
+    }
+    onChange(latestSession);
+  };
+
+  void initialFetch(emitDbSession);
+
+  const dbChannel = sb
+    .channel(`${prefix}-session-${pin}-${Math.random().toString(36).slice(2, 8)}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'sessions', filter: `pin=eq.${pin}` },
+      (payload) => {
+        if (!active) return;
+        if (payload.eventType === 'DELETE') {
+          emitDbSession(null);
+        } else if (payload.new) {
+          emitDbSession(mapSessionRow(payload.new as SupabaseSessionRow));
+        }
+      },
+    )
+    .subscribe();
+
+  const liveChannel = sb
+    .channel(`live-stage-${pin}`, {
+      config: { broadcast: { self: false, ack: false } },
+    })
+    .on('broadcast', { event: 'stage_live' }, (msg) => {
+      void (async () => {
+        if (!active || !latestSession || !trustedPubKey) return;
+        const verified = await verifySignedBroadcast<{ stage?: unknown }>(
+          msg?.payload,
+          trustedPubKey,
+          lastVerifiedSeq,
+        );
+        if (!active || !latestSession || !verified) return;
+        const incoming = verified.data?.stage;
+        if (!isValidBroadcastStage(incoming)) return;
+        if (incoming.updatedAt < lastStageUpdatedAt) return;
+        lastVerifiedSeq = verified.seq;
+        lastStageUpdatedAt = incoming.updatedAt;
+        latestSession = { ...latestSession, stage: incoming };
+        onChange(latestSession);
+      })();
+    })
+    .on('broadcast', { event: 'session_meta' }, (msg) => {
+      void (async () => {
+        if (!active || !latestSession || !trustedPubKey) return;
+        const verified = await verifySignedBroadcast<{
+          isLocked?: boolean;
+          status?: 'active' | 'ended';
+          stage?: unknown;
+        }>(msg?.payload, trustedPubKey, lastVerifiedSeq);
+        if (!active || !latestSession || !verified) return;
+        const meta = verified.data;
+        if (!meta) return;
+        lastVerifiedSeq = verified.seq;
+        let nextStage = latestSession.stage;
+        if (meta.stage !== undefined) {
+          if (!isValidBroadcastStage(meta.stage)) return;
+          if (meta.stage.updatedAt >= lastStageUpdatedAt) {
+            lastStageUpdatedAt = meta.stage.updatedAt;
+            nextStage = meta.stage;
+          }
+        }
+        latestSession = {
+          ...latestSession,
+          ...(typeof meta.isLocked === 'boolean' ? { isLocked: meta.isLocked } : {}),
+          ...(meta.status === 'active' || meta.status === 'ended' ? { status: meta.status } : {}),
+          stage: nextStage,
+        };
+        onChange(latestSession);
+      })();
+    })
+    .subscribe();
+
+  return () => {
+    active = false;
+    void sb.removeChannel(dbChannel);
+    void sb.removeChannel(liveChannel);
+  };
+}
+
 export function createSupabaseControllerSync(): ControllerSyncClient {
+  const signerPromise: Promise<BroadcastSigner | null> = createBroadcastSigner();
+  let resolvedSigner: BroadcastSigner | null = null;
+  void signerPromise.then((s) => {
+    resolvedSigner = s;
+  });
+
+  const broadcastChannels = new Map<
+    string,
+    { channel: RealtimeChannelLike; joined: boolean }
+  >();
+  const pendingStageWrites = new Map<
+    string,
+    {
+      timer: number | null;
+      latestStage: StageState | null;
+      lastCommittedStage: StageState | null;
+      inFlight: boolean;
+    }
+  >();
+
+  const getWriteEntry = (pin: string) => {
+    let q = pendingStageWrites.get(pin);
+    if (!q) {
+      q = { timer: null, latestStage: null, lastCommittedStage: null, inFlight: false };
+      pendingStageWrites.set(pin, q);
+    }
+    return q;
+  };
+
+  const withPubKey = async (stage: StageState): Promise<StageState> => {
+    const signer = resolvedSigner ?? (await signerPromise);
+    return signer ? { ...stage, teacherPubKey: signer.publicJwk } : stage;
+  };
+
+  const getBroadcastChannel = (sb: ReturnType<typeof requireClient>, pin: string) => {
+    const existing = broadcastChannels.get(pin);
+    if (existing) return existing;
+    const entry = {
+      channel: sb.channel(`live-stage-${pin}`, {
+        config: { broadcast: { self: false, ack: false } },
+      }),
+      joined: false,
+    };
+    entry.channel.subscribe((status) => {
+      entry.joined = status === 'SUBSCRIBED';
+    });
+    broadcastChannels.set(pin, entry);
+    return entry;
+  };
+
+  const emitSignedBroadcast = async (
+    sb: ReturnType<typeof requireClient>,
+    pin: string,
+    event: 'stage_live' | 'session_meta',
+    payload: Record<string, unknown>,
+  ) => {
+    const entry = getBroadcastChannel(sb, pin);
+    const signer = resolvedSigner ?? (await signerPromise);
+    if (!entry.joined || !signer) return;
+    const signed = await signer.sign(payload);
+    if (!signed) return;
+    void entry.channel.send({ type: 'broadcast', event, payload: signed });
+  };
+
+  const flushStageDb = async (sb: ReturnType<typeof requireClient>, pin: string) => {
+    const q = pendingStageWrites.get(pin);
+    if (!q || q.inFlight || !q.latestStage) return;
+    const toWrite = await withPubKey(q.latestStage);
+    q.latestStage = null;
+    q.inFlight = true;
+    try {
+      await ensureSupabaseAnonymousAuth();
+      await sb.from('sessions').update({ stage: toWrite }).eq('pin', pin);
+      q.lastCommittedStage = toWrite;
+    } finally {
+      q.inFlight = false;
+      if (q.latestStage) {
+        void flushStageDb(sb, pin);
+      }
+    }
+  };
+
   return {
     mode: 'supabase',
 
@@ -170,7 +383,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
 
       const now = Date.now();
       const expiresAtMs = now + (input.durationHours ?? 4) * 60 * 60 * 1000;
-      const stage = defaultStageState(now);
+      const stage = await withPubKey(defaultStageState(now));
 
       const { data: inserted, error } = await sb
         .from('sessions')
@@ -226,30 +439,52 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     },
 
     async updateStage(pin: string, stage: StageState): Promise<void> {
-      await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
-      const { error } = await sb
-        .from('sessions')
-        .update({ stage: sanitizeStageForPublic(stage) })
-        .eq('pin', pin);
-      if (error) throw new Error('ไม่สามารถอัปเดตหน้าจอ Stage ได้');
+      const sanitized = await withPubKey(sanitizeStageForPublic(stage));
+      // 1. Signed WebSocket Broadcast (~20-50ms livestream feel to Stage)
+      void emitSignedBroadcast(sb, pin, 'stage_live', { stage: sanitized });
+
+      // 2. Trailing debounced PostgreSQL persistence for durability
+      const q = getWriteEntry(pin);
+      q.latestStage = sanitized;
+      if (q.timer !== null) {
+        window.clearTimeout(q.timer);
+      }
+      q.timer = window.setTimeout(() => {
+        q.timer = null;
+        void flushStageDb(sb, pin);
+      }, 220);
     },
 
     async setBlackout(pin: string, isBlackout: boolean, blackoutMessage?: string): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
-      const { data, error: readErr } = await sb
-        .from('sessions')
-        .select('stage')
-        .eq('pin', pin)
-        .maybeSingle<{ stage: StageState }>();
-      if (readErr || !data) throw new Error('ไม่พบข้อมูลห้องเรียน');
-      const nextStage: StageState = {
-        ...data.stage,
-        isBlackout,
-        blackoutMessage: blackoutMessage ?? data.stage.blackoutMessage ?? 'วางปากกา มองครู',
-        updatedAt: Date.now(),
-      };
+      const q = getWriteEntry(pin);
+      if (q.timer !== null) {
+        window.clearTimeout(q.timer);
+        q.timer = null;
+      }
+      let baseStage = q.latestStage ?? q.lastCommittedStage;
+      if (!baseStage) {
+        const { data, error: readErr } = await sb
+          .from('sessions')
+          .select('stage')
+          .eq('pin', pin)
+          .maybeSingle<{ stage: StageState }>();
+        if (readErr || !data) throw new Error('ไม่พบข้อมูลห้องเรียน');
+        baseStage = data.stage;
+      }
+      const nextStage = await withPubKey(
+        sanitizeStageForPublic({
+          ...baseStage,
+          isBlackout,
+          blackoutMessage: blackoutMessage ?? baseStage.blackoutMessage ?? 'วางปากกา มองครู',
+          updatedAt: Date.now(),
+        }),
+      );
+      q.latestStage = null;
+      q.lastCommittedStage = nextStage;
+      void emitSignedBroadcast(sb, pin, 'session_meta', { stage: nextStage });
       const { error } = await sb.from('sessions').update({ stage: nextStage }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถสลับสถานะ Blackout ได้');
     },
@@ -257,13 +492,22 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async setReveal(pin: string, isRevealed: boolean, revealedAnswerPreview?: string): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
-      const { data, error: readErr } = await sb
-        .from('sessions')
-        .select('stage')
-        .eq('pin', pin)
-        .maybeSingle<{ stage: StageState }>();
-      if (readErr || !data) throw new Error('ไม่พบข้อมูลห้องเรียน');
-      let nextPayload = data.stage.payload;
+      const q = getWriteEntry(pin);
+      if (q.timer !== null) {
+        window.clearTimeout(q.timer);
+        q.timer = null;
+      }
+      let baseStage = q.latestStage ?? q.lastCommittedStage;
+      if (!baseStage) {
+        const { data, error: readErr } = await sb
+          .from('sessions')
+          .select('stage')
+          .eq('pin', pin)
+          .maybeSingle<{ stage: StageState }>();
+        if (readErr || !data) throw new Error('ไม่พบข้อมูลห้องเรียน');
+        baseStage = data.stage;
+      }
+      let nextPayload = baseStage.payload;
       if (nextPayload.kind === 'prompt') {
         nextPayload = {
           kind: 'prompt',
@@ -274,12 +518,17 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
           },
         };
       }
-      const nextStage: StageState = {
-        ...data.stage,
-        isRevealed,
-        payload: nextPayload,
-        updatedAt: Date.now(),
-      };
+      const nextStage = await withPubKey(
+        sanitizeStageForPublic({
+          ...baseStage,
+          isRevealed,
+          payload: nextPayload,
+          updatedAt: Date.now(),
+        }),
+      );
+      q.latestStage = null;
+      q.lastCommittedStage = nextStage;
+      void emitSignedBroadcast(sb, pin, 'session_meta', { stage: nextStage });
       const { error } = await sb.from('sessions').update({ stage: nextStage }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถสลับสถานะเฉลยได้');
     },
@@ -287,6 +536,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async setLocked(pin: string, isLocked: boolean): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
+      void emitSignedBroadcast(sb, pin, 'session_meta', { isLocked });
       const { error } = await sb.from('sessions').update({ is_locked: isLocked }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถล็อก/ปลดล็อกคำตอบได้');
     },
@@ -294,6 +544,18 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async endSession(pin: string): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
+      const q = pendingStageWrites.get(pin);
+      if (q?.timer !== null && q?.timer !== undefined) {
+        window.clearTimeout(q.timer);
+      }
+      pendingStageWrites.delete(pin);
+
+      await emitSignedBroadcast(sb, pin, 'session_meta', { status: 'ended' });
+      const chEntry = broadcastChannels.get(pin);
+      if (chEntry) {
+        void sb.removeChannel(chEntry.channel);
+        broadcastChannels.delete(pin);
+      }
       const { error } = await sb.from('sessions').update({ status: 'ended' }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถปิดห้องเรียนได้');
     },
@@ -649,59 +911,40 @@ export function createSupabaseStageSync(): StageSyncClient {
 
     subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn {
       const sb = requireClient();
-      let active = true;
-      const channelName = `stage-session-${pin}-${Math.random().toString(36).slice(2, 8)}`;
-
-      const boot = async () => {
-        try {
-          const uid = await ensureSupabaseAnonymousAuth();
-          // Register Stage presence first so RLS allows realtime & direct select for this PIN
-          const { error: presErr } = await sb.from('session_presence').upsert(
-            {
-              pin,
-              device_id: uid,
-              role: 'stage',
-              last_seen: new Date().toISOString(),
-            },
-            { onConflict: 'pin,device_id' },
-          );
-          if (presErr) {
-            if (active) onChange(null);
-            return;
-          }
-          const { data, error: rpcErr } = await sb.rpc('lookup_session_by_pin', { p_pin: pin });
-          if (rpcErr) {
-            if (active) onChange(null);
-            return;
-          }
-          const row = Array.isArray(data) ? (data[0] as SupabaseSessionRow | undefined) : undefined;
-          if (active) onChange(row ? mapSessionRow(row) : null);
-        } catch {
-          if (active) onChange(null);
-        }
-      };
-
-      void boot();
-      const channel = sb
-        .channel(channelName)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'sessions', filter: `pin=eq.${pin}` },
-          (payload) => {
-            if (!active) return;
-            if (payload.eventType === 'DELETE') {
-              onChange(null);
-            } else if (payload.new) {
-              onChange(mapSessionRow(payload.new as SupabaseSessionRow));
+      return attachSessionBroadcastAndDb(
+        sb,
+        'stage',
+        pin,
+        async (emit) => {
+          try {
+            const uid = await ensureSupabaseAnonymousAuth();
+            // Register Stage presence first so RLS allows realtime & direct select for this PIN
+            const { error: presErr } = await sb.from('session_presence').upsert(
+              {
+                pin,
+                device_id: uid,
+                role: 'stage',
+                last_seen: new Date().toISOString(),
+              },
+              { onConflict: 'pin,device_id' },
+            );
+            if (presErr) {
+              emit(null);
+              return;
             }
-          },
-        )
-        .subscribe();
-
-      return () => {
-        active = false;
-        void sb.removeChannel(channel);
-      };
+            const { data, error: rpcErr } = await sb.rpc('lookup_session_by_pin', { p_pin: pin });
+            if (rpcErr) {
+              emit(null);
+              return;
+            }
+            const row = Array.isArray(data) ? (data[0] as SupabaseSessionRow | undefined) : undefined;
+            emit(row ? mapSessionRow(row) : null);
+          } catch {
+            emit(null);
+          }
+        },
+        onChange,
+      );
     },
 
     subscribeAttendanceSummary(
@@ -790,52 +1033,33 @@ export function createSupabaseStudentSync(): StudentSyncClient {
 
     subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn {
       const sb = requireClient();
-      let active = true;
-      const channelName = `student-session-${pin}-${Math.random().toString(36).slice(2, 8)}`;
-
-      const refresh = async () => {
-        try {
-          const uid = await ensureSupabaseAnonymousAuth();
-          const { error: presErr } = await sb.from('session_presence').upsert(
-            {
-              pin,
-              device_id: uid,
-              role: 'student',
-              last_seen: new Date().toISOString(),
-            },
-            { onConflict: 'pin,device_id' },
-          );
-          if (presErr) return;
-          const { data, error: rpcErr } = await sb.rpc('lookup_session_by_pin', { p_pin: pin });
-          if (rpcErr) return;
-          const row = Array.isArray(data) ? (data[0] as SupabaseSessionRow | undefined) : undefined;
-          if (active) onChange(row ? mapSessionRow(row) : null);
-        } catch {
-          // Handled safely via reconnect heartbeat
-        }
-      };
-
-      void refresh();
-      const channel = sb
-        .channel(channelName)
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'sessions', filter: `pin=eq.${pin}` },
-          (payload) => {
-            if (!active) return;
-            if (payload.eventType === 'DELETE') {
-              onChange(null);
-            } else if (payload.new) {
-              onChange(mapSessionRow(payload.new as SupabaseSessionRow));
-            }
-          },
-        )
-        .subscribe();
-
-      return () => {
-        active = false;
-        void sb.removeChannel(channel);
-      };
+      return attachSessionBroadcastAndDb(
+        sb,
+        'student',
+        pin,
+        async (emit) => {
+          try {
+            const uid = await ensureSupabaseAnonymousAuth();
+            const { error: presErr } = await sb.from('session_presence').upsert(
+              {
+                pin,
+                device_id: uid,
+                role: 'student',
+                last_seen: new Date().toISOString(),
+              },
+              { onConflict: 'pin,device_id' },
+            );
+            if (presErr) return;
+            const { data, error: rpcErr } = await sb.rpc('lookup_session_by_pin', { p_pin: pin });
+            if (rpcErr) return;
+            const row = Array.isArray(data) ? (data[0] as SupabaseSessionRow | undefined) : undefined;
+            emit(row ? mapSessionRow(row) : null);
+          } catch {
+            // Handled safely via reconnect heartbeat
+          }
+        },
+        onChange,
+      );
     },
 
     async submitTrafficLight(
