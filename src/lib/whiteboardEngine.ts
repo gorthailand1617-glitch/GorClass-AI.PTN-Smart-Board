@@ -33,6 +33,17 @@ export function appendPointIfFarEnough(
   return [...points, next];
 }
 
+export function upsertStroke(
+  strokes: WhiteboardStroke[],
+  next: WhiteboardStroke,
+): WhiteboardStroke[] {
+  const idx = strokes.findIndex((s) => s.id === next.id);
+  if (idx === -1) return [...strokes, next];
+  const copy = strokes.slice();
+  copy[idx] = next;
+  return copy;
+}
+
 function drawBackgroundTemplate(
   ctx: CanvasRenderingContext2D,
   width: number,

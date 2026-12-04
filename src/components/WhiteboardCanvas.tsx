@@ -5,6 +5,7 @@ import {
   appendPointIfFarEnough,
   normalizePoint,
   renderWhiteboardCanvas,
+  upsertStroke,
 } from '../lib/whiteboardEngine';
 import type { WhiteboardBackground, WhiteboardStroke, WhiteboardTool } from '../types';
 
@@ -72,7 +73,7 @@ export function WhiteboardCanvas({
 
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const combined = draftRef.current ? [...strokes, draftRef.current] : strokes;
+    const combined = draftRef.current ? upsertStroke(strokes, draftRef.current) : strokes;
     renderWhiteboardCanvas(ctx, width, height, combined, background, overlayMode || Boolean(safeBgImg));
     ctx.restore();
   }, [strokes, background, overlayMode, safeBgImg]);
@@ -124,7 +125,7 @@ export function WhiteboardCanvas({
     const now = Date.now();
     if (now - lastLiveSyncRef.current >= 220) {
       lastLiveSyncRef.current = now;
-      onStrokesChange?.([...strokes, updated]);
+      onStrokesChange?.(upsertStroke(strokes, updated));
     }
   };
 
@@ -138,7 +139,7 @@ export function WhiteboardCanvas({
     draftRef.current = null;
     setDraftStroke(null);
     if (finished && finished.points.length > 0) {
-      onStrokesChange?.([...strokes, finished]);
+      onStrokesChange?.(upsertStroke(strokes, finished));
     }
   };
 

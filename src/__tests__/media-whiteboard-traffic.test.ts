@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isSafeImageDataUrl, parseMediaUrl } from '../lib/mediaParser';
 import { detectTrafficVoteChanges, groupTrafficVoters } from '../lib/trafficLightDiff';
-import { appendPointIfFarEnough, normalizePoint } from '../lib/whiteboardEngine';
+import { appendPointIfFarEnough, normalizePoint, upsertStroke } from '../lib/whiteboardEngine';
 import {
   clearLocalSyncMemoryForTests,
   createLocalControllerSync,
@@ -70,6 +70,41 @@ describe('whiteboardEngine', () => {
     expect(pts).toHaveLength(1);
     pts = appendPointIfFarEnough(pts, [0.2, 0.2]);
     expect(pts).toHaveLength(2);
+  });
+
+  it('replaces active shape stroke by id during live mouse drag instead of stacking duplicates', () => {
+    let list = upsertStroke([], {
+      id: 'shape-1',
+      tool: 'rect',
+      color: '#22d3ee',
+      width: 4,
+      points: [
+        [0.1, 0.1],
+        [0.2, 0.2],
+      ],
+    });
+    list = upsertStroke(list, {
+      id: 'shape-1',
+      tool: 'rect',
+      color: '#22d3ee',
+      width: 4,
+      points: [
+        [0.1, 0.1],
+        [0.4, 0.5],
+      ],
+    });
+    list = upsertStroke(list, {
+      id: 'shape-1',
+      tool: 'rect',
+      color: '#22d3ee',
+      width: 4,
+      points: [
+        [0.1, 0.1],
+        [0.7, 0.8],
+      ],
+    });
+    expect(list).toHaveLength(1);
+    expect(list[0].points[1]).toEqual([0.7, 0.8]);
   });
 });
 

@@ -5,6 +5,7 @@ import {
   appendPointIfFarEnough,
   normalizePoint,
   renderWhiteboardCanvas,
+  upsertStroke,
 } from '../lib/whiteboardEngine';
 import type {
   ApprovedCommentItem,
@@ -196,7 +197,9 @@ export function SmartBoardCanvas({
     if (inkCtx) {
       inkCtx.save();
       inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const combined = draftRef.current ? [...page.strokes, draftRef.current] : page.strokes;
+      const combined = draftRef.current
+        ? upsertStroke(page.strokes, draftRef.current)
+        : page.strokes;
       renderWhiteboardCanvas(inkCtx, width, height, combined, page.background, true);
       inkCtx.restore();
     }
@@ -287,7 +290,7 @@ export function SmartBoardCanvas({
     const now = Date.now();
     if (now - lastLiveSyncRef.current >= 45) {
       lastLiveSyncRef.current = now;
-      onStrokesChange?.([...page.strokes, updated]);
+      onStrokesChange?.(upsertStroke(page.strokes, updated));
     }
   };
 
@@ -307,7 +310,7 @@ export function SmartBoardCanvas({
     draftRef.current = null;
     setDraftStroke(null);
     if (finished && finished.points.length > 0) {
-      onStrokesChange?.([...page.strokes, finished]);
+      onStrokesChange?.(upsertStroke(page.strokes, finished));
     }
   };
 
