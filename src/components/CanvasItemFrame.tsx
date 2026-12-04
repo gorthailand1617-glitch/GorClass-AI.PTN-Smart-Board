@@ -11,6 +11,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  Plus,
   Trash2,
   Unlock,
   ZoomIn,
@@ -29,6 +30,7 @@ interface CanvasItemFrameProps {
   onChangeGeometry: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
   onChangeViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onSelect?: (id: string) => void;
+  onDuplicate?: (id: string) => void;
   onBringToFront: (id: string) => void;
   onToggleLock: (id: string) => void;
   onDelete: (id: string) => void;
@@ -53,6 +55,7 @@ export function CanvasItemFrame({
   onChangeGeometry,
   onChangeViewport,
   onSelect,
+  onDuplicate,
   onBringToFront,
   onToggleLock,
   onDelete,
@@ -308,6 +311,17 @@ export function CanvasItemFrame({
                   <ZoomIn className="h-3 w-3" />
                 </button>
               </div>
+            )}
+            {onDuplicate && item.type === 'text' && (
+              <button
+                type="button"
+                onClick={() => onDuplicate(item.id)}
+                title="คัดลอกกล่องข้อความเพิ่ม (+)"
+                aria-label="คัดลอกกล่องข้อความเพิ่ม"
+                className="rounded bg-cyan-500/20 p-1 text-cyan-200 hover:bg-cyan-500/35 hover:text-white"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
             )}
             <button
               type="button"

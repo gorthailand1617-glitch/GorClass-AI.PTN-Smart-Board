@@ -60,6 +60,7 @@ interface SmartBoardCanvasProps {
   autoFocusTextItemId?: string | null;
   onSelectItem?: (id: string | null) => void;
   onPlaceText?: (nx: number, ny: number) => void;
+  onDuplicateItem?: (id: string) => void;
   onStrokesChange?: (next: WhiteboardStroke[]) => void;
   onLaserChange?: (laser: LaserPointerState) => void;
   onShadeChange?: (shade: ScreenShadeState) => void;
@@ -99,6 +100,7 @@ export function SmartBoardCanvas({
   autoFocusTextItemId,
   onSelectItem,
   onPlaceText,
+  onDuplicateItem,
   onStrokesChange,
   onLaserChange,
   onShadeChange,
@@ -416,6 +418,7 @@ export function SmartBoardCanvas({
                 onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
                 onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
                 onSelect={(id) => onSelectItem?.(id)}
+                onDuplicate={isTextItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
                 onBringToFront={(id) => onBringItemToFront?.(id)}
                 onToggleLock={(id) => onToggleItemLock?.(id)}
                 onDelete={(id) => onDeleteItem?.(id)}

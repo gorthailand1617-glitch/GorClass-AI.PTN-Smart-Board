@@ -32,6 +32,7 @@ import {
   MonitorOff,
   MousePointer2,
   Pen,
+  Plus,
   QrCode,
   Radio,
   RefreshCw,
@@ -722,6 +723,35 @@ export function ControllerPage() {
     updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มข้อความบนกระดาน');
     setSelectedItemId(item.id);
     setAutoFocusTextItemId(item.id);
+    setInteractionMode('select');
+  };
+
+  const handleDuplicateTextItem = (id: string) => {
+    const currPage =
+      boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
+    const src = currPage.items.find((it) => it.id === id && it.data.kind === 'text');
+    if (!src || src.data.kind !== 'text') return;
+
+    const nextX =
+      src.x + 0.03 + src.w <= 0.99 ? src.x + 0.03 : Math.max(0.02, src.x - 0.03);
+    const nextY =
+      src.y + 0.05 + src.h <= 0.98 ? src.y + 0.05 : Math.max(0.04, src.y - 0.05);
+    const maxZ = currPage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const cloned = createCanvasItem('text', {
+      x: nextX,
+      y: nextY,
+      w: src.w,
+      h: src.h,
+      zIndex: maxZ + 1,
+      locked: false,
+      data: {
+        kind: 'text',
+        data: { ...src.data.data },
+      },
+    });
+    updateActivePage((p) => ({ ...p, items: [...p.items, cloned] }), 'คัดลอกกล่องข้อความ');
+    setSelectedItemId(cloned.id);
+    setAutoFocusTextItemId(cloned.id);
     setInteractionMode('select');
   };
 
@@ -1710,6 +1740,7 @@ export function ControllerPage() {
                   }
                 }}
                 onPlaceText={handlePlaceText}
+                onDuplicateItem={handleDuplicateTextItem}
                 onStrokesChange={(nextStrokes: WhiteboardStroke[]) =>
                   updateActivePage((p) => ({ ...p, strokes: nextStrokes }))
                 }
@@ -1963,16 +1994,29 @@ export function ControllerPage() {
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedItemId(null);
-                      setAutoFocusTextItemId(null);
-                    }}
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800"
-                  >
-                    เสร็จสิ้น
-                  </button>
+                  <>
+                    {selectedTextItem && (
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateTextItem(selectedTextItem.id)}
+                        title="คัดลอกกล่องข้อความเพิ่ม (+)"
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        คัดลอก
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedItemId(null);
+                        setAutoFocusTextItemId(null);
+                      }}
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800"
+                    >
+                      เสร็จสิ้น
+                    </button>
+                  </>
                 )}
               </div>
             </div>
