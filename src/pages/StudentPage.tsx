@@ -327,7 +327,7 @@ export function StudentPage() {
         <section className="rounded-3xl border border-slate-800 bg-slate-900/75 p-5 shadow-xl">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-lg font-bold text-white">
-              สัญญาณไฟความเข้าใจ (ไม่ระบุตัวตน)
+              สัญญาณไฟความเข้าใจ
             </h2>
             {selectedVote && (
               <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300">
@@ -336,7 +336,7 @@ export function StudentPage() {
             )}
           </div>
           <p className="mt-1 text-xs text-slate-400">
-            กดบอกครูได้ตลอดเวลาว่าตอนนี้เข้าใจเนื้อหาแค่ไหน เพื่อนในห้องจะไม่เห็นชื่อของคุณ
+            กดบอกครูได้ตลอดเวลาว่าตอนนี้เข้าใจเนื้อหาแค่ไหน เพื่อนในห้องและจอใหญ่จะไม่เห็นชื่อของคุณ (เห็นเฉพาะคุณครู)
           </p>
 
           <div className="mt-4 grid gap-3">
@@ -473,6 +473,20 @@ export function StudentPage() {
                   รอคุณครูเปิดเฉลย
                 </div>
               )}
+            </div>
+          )}
+
+          {session?.stage.payload.kind === 'media' && (
+            <div className="mt-3 rounded-2xl border border-slate-800 bg-slate-950 p-4 text-sm text-slate-300">
+              คุณครูกำลังฉายสื่อบนจอใหญ่:{' '}
+              <strong className="text-cyan-300">{session.stage.payload.data.title}</strong>
+            </div>
+          )}
+
+          {session?.stage.payload.kind === 'whiteboard' && (
+            <div className="mt-3 rounded-2xl border border-slate-800 bg-slate-950 p-4 text-sm text-slate-300">
+              คุณครูกำลังเขียนอธิบายบน <strong className="text-cyan-300">กระดานเขียนสด</strong>{' '}
+              ดูที่จอใหญ่หน้าห้องได้เลย
             </div>
           )}
         </section>

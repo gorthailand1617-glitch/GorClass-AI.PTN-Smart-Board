@@ -100,18 +100,24 @@ function computeTrafficStats(trafficMap, resetNonce) {
   let green = 0;
   let yellow = 0;
   let red = 0;
+  const voters = [];
   for (const doc of trafficMap.values()) {
     if ((doc.resetNonce ?? 0) !== resetNonce) continue;
-    if (doc.answer === 'green') green += 1;
-    else if (doc.answer === 'yellow') yellow += 1;
-    else if (doc.answer === 'red') red += 1;
+    if (doc.answer === 'green' || doc.answer === 'yellow' || doc.answer === 'red') {
+      if (doc.answer === 'green') green += 1;
+      else if (doc.answer === 'yellow') yellow += 1;
+      else red += 1;
+      voters.push({ sid: doc.sid, vote: doc.answer, ts: doc.ts });
+    }
   }
+  voters.sort((a, b) => b.ts - a.ts);
   return {
     green,
     yellow,
     red,
     total: green + yellow + red,
     resetNonce,
+    voters,
   };
 }
 
@@ -275,7 +281,7 @@ export function createLanServer(options = {}) {
     stream.pipe(res);
   });
 
-  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
 
   wss.on('connection', (ws) => {
     const clientState = { ws, subs: new Map() };

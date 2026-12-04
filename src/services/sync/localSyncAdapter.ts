@@ -8,6 +8,7 @@ import type {
   StageState,
   TrafficLightStats,
   TrafficLightVote,
+  TrafficLightVoter,
 } from '../../types';
 import type {
   ControllerSyncClient,
@@ -201,18 +202,24 @@ function computeTrafficStats(
   let green = 0;
   let yellow = 0;
   let red = 0;
+  const voters: TrafficLightVoter[] = [];
   for (const doc of Object.values(records)) {
     if ((doc.resetNonce ?? 0) !== resetNonce) continue;
-    if (doc.answer === 'green') green += 1;
-    else if (doc.answer === 'yellow') yellow += 1;
-    else if (doc.answer === 'red') red += 1;
+    if (doc.answer === 'green' || doc.answer === 'yellow' || doc.answer === 'red') {
+      if (doc.answer === 'green') green += 1;
+      else if (doc.answer === 'yellow') yellow += 1;
+      else red += 1;
+      voters.push({ sid: doc.sid, vote: doc.answer, ts: doc.ts });
+    }
   }
+  voters.sort((a, b) => b.ts - a.ts);
   return {
     green,
     yellow,
     red,
     total: green + yellow + red,
     resetNonce,
+    voters,
   };
 }
 

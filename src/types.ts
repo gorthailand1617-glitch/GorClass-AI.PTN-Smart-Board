@@ -7,9 +7,22 @@ export type DeviceRole = 'teacher' | 'stage' | 'student';
 
 export type SessionStatus = 'active' | 'ended';
 
-export type StageWidgetType = 'welcome' | 'timer' | 'picker' | 'sound' | 'prompt';
+export type StageWidgetType =
+  | 'welcome'
+  | 'timer'
+  | 'picker'
+  | 'sound'
+  | 'prompt'
+  | 'media'
+  | 'whiteboard';
 
 export type TrafficLightVote = 'green' | 'yellow' | 'red';
+
+export interface TrafficLightVoter {
+  sid: string;
+  vote: TrafficLightVote;
+  ts: number;
+}
 
 export type SoundSensitivity = 'quiet' | 'normal' | 'lively';
 
@@ -92,12 +105,53 @@ export interface WelcomePayload {
   subtitle: string;
 }
 
+export type WhiteboardTool = 'pen' | 'highlighter' | 'eraser';
+
+export type WhiteboardBackground = 'dark' | 'light' | 'grid';
+
+export interface WhiteboardStroke {
+  id: string;
+  tool: WhiteboardTool;
+  color: string;
+  width: number;
+  points: Array<[number, number]>;
+}
+
+export interface WhiteboardPayload {
+  background: WhiteboardBackground;
+  strokes: WhiteboardStroke[];
+  backgroundImage?: string;
+  caption?: string;
+  clearNonce: number;
+}
+
+export type MediaType = 'image' | 'pdf_slide' | 'youtube' | 'embed';
+
+export interface YouTubeCommand {
+  action: 'play' | 'pause' | 'seek';
+  seconds?: number;
+  nonce: number;
+}
+
+export interface MediaPayload {
+  mediaType: MediaType;
+  title: string;
+  url: string;
+  videoId?: string;
+  slideIndex?: number;
+  slideCount?: number;
+  ytCommand?: YouTubeCommand;
+  annotations: WhiteboardStroke[];
+}
+
 export type StagePayload =
   | { kind: 'welcome'; data: WelcomePayload }
   | { kind: 'timer'; data: TimerPayload }
   | { kind: 'picker'; data: NamePickerPayload }
   | { kind: 'sound'; data: SoundMeterPayload }
-  | { kind: 'prompt'; data: PromptPayload };
+  | { kind: 'prompt'; data: PromptPayload }
+  | { kind: 'media'; data: MediaPayload }
+  | { kind: 'whiteboard'; data: WhiteboardPayload };
 
 /**
  * StageState lives inside `sessions/{pin}.stage` (and mirrored for Stage Read-Only listeners).
@@ -131,6 +185,7 @@ export interface TrafficLightStats {
   red: number;
   total: number;
   resetNonce: number;
+  voters?: TrafficLightVoter[];
 }
 
 export interface HandQueueItem {

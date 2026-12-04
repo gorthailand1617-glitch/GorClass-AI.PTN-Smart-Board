@@ -19,6 +19,7 @@ import type {
   SessionDoc,
   StageState,
   TrafficLightVote,
+  TrafficLightVoter,
 } from '../../types';
 import type {
   ControllerSyncClient,
@@ -314,14 +315,23 @@ export function createFirestoreControllerSync(): ControllerSyncClient {
           let green = 0;
           let yellow = 0;
           let red = 0;
+          const voters: TrafficLightVoter[] = [];
           snap.docs.forEach((d) => {
             const raw = d.data();
             if ((raw.resetNonce ?? 0) !== resetNonce) return;
-            if (raw.answer === 'green') green += 1;
-            else if (raw.answer === 'yellow') yellow += 1;
-            else if (raw.answer === 'red') red += 1;
+            if (raw.answer === 'green' || raw.answer === 'yellow' || raw.answer === 'red') {
+              if (raw.answer === 'green') green += 1;
+              else if (raw.answer === 'yellow') yellow += 1;
+              else red += 1;
+              voters.push({
+                sid: String(raw.sid ?? d.id),
+                vote: raw.answer,
+                ts: toMillis(raw.ts),
+              });
+            }
           });
-          onChange({ green, yellow, red, total: green + yellow + red, resetNonce });
+          voters.sort((a, b) => b.ts - a.ts);
+          onChange({ green, yellow, red, total: green + yellow + red, resetNonce, voters });
         });
       });
       return () => {

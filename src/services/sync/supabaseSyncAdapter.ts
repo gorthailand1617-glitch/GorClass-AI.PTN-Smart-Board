@@ -8,6 +8,7 @@ import type {
   StageState,
   TrafficLightStats,
   TrafficLightVote,
+  TrafficLightVoter,
 } from '../../types';
 import type {
   ControllerSyncClient,
@@ -494,13 +495,18 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
           let green = 0;
           let yellow = 0;
           let red = 0;
+          const voters: TrafficLightVoter[] = [];
           (data as SupabaseResponseRow[]).forEach((row) => {
             if ((row.reset_nonce ?? 0) !== resetNonce) return;
-            if (row.answer === 'green') green += 1;
-            else if (row.answer === 'yellow') yellow += 1;
-            else if (row.answer === 'red') red += 1;
+            if (row.answer === 'green' || row.answer === 'yellow' || row.answer === 'red') {
+              if (row.answer === 'green') green += 1;
+              else if (row.answer === 'yellow') yellow += 1;
+              else red += 1;
+              voters.push({ sid: row.sid, vote: row.answer, ts: toMs(row.ts) });
+            }
           });
-          onChange({ green, yellow, red, total: green + yellow + red, resetNonce });
+          voters.sort((a, b) => b.ts - a.ts);
+          onChange({ green, yellow, red, total: green + yellow + red, resetNonce, voters });
         } catch {
           // Ignore transient auth/network errors
         }

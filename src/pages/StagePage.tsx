@@ -21,6 +21,8 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { StageMediaView } from '../components/StageMediaView';
+import { WhiteboardCanvas } from '../components/WhiteboardCanvas';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import { loadTeacherRoster, pickNextStudent } from '../lib/namePicker';
@@ -706,6 +708,26 @@ export function StagePage() {
                 <span className="text-base font-semibold">รอคุณครูกดเปิดเฉลย...</span>
               </div>
             )}
+          </div>
+        )}
+
+        {stage.payload.kind === 'media' &&
+          (stage.payload.data.url ? (
+            <StageMediaView media={stage.payload.data} />
+          ) : (
+            <div className="rounded-3xl border border-dashed border-slate-800 bg-slate-950/70 p-12 text-center text-lg font-semibold text-slate-400">
+              คุณครูกำลังเลือกสื่อ / สไลด์ขึ้นจอทีวี...
+            </div>
+          ))}
+
+        {stage.payload.kind === 'whiteboard' && (
+          <div className="w-full max-w-6xl">
+            <WhiteboardCanvas
+              strokes={stage.payload.data.strokes}
+              background={stage.payload.data.background}
+              interactive={false}
+              className="w-full"
+            />
           </div>
         )}
       </main>

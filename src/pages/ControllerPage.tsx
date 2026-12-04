@@ -12,8 +12,10 @@ import {
   Monitor,
   MonitorOff,
   Pause,
+  PenTool,
   Play,
   Plus,
+  Presentation,
   Printer,
   QrCode,
   RefreshCw,
@@ -32,7 +34,10 @@ import {
 } from 'lucide-react';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { MediaPresenterPanel } from '../components/MediaPresenterPanel';
 import { PrintablePinCard } from '../components/PrintablePinCard';
+import { TrafficLightPrivatePanel } from '../components/TrafficLightPrivatePanel';
+import { WhiteboardCanvas } from '../components/WhiteboardCanvas';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { downloadAttendanceCsv } from '../lib/csvExport';
 import {
@@ -57,6 +62,7 @@ import { buildStudentJoinUrl, createControllerSync } from '../services/sync';
 import type {
   AttendanceDoc,
   ControllerUndoSnapshot,
+  MediaPayload,
   NamePickerPayload,
   PickedStudentRef,
   PresenceDoc,
@@ -69,6 +75,9 @@ import type {
   TimerPayload,
   TimerPhase,
   TrafficLightStats,
+  WhiteboardBackground,
+  WhiteboardPayload,
+  WhiteboardStroke,
 } from '../types';
 
 const ACTIVE_PIN_KEY = 'gorclass_active_controller_pin_v1';
@@ -146,6 +155,14 @@ export function ControllerPage() {
     label: 'โหมดทำงานกลุ่ม (คุมเสียงไม่เกิน 75 dB)',
   });
 
+  // Media Presenter & Live Whiteboard states
+  const [mediaPayload, setMediaPayload] = useState<MediaPayload | null>(null);
+  const [whiteboardPayload, setWhiteboardPayload] = useState<WhiteboardPayload>({
+    background: 'dark',
+    strokes: [],
+    clearNonce: 0,
+  });
+
   const notesHydratedRef = useRef(false);
 
   const sendBeat = useCallback(async () => {
@@ -195,6 +212,10 @@ export function ControllerPage() {
         } else if (created.stage.payload.kind === 'prompt') {
           setPromptTitle(created.stage.payload.data.title);
           setPromptQuestion(created.stage.payload.data.question);
+        } else if (created.stage.payload.kind === 'media') {
+          setMediaPayload(created.stage.payload.data);
+        } else if (created.stage.payload.kind === 'whiteboard') {
+          setWhiteboardPayload(created.stage.payload.data);
         }
       } catch {
         // Handled safely via offline/local fallback state
@@ -370,9 +391,63 @@ export function ControllerPage() {
           },
         },
       };
+    } else if (widget === 'media') {
+      nextStage = {
+        ...nextStage,
+        payload: {
+          kind: 'media',
+          data: mediaPayload ?? {
+            mediaType: 'image',
+            title: 'ยังไม่ได้เลือกสื่อ',
+            url: '',
+            annotations: [],
+          },
+        },
+      };
+    } else if (widget === 'whiteboard') {
+      nextStage = {
+        ...nextStage,
+        payload: {
+          kind: 'whiteboard',
+          data: whiteboardPayload,
+        },
+      };
     }
 
     await sync.updateStage(pin, nextStage);
+  };
+
+  const handlePublishMedia = async (nextMedia: MediaPayload) => {
+    setMediaPayload(nextMedia);
+    if (!session) return;
+    await sync.updateStage(pin, {
+      ...session.stage,
+      widget: 'media',
+      isBlackout: false,
+      payload: { kind: 'media', data: nextMedia },
+      updatedAt: Date.now(),
+    });
+  };
+
+  const handleWhiteboardChange = async (
+    strokes: WhiteboardStroke[],
+    background: WhiteboardBackground = whiteboardPayload.background,
+  ) => {
+    const nextWb: WhiteboardPayload = {
+      ...whiteboardPayload,
+      strokes,
+      background,
+      clearNonce: strokes.length === 0 ? whiteboardPayload.clearNonce + 1 : whiteboardPayload.clearNonce,
+    };
+    setWhiteboardPayload(nextWb);
+    if (!session) return;
+    await sync.updateStage(pin, {
+      ...session.stage,
+      widget: 'whiteboard',
+      isBlackout: false,
+      payload: { kind: 'whiteboard', data: nextWb },
+      updatedAt: Date.now(),
+    });
   };
 
   const handleToggleBlackout = async () => {
@@ -749,10 +824,12 @@ export function ControllerPage() {
             <div className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               ควบคุมการแสดงผลบนจอ Stage (Public View)
             </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
               {(
                 [
                   { id: 'welcome', label: 'QR ต้อนรับ', icon: QrCode },
+                  { id: 'media', label: 'ฉายสื่อ/สไลด์', icon: Presentation },
+                  { id: 'whiteboard', label: 'กระดานเขียนสด', icon: PenTool },
                   { id: 'timer', label: 'จับเวลา', icon: Timer },
                   { id: 'picker', label: 'สุ่มชื่อ', icon: Shuffle },
                   { id: 'sound', label: 'วัดเสียง', icon: Mic },
@@ -1205,82 +1282,46 @@ export function ControllerPage() {
                 </div>
               </div>
             )}
+
+            {activeWidget === 'media' && (
+              <MediaPresenterPanel
+                activeMedia={mediaPayload}
+                onPublishMedia={(next) => void handlePublishMedia(next)}
+              />
+            )}
+
+            {activeWidget === 'whiteboard' && (
+              <div className="space-y-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-white">
+                    กระดานเขียนสด (Live Whiteboard)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    ใช้ปากกา Apple Pencil / S-Pen หรือนิ้ววาดบนแท็บเล็ต ลายเส้นจะขึ้นจอทีวี `/stage` ทันที
+                  </p>
+                </div>
+                <WhiteboardCanvas
+                  strokes={whiteboardPayload.strokes}
+                  background={whiteboardPayload.background}
+                  interactive
+                  onStrokesChange={(next) => void handleWhiteboardChange(next)}
+                  onBackgroundChange={(bg) =>
+                    void handleWhiteboardChange(whiteboardPayload.strokes, bg)
+                  }
+                />
+              </div>
+            )}
           </div>
         </section>
 
         {/* RIGHT COLUMN: Strict Teacher Private Layer */}
         <aside className="flex flex-col gap-5">
-          {/* Traffic Light Dashboard */}
-          <div className="rounded-3xl border border-indigo-500/30 bg-gradient-to-b from-indigo-950/35 to-slate-900/90 p-6 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="rounded-full bg-indigo-500/20 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-indigo-200 ring-1 ring-indigo-400/30">
-                  🔒 Private Layer (ครูเห็นคนเดียว)
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void sync.resetTrafficLight(pin, trafficNonce + 1)}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
-              >
-                <RotateCcw className="h-3.5 w-3.5" /> รีเซ็ตไฟ
-              </button>
-            </div>
-
-            <h2 className="font-display mt-3 text-lg font-bold text-white">
-              Traffic Light ความเข้าใจสด
-            </h2>
-            <p className="text-xs text-slate-400">
-              สัดส่วนความเข้าใจแบบไม่ระบุตัวตนจากมือถือนักเรียน ({trafficStats.total} คน)
-            </p>
-
-            <div className="mt-4 space-y-3">
-              {(
-                [
-                  {
-                    key: 'green',
-                    label: 'เข้าใจดีมาก',
-                    count: trafficStats.green,
-                    bar: 'bg-emerald-500',
-                    badge: 'text-emerald-300',
-                  },
-                  {
-                    key: 'yellow',
-                    label: 'เริ่มงง / ขอช้าลงนิด',
-                    count: trafficStats.yellow,
-                    bar: 'bg-amber-400',
-                    badge: 'text-amber-300',
-                  },
-                  {
-                    key: 'red',
-                    label: 'ยังไม่เข้าใจ / ขอทวนใหม่',
-                    count: trafficStats.red,
-                    bar: 'bg-rose-500',
-                    badge: 'text-rose-300',
-                  },
-                ] as const
-              ).map((item) => {
-                const pct =
-                  trafficStats.total > 0 ? Math.round((item.count / trafficStats.total) * 100) : 0;
-                return (
-                  <div key={item.key} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-200">{item.label}</span>
-                      <span className={`font-mono font-bold ${item.badge}`}>
-                        {item.count} คน ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${item.bar}`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {/* Traffic Light Dashboard (with live named roster + auto-dismiss toasts) */}
+          <TrafficLightPrivatePanel
+            trafficStats={trafficStats}
+            attendance={attendance}
+            onReset={() => void sync.resetTrafficLight(pin, trafficNonce + 1)}
+          />
 
           {/* Speaker Notes & Answer Key (Private) */}
           <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl space-y-4">
