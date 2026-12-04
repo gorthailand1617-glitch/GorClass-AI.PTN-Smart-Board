@@ -17,9 +17,11 @@ export function sanitizeCsvCell(raw: string): string {
 
 export function buildAttendanceCsv(
   attendance: AttendanceDoc[],
-  meta: { pin: string; title?: string },
+  meta: { pin: string; title?: string; scores?: Record<string, number> },
 ): string {
-  const header = ['เลขที่', 'ชื่อเล่น', 'สถานะ', 'เวลาเข้าเรียน', 'รหัสห้อง', 'กิจกรรม'].map(sanitizeCsvCell).join(',');
+  const header = ['เลขที่', 'ชื่อเล่น', 'สถานะ', 'เวลาเข้าเรียน', 'คะแนนสะสม', 'รหัสห้อง', 'กิจกรรม']
+    .map(sanitizeCsvCell)
+    .join(',');
 
   const sorted = [...attendance].sort((a, b) => {
     const numA = Number.parseInt(a.no, 10);
@@ -35,7 +37,16 @@ export function buildAttendanceCsv(
       second: '2-digit',
     });
     const statusLabel = item.status === 'present' ? 'มาเรียน' : 'มาสาย';
-    return [item.no, item.nickname, statusLabel, timeLabel, meta.pin, meta.title ?? 'GorClass AI']
+    const score = meta.scores?.[item.sid] ?? 0;
+    return [
+      item.no,
+      item.nickname,
+      statusLabel,
+      timeLabel,
+      String(score),
+      meta.pin,
+      meta.title ?? 'GorClass AI',
+    ]
       .map(sanitizeCsvCell)
       .join(',');
   });
@@ -46,7 +57,7 @@ export function buildAttendanceCsv(
 
 export function downloadAttendanceCsv(
   attendance: AttendanceDoc[],
-  meta: { pin: string; title?: string },
+  meta: { pin: string; title?: string; scores?: Record<string, number> },
 ): void {
   const csv = buildAttendanceCsv(attendance, meta);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

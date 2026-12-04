@@ -1,0 +1,586 @@
+import { useState } from 'react';
+import {
+  Award,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileText,
+  Hand,
+  Link2,
+  RotateCcw,
+  Send,
+  TrafficCone,
+  Users,
+  X,
+} from 'lucide-react';
+import { downloadAttendanceCsv } from '../lib/csvExport';
+import { isSafeExternalResourceUrl } from '../lib/mediaParser';
+import { formatRosterText, parseRosterText } from '../lib/namePicker';
+import type {
+  AttendanceDoc,
+  PickedStudentRef,
+  ResponseDoc,
+  SharedResourcePush,
+  TrafficLightStats,
+} from '../types';
+import { TrafficLightPrivatePanel } from './TrafficLightPrivatePanel';
+
+export type DrawerTab = 'traffic' | 'hands' | 'attendance' | 'scores' | 'notes' | 'resource' | null;
+
+interface TeacherEdgeDrawersProps {
+  activeDrawer: DrawerTab;
+  onSelectDrawer: (tab: DrawerTab) => void;
+  pin: string;
+  sessionTitle?: string;
+  trafficStats: TrafficLightStats;
+  attendance: AttendanceDoc[];
+  activityResponses: ResponseDoc[];
+  scores: Record<string, number>;
+  notesDraft: string;
+  answerKeyDraft: string;
+  notesSaved: boolean;
+  roster: PickedStudentRef[];
+  sharedResource: SharedResourcePush | null;
+  onResetTrafficLight: () => void;
+  onClearHandRaise: (sid?: string) => void;
+  onAwardPoint: (sid: string, delta: number) => void;
+  onAwardClassPoint: (delta: number) => void;
+  onResetScores: () => void;
+  onNotesChange: (val: string) => void;
+  onAnswerKeyChange: (val: string) => void;
+  onSaveRoster: (nextRoster: PickedStudentRef[]) => void;
+  onPushResource: (res: SharedResourcePush | null) => void;
+}
+
+export function TeacherEdgeDrawers({
+  activeDrawer,
+  onSelectDrawer,
+  pin,
+  sessionTitle,
+  trafficStats,
+  attendance,
+  activityResponses,
+  scores,
+  notesDraft,
+  answerKeyDraft,
+  notesSaved,
+  roster,
+  sharedResource,
+  onResetTrafficLight,
+  onClearHandRaise,
+  onAwardPoint,
+  onAwardClassPoint,
+  onResetScores,
+  onNotesChange,
+  onAnswerKeyChange,
+  onSaveRoster,
+  onPushResource,
+}: TeacherEdgeDrawersProps) {
+  const [attQuery, setAttQuery] = useState('');
+  const [showRosterEdit, setShowRosterEdit] = useState(false);
+  const [rosterDraft, setRosterDraft] = useState(() => formatRosterText(roster));
+
+  const [resTitle, setResTitle] = useState(sharedResource?.title ?? 'ใบงาน / ลิงก์กิจกรรม');
+  const [resUrl, setResUrl] = useState(sharedResource?.url ?? '');
+  const [resErr, setResErr] = useState<string | null>(null);
+
+  const handQueue = activityResponses
+    .filter((r) => r.actId === 'hand_raise')
+    .sort((a, b) => a.ts - b.ts);
+  const attMap = new Map(attendance.map((a) => [a.sid, a]));
+
+  const filteredAttendance = attendance.filter((a) => {
+    const q = attQuery.trim().toLowerCase();
+    if (!q) return true;
+    return a.nickname.toLowerCase().includes(q) || a.no.toLowerCase().includes(q);
+  });
+
+  const sortedByScore = [...attendance].sort(
+    (a, b) => (scores[b.sid] ?? 0) - (scores[a.sid] ?? 0),
+  );
+
+  const handlePushRes = () => {
+    setResErr(null);
+    if (!isSafeExternalResourceUrl(resUrl)) {
+      setResErr('กรุณาใส่ลิงก์ที่ขึ้นต้นด้วย https:// เท่านั้น');
+      return;
+    }
+    onPushResource({
+      title: resTitle.trim() || 'ลิงก์จากคุณครู',
+      url: resUrl.trim(),
+      pushedAt: Date.now(),
+    });
+  };
+
+  return (
+    <>
+      {/* Slim Right-Edge Icon Rail (Always visible on Controller edge) */}
+      <div className="flex shrink-0 flex-col items-center gap-2 border-l border-slate-800 bg-slate-950/90 px-1.5 py-3">
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'traffic' ? null : 'traffic')}
+          title="ระดับความเข้าใจสด (Traffic Light)"
+          className={`relative flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'traffic'
+              ? 'bg-indigo-600 text-white'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <TrafficCone className="h-4 w-4 text-cyan-300" />
+          <span className="font-mono text-[9px] leading-none">
+            {trafficStats.green}/{trafficStats.yellow}/{trafficStats.red}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'hands' ? null : 'hands')}
+          title="คิวยกมือดิจิทัล"
+          className={`relative flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'hands'
+              ? 'bg-amber-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Hand className="h-4 w-4" />
+          <span className="font-mono text-[9px] leading-none">{handQueue.length}</span>
+          {handQueue.length > 0 && (
+            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-rose-500 animate-ping" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'attendance' ? null : 'attendance')}
+          title="รายชื่อ & เช็กชื่อ ปถ.05"
+          className={`flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'attendance'
+              ? 'bg-cyan-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Users className="h-4 w-4" />
+          <span className="font-mono text-[9px] leading-none">{attendance.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'scores' ? null : 'scores')}
+          title="สรุป & ให้คะแนนนักเรียน"
+          className={`flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'scores'
+              ? 'bg-emerald-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Award className="h-4 w-4" />
+          <span className="text-[9px] leading-none">คะแนน</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'notes' ? null : 'notes')}
+          title="โพยการสอนส่วนตัว"
+          className={`flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'notes'
+              ? 'bg-indigo-600 text-white'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <FileText className="h-4 w-4" />
+          <span className="text-[9px] leading-none">โพย</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'resource' ? null : 'resource')}
+          title="ส่งลิงก์ / ใบงานเข้ามือถือนักเรียน"
+          className={`flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'resource'
+              ? 'bg-cyan-500 text-slate-950'
+              : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Link2 className="h-4 w-4" />
+          <span className="text-[9px] leading-none">ส่งลิงก์</span>
+        </button>
+      </div>
+
+      {/* Sliding Private Drawer Overlay */}
+      {activeDrawer && (
+        <aside className="fixed bottom-12 right-14 top-14 z-40 flex w-96 max-w-[calc(100vw-4.5rem)] flex-col overflow-hidden rounded-3xl border border-slate-700/80 bg-slate-950/95 shadow-2xl backdrop-blur-xl">
+          <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+            <span className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+              🔒 Teacher Private Drawer
+            </span>
+            <button
+              type="button"
+              onClick={() => onSelectDrawer(null)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4">
+            {activeDrawer === 'traffic' && (
+              <TrafficLightPrivatePanel
+                trafficStats={trafficStats}
+                attendance={attendance}
+                onReset={onResetTrafficLight}
+              />
+            )}
+
+            {activeDrawer === 'hands' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      คิวยกมือดิจิทัล ({handQueue.length})
+                    </h3>
+                    <p className="text-xs text-slate-400">เรียงลำดับก่อน-หลังตามเวลาที่นักเรียนกด</p>
+                  </div>
+                  {handQueue.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onClearHandRaise()}
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                    >
+                      ล้างคิวทั้งหมด
+                    </button>
+                  )}
+                </div>
+
+                {handQueue.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
+                    ยังไม่มีนักเรียนกดยกมือถามในขณะนี้
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {handQueue.map((item, idx) => {
+                      const stu = attMap.get(item.sid);
+                      return (
+                        <div
+                          key={item.sid}
+                          className="flex items-center justify-between rounded-2xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs"
+                        >
+                          <div>
+                            <div className="font-bold text-white">
+                              คิวที่ {idx + 1}: #{stu?.no ?? '-'} {stu?.nickname ?? 'นักเรียน'}
+                            </div>
+                            <div className="text-[11px] text-amber-200/80">
+                              {new Date(item.ts).toLocaleTimeString('th-TH', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                              })}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onClearHandRaise(item.sid)}
+                            className="rounded-xl bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500"
+                          >
+                            ดูแลแล้ว ✓
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeDrawer === 'attendance' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      รายชื่อ & เช็กชื่อ ({attendance.length})
+                    </h3>
+                    <p className="text-xs text-slate-400">ส่งออก CSV พร้อมคะแนนสำหรับ ปถ.05</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={attendance.length === 0}
+                    onClick={() =>
+                      downloadAttendanceCsv(attendance, { pin, title: sessionTitle, scores })
+                    }
+                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                  >
+                    <Download className="h-3.5 w-3.5" /> CSV ปถ.05
+                  </button>
+                </div>
+
+                <input
+                  type="text"
+                  value={attQuery}
+                  onChange={(e) => setAttQuery(e.target.value)}
+                  placeholder="ค้นหาเลขที่ หรือชื่อเล่น..."
+                  className="w-full rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                />
+
+                <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                  {filteredAttendance.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-800 p-5 text-center text-xs text-slate-500">
+                      ยังไม่มีนักเรียนเช็กชื่อเข้าห้อง
+                    </div>
+                  ) : (
+                    filteredAttendance.map((st) => (
+                      <div
+                        key={st.sid}
+                        className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="rounded bg-cyan-500/15 px-2 py-0.5 font-mono font-bold text-cyan-300">
+                            {st.no}
+                          </span>
+                          <span className="font-semibold text-white">{st.nickname}</span>
+                        </div>
+                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {new Date(st.joinedAt).toLocaleTimeString('th-TH', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                {/* Class Roster for Randomizer */}
+                <div className="border-t border-slate-800 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-300">
+                      รายชื่อสำหรับเครื่องมือสุ่ม ({roster.length} คน)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRosterEdit((v) => !v)}
+                      className="text-xs font-semibold text-cyan-300 hover:underline"
+                    >
+                      {showRosterEdit ? 'ปิด' : 'แก้ไขรายชื่อ'}
+                    </button>
+                  </div>
+                  {showRosterEdit && (
+                    <div className="mt-2 space-y-2">
+                      <textarea
+                        rows={5}
+                        value={rosterDraft}
+                        onChange={(e) => setRosterDraft(e.target.value)}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 p-2.5 font-mono text-xs text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const parsed = parseRosterText(rosterDraft);
+                          if (parsed.length > 0) {
+                            onSaveRoster(parsed);
+                            setShowRosterEdit(false);
+                          }
+                        }}
+                        className="w-full rounded-xl bg-cyan-500 py-2 text-xs font-bold text-slate-950"
+                      >
+                        บันทึกรายชื่อสุ่ม ({parseRosterText(rosterDraft).length} คน)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeDrawer === 'scores' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-base font-bold text-white">
+                      สรุปคะแนน & เสริมแรงรายคน
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      บันทึกในพื้นที่ส่วนตัวครูและส่งออกคู่กับ CSV ปถ.05
+                    </p>
+                  </div>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={attendance.length === 0}
+                      onClick={() => onAwardClassPoint(1)}
+                      className="rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      +1 ทั้งห้อง
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onResetScores}
+                      className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+                      title="รีเซ็ตคะแนน"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {sortedByScore.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-500">
+                    รอนักเรียนเช็กชื่อเข้าห้องเพื่อเริ่มให้คะแนน
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {sortedByScore.map((st, idx) => {
+                      const pts = scores[st.sid] ?? 0;
+                      return (
+                        <div
+                          key={st.sid}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/75 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1 truncate">
+                            <span className="mr-1.5 font-mono text-[11px] text-slate-400">
+                              {idx === 0 && pts > 0 ? '🏆' : `${idx + 1}.`}
+                            </span>
+                            <span className="font-bold text-white">
+                              #{st.no} {st.nickname}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onAwardPoint(st.sid, -1)}
+                              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-bold text-rose-300 hover:bg-rose-500/20"
+                            >
+                              -1
+                            </button>
+                            <span className="min-w-[2.2rem] text-center font-mono text-sm font-extrabold text-emerald-300">
+                              {pts}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onAwardPoint(st.sid, 1)}
+                              className="rounded-lg bg-emerald-600/90 px-2 py-1 font-bold text-white hover:bg-emerald-500"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onAwardPoint(st.sid, 5)}
+                              className="rounded-lg bg-indigo-600/90 px-2 py-1 font-bold text-white hover:bg-indigo-500"
+                            >
+                              +5
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeDrawer === 'notes' && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-white">
+                    โพยสอน & เฉลยส่วนตัว
+                  </h3>
+                  <span className="text-[11px] text-emerald-300">
+                    {notesSaved ? 'บันทึกแล้ว' : 'ซิงก์อัตโนมัติ'}
+                  </span>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-300">
+                    Speaker Notes (เห็นเฉพาะบนแท็บเล็ตครู)
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={notesDraft}
+                    onChange={(e) => onNotesChange(e.target.value)}
+                    placeholder="จดขั้นตอนการสอน จุดเน้น หรือคำถามชวนคิด..."
+                    className="w-full rounded-xl border border-slate-800 bg-slate-900 p-3 text-xs text-white outline-none focus:border-indigo-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-300">
+                    Answer Key (เฉลยส่วนตัว)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={answerKeyDraft}
+                    onChange={(e) => onAnswerKeyChange(e.target.value)}
+                    placeholder="บันทึกเฉลยไว้ดูเองขณะสอน..."
+                    className="w-full rounded-xl border border-slate-800 bg-slate-900 p-3 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                </div>
+              </div>
+            )}
+
+            {activeDrawer === 'resource' && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="font-display text-base font-bold text-white">
+                    ส่งลิงก์ / ใบงานเข้ามือถือนักเรียน
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    ส่งลิงก์ Google Forms, ใบงาน PDF หรือเว็บไซต์ให้เด้งบนหน้าจอนักเรียนทุกคนทันที
+                  </p>
+                </div>
+
+                {resErr && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 p-2.5 text-xs text-rose-200">
+                    {resErr}
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  value={resTitle}
+                  onChange={(e) => setResTitle(e.target.value)}
+                  placeholder="ชื่อใบงาน / กิจกรรม"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+                <input
+                  type="url"
+                  value={resUrl}
+                  onChange={(e) => setResUrl(e.target.value)}
+                  placeholder="https://forms.gle/... หรือ https://..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePushRes}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-cyan-500 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
+                  >
+                    <Send className="h-3.5 w-3.5" /> ส่งเข้ามือถือทุกคน
+                  </button>
+                  {sharedResource && (
+                    <button
+                      type="button"
+                      onClick={() => onPushResource(null)}
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300"
+                    >
+                      ยกเลิก
+                    </button>
+                  )}
+                </div>
+
+                {sharedResource && isSafeExternalResourceUrl(sharedResource.url) && (
+                  <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/30 p-3 text-xs">
+                    <div className="font-bold text-emerald-300">กำลังแสดงบนมือถือนักเรียน:</div>
+                    <a
+                      href={sharedResource.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-1 inline-flex items-center gap-1 break-all text-cyan-300 underline"
+                    >
+                      {sharedResource.title} <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+    </>
+  );
+}

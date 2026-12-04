@@ -1,4 +1,5 @@
-import type { WhiteboardBackground, WhiteboardStroke } from '../types';
+import type { CanvasPage, WhiteboardBackground, WhiteboardStroke } from '../types';
+import { isSafeMediaImageSrc } from './mediaParser';
 
 export function clamp01(val: number): number {
   if (!Number.isFinite(val)) return 0;
@@ -32,6 +33,124 @@ export function appendPointIfFarEnough(
   return [...points, next];
 }
 
+function drawBackgroundTemplate(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  background: WhiteboardBackground,
+): void {
+  const isDark = background === 'dark';
+  ctx.fillStyle = isDark ? '#090D16' : '#f8fafc';
+  ctx.fillRect(0, 0, width, height);
+
+  if (background === 'dark' || background === 'light') return;
+
+  ctx.save();
+  const lineCol = 'rgba(100, 116, 139, 0.28)';
+  const accentCol = 'rgba(14, 165, 233, 0.45)';
+
+  if (background === 'grid') {
+    ctx.strokeStyle = lineCol;
+    ctx.lineWidth = 1;
+    const step = Math.max(24, Math.round(width / 24));
+    for (let x = step; x < width; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, height);
+      ctx.stroke();
+    }
+    for (let y = step; y < height; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+  } else if (background === 'lined') {
+    ctx.strokeStyle = lineCol;
+    ctx.lineWidth = 1;
+    const stepY = Math.max(26, Math.round(height / 14));
+    for (let y = stepY; y < height; y += stepY) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(width * 0.08, 0);
+    ctx.lineTo(width * 0.08, height);
+    ctx.stroke();
+  } else if (background === 'dots') {
+    ctx.fillStyle = 'rgba(100, 116, 139, 0.45)';
+    const step = Math.max(24, Math.round(width / 28));
+    for (let x = step; x < width; x += step) {
+      for (let y = step; y < height; y += step) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (background === 'venn') {
+    const r = Math.min(width, height) * 0.34;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(14, 165, 233, 0.65)';
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.08)';
+    ctx.beginPath();
+    ctx.arc(width * 0.38, height * 0.52, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(99, 102, 241, 0.65)';
+    ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
+    ctx.beginPath();
+    ctx.arc(width * 0.62, height * 0.52, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `bold ${Math.max(14, Math.round(width * 0.02))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('หัวข้อ A', width * 0.28, height * 0.14);
+    ctx.fillText('จุดร่วม', width * 0.5, height * 0.14);
+    ctx.fillText('หัวข้อ B', width * 0.72, height * 0.14);
+  } else if (background === 'tchart') {
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.06, height * 0.16);
+    ctx.lineTo(width * 0.94, height * 0.16);
+    ctx.moveTo(width * 0.5, height * 0.08);
+    ctx.lineTo(width * 0.5, height * 0.94);
+    ctx.stroke();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.font = `bold ${Math.max(15, Math.round(width * 0.022))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('ด้านที่ 1 / ข้อดี', width * 0.28, height * 0.12);
+    ctx.fillText('ด้านที่ 2 / ข้อสังเกต', width * 0.72, height * 0.12);
+  } else if (background === 'kwl') {
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.04, height * 0.16);
+    ctx.lineTo(width * 0.96, height * 0.16);
+    ctx.moveTo(width * 0.34, height * 0.08);
+    ctx.lineTo(width * 0.34, height * 0.94);
+    ctx.moveTo(width * 0.66, height * 0.08);
+    ctx.lineTo(width * 0.66, height * 0.94);
+    ctx.stroke();
+
+    ctx.fillStyle = '#1e293b';
+    ctx.font = `bold ${Math.max(14, Math.round(width * 0.019))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('K — รู้อะไรแล้วบ้าง', width * 0.19, height * 0.12);
+    ctx.fillText('W — อยากรู้อะไร', width * 0.5, height * 0.12);
+    ctx.fillText('L — ได้เรียนรู้อะไร', width * 0.81, height * 0.12);
+  }
+
+  ctx.restore();
+}
+
 export function renderWhiteboardCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -43,28 +162,7 @@ export function renderWhiteboardCanvas(
   ctx.clearRect(0, 0, width, height);
 
   if (!transparentOverlay) {
-    ctx.fillStyle = background === 'dark' ? '#090D16' : '#ffffff';
-    ctx.fillRect(0, 0, width, height);
-
-    if (background === 'grid') {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-      ctx.lineWidth = 1;
-      const step = Math.max(24, Math.round(width / 24));
-      for (let x = step; x < width; x += step) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
-      for (let y = step; y < height; y += step) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    drawBackgroundTemplate(ctx, width, height, background);
   }
 
   for (const stroke of strokes) {
@@ -87,11 +185,59 @@ export function renderWhiteboardCanvas(
       ctx.lineWidth = stroke.width * scaleFactor;
     }
 
-    ctx.beginPath();
     const pts = stroke.points;
     const x0 = pts[0][0] * width;
     const y0 = pts[0][1] * height;
+    const last = pts[pts.length - 1];
+    const x1 = last[0] * width;
+    const y1 = last[1] * height;
 
+    if (stroke.tool === 'line' || stroke.tool === 'arrow') {
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+
+      if (stroke.tool === 'arrow') {
+        const angle = Math.atan2(y1 - y0, x1 - x0);
+        const headLen = Math.max(10, ctx.lineWidth * 3.2);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(
+          x1 - headLen * Math.cos(angle - Math.PI / 6),
+          y1 - headLen * Math.sin(angle - Math.PI / 6),
+        );
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(
+          x1 - headLen * Math.cos(angle + Math.PI / 6),
+          y1 - headLen * Math.sin(angle + Math.PI / 6),
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+      continue;
+    }
+
+    if (stroke.tool === 'rect') {
+      ctx.beginPath();
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
+      continue;
+    }
+
+    if (stroke.tool === 'circle') {
+      const cx = (x0 + x1) / 2;
+      const cy = (y0 + y1) / 2;
+      const rx = Math.abs(x1 - x0) / 2;
+      const ry = Math.abs(y1 - y0) / 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+
+    ctx.beginPath();
     if (pts.length === 1) {
       ctx.arc(x0, y0, ctx.lineWidth / 2, 0, Math.PI * 2);
       ctx.fillStyle = stroke.tool === 'eraser' ? 'rgba(0,0,0,1)' : stroke.color;
@@ -106,9 +252,84 @@ export function renderWhiteboardCanvas(
       const yc = ((pts[i][1] + pts[i + 1][1]) / 2) * height;
       ctx.quadraticCurveTo(pts[i][0] * width, pts[i][1] * height, xc, yc);
     }
-    const last = pts[pts.length - 1];
-    ctx.lineTo(last[0] * width, last[1] * height);
+    ctx.lineTo(x1, y1);
     ctx.stroke();
     ctx.restore();
   }
+}
+
+export async function exportBoardPageToPng(
+  page: CanvasPage,
+  width = 1600,
+  height = 900,
+): Promise<void> {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('ไม่สามารถสร้าง Canvas สำหรับส่งออกภาพได้');
+
+  drawBackgroundTemplate(ctx, width, height, page.background);
+
+  const sortedItems = [...page.items].sort((a, b) => a.zIndex - b.zIndex);
+  for (const item of sortedItems) {
+    const ix = item.x * width;
+    const iy = item.y * height;
+    const iw = item.w * width;
+    const ih = item.h * height;
+
+    if (
+      (item.data.kind === 'image' || item.data.kind === 'pdf_slide') &&
+      isSafeMediaImageSrc(item.data.url)
+    ) {
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.crossOrigin = 'anonymous';
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('load fail'));
+          el.src = (item.data as { url: string }).url;
+        });
+        ctx.drawImage(img, ix, iy, iw, ih);
+      } catch {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(ix, iy, iw, ih);
+      }
+    } else if (item.data.kind === 'note') {
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
+      ctx.fillRect(ix, iy, iw, ih);
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.5)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ix, iy, iw, ih);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText(item.data.data.title, ix + 18, iy + 36, iw - 36);
+      ctx.font = '18px sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(item.data.data.text, ix + 18, iy + 72, iw - 36);
+    } else {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(ix, iy, iw, ih);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.strokeRect(ix, iy, iw, ih);
+    }
+  }
+
+  // Render ink strokes on top
+  const inkCanvas = document.createElement('canvas');
+  inkCanvas.width = width;
+  inkCanvas.height = height;
+  const inkCtx = inkCanvas.getContext('2d');
+  if (inkCtx) {
+    renderWhiteboardCanvas(inkCtx, width, height, page.strokes, page.background, true);
+    ctx.drawImage(inkCanvas, 0, 0);
+  }
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const link = document.createElement('a');
+  link.href = dataUrl;
+  link.download = `gorclass-board-${page.title || 'page'}-${new Date().toISOString().slice(0, 10)}.png`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
 }

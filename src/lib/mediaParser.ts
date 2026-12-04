@@ -30,6 +30,20 @@ export function isSafeMediaImageSrc(url: string): boolean {
   return parsed.ok && parsed.mediaType === 'image';
 }
 
+export function isSafeExternalResourceUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url.trim());
+    return (
+      parsed.protocol === 'https:' &&
+      Boolean(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+    );
+  } catch {
+    return false;
+  }
+}
+
 function extractYouTubeId(parsed: URL): string | null {
   const host = parsed.hostname.toLowerCase();
   if (host === 'youtu.be') {
@@ -72,8 +86,8 @@ export function parseMediaUrl(rawUrl: string): ParsedMediaResult {
     return { ok: false, error: 'รูปแบบลิงก์ไม่ถูกต้อง (ต้องขึ้นต้นด้วย https://)' };
   }
 
-  if (parsed.protocol !== 'https:') {
-    return { ok: false, error: 'รองรับเฉพาะลิงก์ https:// เพื่อความปลอดภัยเท่านั้น' };
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return { ok: false, error: 'รองรับเฉพาะลิงก์ https:// ที่ไม่มีข้อมูลผู้ใช้ฝังอยู่เท่านั้น' };
   }
 
   const host = parsed.hostname.toLowerCase();
@@ -124,11 +138,15 @@ export function parseMediaUrl(rawUrl: string): ParsedMediaResult {
     };
   }
 
-  // 4. PowerPoint Online / OneDrive / Office / SharePoint Embed
+  // 4. PowerPoint Online / OneDrive / Office / SharePoint / PhET / GeoGebra Embed
+  const isTenantSharePoint = /^[a-z0-9-]+\.sharepoint\.com$/i.test(host);
   if (
     host === 'onedrive.live.com' ||
     host === 'view.officeapps.live.com' ||
-    host.endsWith('.sharepoint.com')
+    isTenantSharePoint ||
+    host === 'phet.colorado.edu' ||
+    host === 'www.geogebra.org' ||
+    host === 'geogebra.org'
   ) {
     if (
       host === 'view.officeapps.live.com' &&
@@ -137,11 +155,53 @@ export function parseMediaUrl(rawUrl: string): ParsedMediaResult {
     ) {
       return { ok: false, error: 'ลิงก์ Office Embed ไม่ถูกต้อง' };
     }
+    if (
+      host === 'onedrive.live.com' &&
+      !parsed.pathname.startsWith('/embed') &&
+      !parsed.pathname.startsWith('/view') &&
+      !parsed.pathname.startsWith('/redir')
+    ) {
+      return { ok: false, error: 'ลิงก์ OneDrive ต้องเป็นลิงก์ Embed (/embed หรือ /view)' };
+    }
+    if (
+      isTenantSharePoint &&
+      !parsed.pathname.includes('/_layouts/15/') &&
+      !parsed.pathname.includes('/:p:/') &&
+      !parsed.pathname.startsWith('/sites/') &&
+      !parsed.pathname.startsWith('/personal/')
+    ) {
+      return { ok: false, error: 'ลิงก์ SharePoint ต้องเป็นหน้าฝังสื่อการสอน' };
+    }
+    if (
+      host === 'phet.colorado.edu' &&
+      !parsed.pathname.startsWith('/sims/') &&
+      !parsed.pathname.startsWith('/en/simulations/') &&
+      !parsed.pathname.startsWith('/th/simulations/')
+    ) {
+      return { ok: false, error: 'ลิงก์ PhET ต้องเป็นหน้าสื่อจำลอง (/sims/... หรือ /simulations/...)' };
+    }
+    if (
+      (host === 'www.geogebra.org' || host === 'geogebra.org') &&
+      !parsed.pathname.startsWith('/m/') &&
+      !parsed.pathname.startsWith('/material/iframe/') &&
+      !parsed.pathname.startsWith('/classic') &&
+      !parsed.pathname.startsWith('/graphing') &&
+      !parsed.pathname.startsWith('/geometry') &&
+      !parsed.pathname.startsWith('/3d') &&
+      !parsed.pathname.startsWith('/calculator')
+    ) {
+      return { ok: false, error: 'ลิงก์ GeoGebra ต้องเป็นสื่อ Interactive (/m/... หรือ /classic)' };
+    }
     return {
       ok: true,
       mediaType: 'embed',
       embedUrl: parsed.toString(),
-      title: 'PowerPoint Online',
+      title:
+        host === 'phet.colorado.edu'
+          ? 'สื่อจำลอง PhET'
+          : host.includes('geogebra.org')
+            ? 'GeoGebra Interactive'
+            : 'PowerPoint Online',
     };
   }
 

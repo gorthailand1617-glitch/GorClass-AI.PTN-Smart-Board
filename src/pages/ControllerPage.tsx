@@ -1,87 +1,129 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  CheckCircle2,
+  ArrowRight,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
+  Circle,
   Copy,
+  Dices,
   Download,
+  Eraser,
   ExternalLink,
   Eye,
-  EyeOff,
+  FileText,
+  FileUp,
+  FolderOpen,
+  Highlighter,
+  Image as ImageIcon,
+  Layers,
+  Link2,
   Lock,
+  MessageSquare,
   Mic,
+  Minus,
   Monitor,
   MonitorOff,
-  Pause,
-  PenTool,
-  Play,
-  Plus,
-  Presentation,
-  Printer,
+  MousePointer2,
+  Pen,
   QrCode,
+  Radio,
   RefreshCw,
-  RotateCcw,
-  ShieldAlert,
+  Save,
+  Settings,
   Shuffle,
-  SkipForward,
   Sparkles,
+  Square,
+  StickyNote,
   Timer,
   Trash2,
   Undo2,
   Unlock,
   Users,
-  Volume2,
-  VolumeX,
+  Video,
+  Vote,
+  X,
+  Youtube,
+  Zap,
 } from 'lucide-react';
+import { BoardSettingsModal } from '../components/BoardSettingsModal';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
-import { MediaPresenterPanel } from '../components/MediaPresenterPanel';
 import { PrintablePinCard } from '../components/PrintablePinCard';
-import { TrafficLightPrivatePanel } from '../components/TrafficLightPrivatePanel';
-import { WhiteboardCanvas } from '../components/WhiteboardCanvas';
+import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
+import { TeacherEdgeDrawers, type DrawerTab } from '../components/TeacherEdgeDrawers';
+import {
+  TeacherNotificationToasts,
+  type TeacherToastItem,
+} from '../components/TeacherNotificationToasts';
+import { useLessonRecorder } from '../hooks/useLessonRecorder';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { downloadBoardProject, parseBoardProject } from '../lib/boardStorage';
+import {
+  createCanvasItem,
+  createDefaultCanvasBoard,
+  createEmptyCanvasPage,
+  makePublicCommentId,
+} from '../lib/canvasHelpers';
 import { downloadAttendanceCsv } from '../lib/csvExport';
-import {
-  formatRosterText,
-  loadTeacherRoster,
-  parseRosterText,
-  pickNextStudent,
-  saveTeacherRoster,
-} from '../lib/namePicker';
-import {
-  TIMER_PRESETS,
-  computeTimerDisplay,
-  createInitialTimerPayload,
-  formatMmSs,
-  pauseTimerPayload,
-  resetTimerPayload,
-  skipTimerPhasePayload,
-  startTimerPayload,
-} from '../lib/timerEngine';
+import { compressImageFileToDataUrl, parseMediaUrl } from '../lib/mediaParser';
+import { loadTeacherRoster, pickNextStudent, saveTeacherRoster } from '../lib/namePicker';
+import { renderPdfToSlides } from '../lib/pdfSlides';
+import { getTrafficVoteLabel, detectTrafficVoteChanges } from '../lib/trafficLightDiff';
 import { popUndo, pushUndo } from '../lib/undoStack';
+import { exportBoardPageToPng } from '../lib/whiteboardEngine';
 import { buildStudentJoinUrl, createControllerSync } from '../services/sync';
 import type {
   AttendanceDoc,
+  CanvasBoardPayload,
+  CanvasItem,
+  CanvasItemData,
+  CanvasItemType,
+  CanvasPage,
   ControllerUndoSnapshot,
-  MediaPayload,
-  NamePickerPayload,
   PickedStudentRef,
   PresenceDoc,
-  PrivateTeacherDoc,
+  ResponseDoc,
+  ScreenShadeState,
   SessionDoc,
-  SoundMeterPayload,
-  SoundSensitivity,
-  StageState,
-  StageWidgetType,
-  TimerPayload,
-  TimerPhase,
+  SharedResourcePush,
+  TeacherSettings,
   TrafficLightStats,
+  TrafficLightVote,
   WhiteboardBackground,
-  WhiteboardPayload,
   WhiteboardStroke,
+  WhiteboardTool,
 } from '../types';
 
 const ACTIVE_PIN_KEY = 'gorclass_active_controller_pin_v1';
 const CONTROLLER_DEVICE_KEY = 'gorclass_controller_device_id_v1';
+const SETTINGS_KEY = 'gorclass_teacher_settings_v1';
+
+const DEFAULT_SETTINGS: TeacherSettings = {
+  ttsEnabled: true,
+  defaultSoundDb: 75,
+  autoApproveComments: true,
+  notifyTraffic: true,
+  notifyHand: true,
+  notifyAttendance: true,
+  notifyComments: true,
+  notifyBuzzer: true,
+  soundEffectsEnabled: true,
+};
+
+const PEN_PRESET_COLORS = ['#22d3ee', '#facc15', '#f43f5e', '#34d399', '#ffffff', '#0f172a'];
+
+const BG_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
+  { id: 'dark', label: 'กระดานดำ' },
+  { id: 'light', label: 'กระดานขาว' },
+  { id: 'grid', label: 'ตารางกราฟ' },
+  { id: 'lined', label: 'เส้นบรรทัด' },
+  { id: 'dots', label: 'จุด Dot' },
+  { id: 'venn', label: 'Venn Diagram' },
+  { id: 'tchart', label: 'T-Chart' },
+  { id: 'kwl', label: 'K-W-L Chart' },
+];
 
 function generatePin(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
@@ -103,6 +145,16 @@ function getControllerDeviceId(): string {
   return id;
 }
 
+function loadTeacherSettings(): TeacherSettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<TeacherSettings>) };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
 export function ControllerPage() {
   const sync = useMemo(() => createControllerSync(), []);
   const deviceId = useMemo(() => getControllerDeviceId(), []);
@@ -110,9 +162,9 @@ export function ControllerPage() {
   const [pin, setPin] = useState<string>(() => getOrCreatePin());
   const [tid, setTid] = useState<string>('');
   const [session, setSession] = useState<SessionDoc | null>(null);
-  const [privDoc, setPrivDoc] = useState<PrivateTeacherDoc | null>(null);
   const [attendance, setAttendance] = useState<AttendanceDoc[]>([]);
   const [presence, setPresence] = useState<PresenceDoc[]>([]);
+  const [activityResponses, setActivityResponses] = useState<ResponseDoc[]>([]);
   const [trafficStats, setTrafficStats] = useState<TrafficLightStats>({
     green: 0,
     yellow: 0,
@@ -121,49 +173,61 @@ export function ControllerPage() {
     resetNonce: 0,
   });
 
-  const [undoStack, setUndoStack] = useState<ControllerUndoSnapshot[]>([]);
-  const [showPrintModal, setShowPrintModal] = useState(false);
-  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
-  const [attendanceQuery, setAttendanceQuery] = useState('');
+  // Freeform Canvas Board state
+  const [board, setBoard] = useState<CanvasBoardPayload>(() => createDefaultCanvasBoard());
+  const [interactionMode, setInteractionMode] = useState<BoardInteractionMode>('select');
+  const [activeTool, setActiveTool] = useState<WhiteboardTool>('pen');
+  const [activeColor, setActiveColor] = useState<string>('#22d3ee');
+  const [activeWidth, setActiveWidth] = useState<number>(4);
 
-  // Local editable states synced to Stage/Private
+  // Teacher Private states
+  const [scores, setScores] = useState<Record<string, number>>({});
   const [notesDraft, setNotesDraft] = useState('');
   const [answerKeyDraft, setAnswerKeyDraft] = useState('');
-  const [notesSavedAt, setNotesSavedAt] = useState<number | null>(null);
-  const [promptTitle, setPromptTitle] = useState('คำถามชวนคิดประจำคาบ');
-  const [promptQuestion, setPromptQuestion] = useState('จากบทเรียนวันนี้ นักเรียนคิดว่าจุดใดสำคัญที่สุดเพราะเหตุใด?');
+  const [notesSaved, setNotesSaved] = useState(false);
+  const [settings, setSettings] = useState<TeacherSettings>(() => loadTeacherSettings());
 
-  // Timer local state (continues smoothly offline)
-  const [timerPayload, setTimerPayload] = useState<TimerPayload>(() =>
-    createInitialTimerPayload(TIMER_PRESETS[0], true),
-  );
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-
-  // Name Picker local pool
+  // Randomizer student pool & PDF decks cache
   const [roster, setRoster] = useState<PickedStudentRef[]>(() => loadTeacherRoster());
-  const [pickedIds, setPickedIds] = useState<string[]>([]);
-  const [pickerHistory, setPickerHistory] = useState<PickedStudentRef[]>([]);
-  const [selectedStudent, setSelectedStudent] = useState<PickedStudentRef | null>(null);
-  const [pickerTts, setPickerTts] = useState(true);
-  const [showRosterEditor, setShowRosterEditor] = useState(false);
-  const [rosterTextDraft, setRosterTextDraft] = useState(() => formatRosterText(loadTeacherRoster()));
+  const [pickedStudentIds, setPickedStudentIds] = useState<string[]>([]);
+  const [slideDecks, setSlideDecks] = useState<
+    Record<string, Array<{ title: string; dataUrl: string }>>
+  >({});
 
-  // Sound Meter config
-  const [soundPayload, setSoundPayload] = useState<SoundMeterPayload>({
-    thresholdDb: 75,
-    sensitivity: 'normal',
-    label: 'โหมดทำงานกลุ่ม (คุมเสียงไม่เกิน 75 dB)',
-  });
-
-  // Media Presenter & Live Whiteboard states
-  const [mediaPayload, setMediaPayload] = useState<MediaPayload | null>(null);
-  const [whiteboardPayload, setWhiteboardPayload] = useState<WhiteboardPayload>({
-    background: 'dark',
-    strokes: [],
-    clearNonce: 0,
-  });
+  // UI overlays & drawers
+  const [activeDrawer, setActiveDrawer] = useState<DrawerTab>(null);
+  const [showPrintModal, setShowPrintModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showSaveMenu, setShowSaveMenu] = useState(false);
+  const [linkPromptKind, setLinkPromptKind] = useState<'youtube' | 'embed' | null>(null);
+  const [linkUrlInput, setLinkUrlInput] = useState('');
+  const [linkTitleInput, setLinkTitleInput] = useState('');
+  const [linkErr, setLinkErr] = useState<string | null>(null);
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [undoStack, setUndoStack] = useState<ControllerUndoSnapshot[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [toasts, setToasts] = useState<TeacherToastItem[]>([]);
 
   const notesHydratedRef = useRef(false);
+  const boardRef = useRef<CanvasBoardPayload>(board);
+  boardRef.current = board;
+  const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Toast diff tracking refs
+  const prevTrafficVotesRef = useRef<Map<string, TrafficLightVote>>(new Map());
+  const prevTrafficNonceRef = useRef<number>(0);
+  const seenAttendanceRef = useRef<Set<string>>(new Set());
+  const attendancePrimedRef = useRef(false);
+  const seenActKeysRef = useRef<Set<string>>(new Set());
+  const actPrimedRef = useRef(false);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+
+  const recorder = useLessonRecorder();
 
   const sendBeat = useCallback(async () => {
     if (!pin) return;
@@ -172,10 +236,37 @@ export function ControllerPage() {
 
   const { isOnline, syncState, syncMode } = useNetworkStatus(sendBeat);
 
-  // Initialize / resume session
+  const pushToast = useCallback((toast: TeacherToastItem) => {
+    setToasts((prev) => {
+      if (prev.some((t) => t.id === toast.id)) return prev;
+      return [toast, ...prev].slice(0, 3);
+    });
+    if (!toastTimersRef.current.has(toast.id)) {
+      const tidTimer = window.setTimeout(() => {
+        setToasts((curr) => curr.filter((t) => t.id !== toast.id));
+        toastTimersRef.current.delete(toast.id);
+      }, 3600);
+      toastTimersRef.current.set(toast.id, tidTimer);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const t of toastTimersRef.current.values()) {
+        window.clearTimeout(t);
+      }
+      toastTimersRef.current.clear();
+    };
+  }, []);
+
+  // Boot or resume session
   useEffect(() => {
     let active = true;
     notesHydratedRef.current = false;
+    attendancePrimedRef.current = false;
+    actPrimedRef.current = false;
+    seenAttendanceRef.current.clear();
+    seenActKeysRef.current.clear();
 
     async function boot() {
       try {
@@ -189,12 +280,11 @@ export function ControllerPage() {
           try {
             created = await sync.createOrResumeSession({
               pin: targetPin,
-              title: 'ห้องเรียน Smart Board (MVP)',
+              title: 'GorClass AI Smart Canvas',
               durationHours: 4,
             });
             break;
           } catch {
-            // Rotate PIN on collision with another teacher's active session
             targetPin = generatePin();
           }
         }
@@ -205,31 +295,30 @@ export function ControllerPage() {
           setPin(targetPin);
         }
         setSession(created);
-        if (created.stage.payload.kind === 'timer') {
-          setTimerPayload(created.stage.payload.data);
-        } else if (created.stage.payload.kind === 'sound') {
-          setSoundPayload(created.stage.payload.data);
-        } else if (created.stage.payload.kind === 'prompt') {
-          setPromptTitle(created.stage.payload.data.title);
-          setPromptQuestion(created.stage.payload.data.question);
-        } else if (created.stage.payload.kind === 'media') {
-          setMediaPayload(created.stage.payload.data);
-        } else if (created.stage.payload.kind === 'whiteboard') {
-          setWhiteboardPayload(created.stage.payload.data);
+        if (created.stage.payload.kind === 'canvas') {
+          setBoard(created.stage.payload.data);
+        } else {
+          const defaultBoard = createDefaultCanvasBoard();
+          setBoard(defaultBoard);
+          await sync.updateStage(created.pin, {
+            ...created.stage,
+            widget: 'canvas',
+            payload: { kind: 'canvas', data: defaultBoard },
+            updatedAt: Date.now(),
+          });
         }
       } catch {
-        // Handled safely via offline/local fallback state
+        // Offline local fallback handled gracefully
       }
     }
 
     void boot();
-
     return () => {
       active = false;
     };
   }, [sync, pin]);
 
-  // Subscribe to session, private/{tid}, attendance, presence
+  // Subscriptions
   useEffect(() => {
     if (!pin || !tid) return;
 
@@ -237,74 +326,482 @@ export function ControllerPage() {
       if (next) setSession(next);
     });
     const unsubPrivate = sync.subscribePrivateData(pin, tid, (priv) => {
-      setPrivDoc(priv);
       if (priv && !notesHydratedRef.current) {
         setNotesDraft(priv.notes ?? '');
         setAnswerKeyDraft(priv.answerKey ?? '');
+        if (priv.scores) setScores(priv.scores);
         notesHydratedRef.current = true;
       }
     });
-    const unsubAttendance = sync.subscribeAttendance(pin, setAttendance);
-    const unsubPresence = sync.subscribePresence(pin, setPresence);
+    const unsubAtt = sync.subscribeAttendance(pin, setAttendance);
+    const unsubPres = sync.subscribePresence(pin, setPresence);
+    const unsubActs = sync.subscribeActivityResponses(pin, setActivityResponses);
 
     return () => {
       unsubSession();
       unsubPrivate();
-      unsubAttendance();
-      unsubPresence();
+      unsubAtt();
+      unsubPres();
+      unsubActs();
     };
   }, [sync, pin, tid]);
 
   const trafficNonce = session?.stage.trafficResetNonce ?? 0;
-
   useEffect(() => {
     if (!pin) return;
     return sync.subscribeTrafficLight(pin, trafficNonce, setTrafficStats);
   }, [sync, pin, trafficNonce]);
 
-  // Local timer tick for live preview
   useEffect(() => {
-    const id = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 250);
+    const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
   }, []);
 
-  const computedTimer = useMemo(
-    () => computeTimerDisplay(timerPayload, nowMs),
-    [timerPayload, nowMs],
-  );
-
-  // Debounced private notes / answerKey persistence
+  // Debounced Private save (notes, answerKey, scores)
   useEffect(() => {
     if (!pin || !tid || !notesHydratedRef.current) return;
+    setNotesSaved(false);
     const handle = window.setTimeout(() => {
       void sync
         .savePrivateData(pin, tid, {
           notes: notesDraft,
           answerKey: answerKeyDraft,
+          scores,
         })
-        .then(() => {
-          setNotesSavedAt(Date.now());
-        });
-    }, 400);
+        .then(() => setNotesSaved(true));
+    }, 450);
     return () => window.clearTimeout(handle);
-  }, [notesDraft, answerKeyDraft, pin, tid, sync]);
+  }, [notesDraft, answerKeyDraft, scores, pin, tid, sync]);
 
-  const pushUndoSnapshot = useCallback(
-    (label: string) => {
+  // Helper: persist Board to Stage
+  const commitBoard = useCallback(
+    async (nextBoard: CanvasBoardPayload, pushUndoLabel?: string) => {
+      if (pushUndoLabel && session) {
+        setUndoStack((prev) =>
+          pushUndo(prev, {
+            stage: structuredClone(session.stage),
+            isLocked: session.isLocked,
+            label: pushUndoLabel,
+            timestamp: Date.now(),
+          }),
+        );
+      }
+      setBoard(nextBoard);
       if (!session) return;
-      setUndoStack((prev) =>
-        pushUndo(prev, {
-          stage: structuredClone(session.stage),
-          isLocked: session.isLocked,
-          label,
-          timestamp: Date.now(),
-        }),
-      );
+      await sync.updateStage(pin, {
+        ...session.stage,
+        widget: 'canvas',
+        payload: { kind: 'canvas', data: nextBoard },
+        updatedAt: Date.now(),
+      });
     },
-    [session],
+    [session, sync, pin],
   );
+
+  // Sync Poll counts & Buzzer winners onto active board items automatically when responses change
+  useEffect(() => {
+    if (!session || session.stage.payload.kind !== 'canvas') return;
+    const currentPage = boardRef.current.pages[boardRef.current.activePageIndex];
+    if (!currentPage) return;
+
+    const attMap = new Map(attendance.map((a) => [a.sid, a]));
+    let changed = false;
+
+    const updatedItems = currentPage.items.map((item) => {
+      const itemData = item.data;
+      if (itemData.kind === 'poll') {
+        const actId = `poll:${item.id}`;
+        const rows = activityResponses.filter(
+          (r) => r.actId === actId && (r.resetNonce ?? 0) === itemData.data.resetNonce,
+        );
+        const counts: Record<string, number> = {};
+        for (const opt of itemData.data.options) counts[opt.id] = 0;
+        for (const r of rows) {
+          if (counts[r.answer] !== undefined) counts[r.answer] += 1;
+        }
+        if (
+          rows.length !== itemData.data.total ||
+          JSON.stringify(counts) !== JSON.stringify(itemData.data.counts)
+        ) {
+          changed = true;
+          return {
+            ...item,
+            data: {
+              kind: 'poll' as const,
+              data: { ...itemData.data, counts, total: rows.length },
+            },
+          };
+        }
+      } else if (itemData.kind === 'buzzer') {
+        const actId = `buzzer:${item.id}`;
+        const rows = activityResponses
+          .filter((r) => r.actId === actId && (r.resetNonce ?? 0) === itemData.data.resetNonce)
+          .sort((a, b) => a.ts - b.ts);
+        const winners = rows.map((r) => {
+          const stu = attMap.get(r.sid);
+          return {
+            no: stu?.no ?? '-',
+            nickname: stu?.nickname ?? 'นักเรียน',
+            ts: r.ts,
+          };
+        });
+        if (JSON.stringify(winners) !== JSON.stringify(itemData.data.winners)) {
+          changed = true;
+          return {
+            ...item,
+            data: {
+              kind: 'buzzer' as const,
+              data: { ...itemData.data, winners },
+            },
+          };
+        }
+      } else if (itemData.kind === 'comment_wall' && itemData.data.autoApprove) {
+        const actId = `comment:${item.id}`;
+        const rows = activityResponses.filter(
+          (r) => r.actId === actId && (r.resetNonce ?? 0) === itemData.data.resetNonce,
+        );
+        const existingPinMap = new Map(itemData.data.comments.map((c) => [c.id, Boolean(c.pinned)]));
+        const nextComments = rows.map((r) => {
+          const stu = attMap.get(r.sid);
+          const no = stu?.no ?? '-';
+          const pubId = makePublicCommentId(r.ts, no, r.answer);
+          return {
+            id: pubId,
+            no,
+            nickname: stu?.nickname ?? 'นักเรียน',
+            text: r.answer,
+            ts: r.ts,
+            pinned: existingPinMap.get(pubId) ?? false,
+          };
+        });
+        if (JSON.stringify(nextComments) !== JSON.stringify(itemData.data.comments)) {
+          changed = true;
+          return {
+            ...item,
+            data: {
+              kind: 'comment_wall' as const,
+              data: { ...itemData.data, comments: nextComments },
+            },
+          };
+        }
+      }
+      return item;
+    });
+
+    if (changed) {
+      const nextPages = boardRef.current.pages.map((p, idx) =>
+        idx === boardRef.current.activePageIndex ? { ...p, items: updatedItems } : p,
+      );
+      void commitBoard({ ...boardRef.current, pages: nextPages });
+    }
+  }, [activityResponses, attendance, session, commitBoard]);
+
+  // Unified Smart Popup Engine (Teacher Screen ONLY)
+  // 1. Traffic Light changes
+  useEffect(() => {
+    if (trafficStats.resetNonce !== prevTrafficNonceRef.current) {
+      prevTrafficNonceRef.current = trafficStats.resetNonce;
+      prevTrafficVotesRef.current = new Map();
+      return;
+    }
+    const { events, nextMap } = detectTrafficVoteChanges(
+      prevTrafficVotesRef.current,
+      trafficStats.voters ?? [],
+      attendance,
+    );
+    prevTrafficVotesRef.current = nextMap;
+    if (!settings.notifyTraffic) return;
+
+    for (const ev of events) {
+      const nextInfo = getTrafficVoteLabel(ev.nextVote);
+      const prevInfo = ev.prevVote ? getTrafficVoteLabel(ev.prevVote) : null;
+      pushToast({
+        id: `tl-${ev.id}`,
+        kind: 'traffic',
+        title: `${nextInfo.emoji} เลขที่ ${ev.no} • ${ev.nickname}`,
+        subtitle: prevInfo
+          ? `เปลี่ยนความเข้าใจ: ${prevInfo.short} → ${nextInfo.short}`
+          : `ระดับความเข้าใจ: ${nextInfo.short}`,
+        badgeCls: nextInfo.badgeCls,
+      });
+    }
+  }, [trafficStats, attendance, settings.notifyTraffic, pushToast]);
+
+  // 2. New Attendance popups
+  useEffect(() => {
+    if (!attendancePrimedRef.current) {
+      attendance.forEach((a) => seenAttendanceRef.current.add(a.sid));
+      attendancePrimedRef.current = true;
+      return;
+    }
+    for (const st of attendance) {
+      if (!seenAttendanceRef.current.has(st.sid)) {
+        seenAttendanceRef.current.add(st.sid);
+        if (settings.notifyAttendance) {
+          pushToast({
+            id: `att-${st.sid}`,
+            kind: 'attendance',
+            title: `👋 เลขที่ ${st.no} • ${st.nickname}`,
+            subtitle: 'เช็กชื่อเข้าห้องเรียนแล้ว',
+            badgeCls: 'border-cyan-400/40 bg-cyan-500/20 text-cyan-100',
+          });
+        }
+      }
+    }
+  }, [attendance, settings.notifyAttendance, pushToast]);
+
+  // 3. Hand Raise / Comment / Buzzer popups
+  useEffect(() => {
+    const attMap = new Map(attendance.map((a) => [a.sid, a]));
+    if (!actPrimedRef.current) {
+      activityResponses.forEach((r) => seenActKeysRef.current.add(`${r.actId}:${r.sid}:${r.ts}`));
+      actPrimedRef.current = true;
+      return;
+    }
+
+    for (const row of activityResponses) {
+      const key = `${row.actId}:${row.sid}:${row.ts}`;
+      if (seenActKeysRef.current.has(key)) continue;
+      seenActKeysRef.current.add(key);
+      const stu = attMap.get(row.sid);
+      const label = `#${stu?.no ?? '-'} ${stu?.nickname ?? 'นักเรียน'}`;
+
+      if (row.actId === 'hand_raise' && settings.notifyHand) {
+        pushToast({
+          id: `hand-${key}`,
+          kind: 'hand',
+          title: `✋ ${label} ยกมือขอถาม`,
+          subtitle: 'กดเปิดลิ้นชักคิวยกมือเพื่อดูลำดับ',
+          badgeCls: 'border-amber-400/50 bg-amber-500/20 text-amber-100',
+        });
+      } else if (row.actId.startsWith('comment:') && settings.notifyComments) {
+        const wallItemId = row.actId.slice('comment:'.length);
+        const activePage = boardRef.current.pages[boardRef.current.activePageIndex];
+        const wallItem = activePage?.items.find((i) => i.id === wallItemId);
+        const needsMod =
+          wallItem?.data.kind === 'comment_wall' && !wallItem.data.data.autoApprove;
+        pushToast({
+          id: `cmt-${key}`,
+          kind: 'comment',
+          title: `💬 ${label} แสดงความคิดเห็น`,
+          subtitle: row.answer,
+          badgeCls: 'border-indigo-400/45 bg-indigo-500/20 text-indigo-100',
+          ...(needsMod
+            ? {
+                approveAction: () => {
+                  const curPage = boardRef.current.pages[boardRef.current.activePageIndex];
+                  if (!curPage) return;
+                  const nextPages = boardRef.current.pages.map((p, idx) =>
+                    idx !== boardRef.current.activePageIndex
+                      ? p
+                      : {
+                          ...p,
+                          items: p.items.map((it) =>
+                            it.id === wallItemId && it.data.kind === 'comment_wall'
+                              ? {
+                                  ...it,
+                                  data: {
+                                    kind: 'comment_wall' as const,
+                                    data: {
+                                      ...it.data.data,
+                                      comments: [
+                                        {
+                                          id: makePublicCommentId(
+                                            row.ts,
+                                            stu?.no ?? '-',
+                                            row.answer,
+                                          ),
+                                          no: stu?.no ?? '-',
+                                          nickname: stu?.nickname ?? 'นักเรียน',
+                                          text: row.answer,
+                                          ts: row.ts,
+                                        },
+                                        ...it.data.data.comments,
+                                      ],
+                                    },
+                                  },
+                                }
+                              : it,
+                          ),
+                        },
+                  );
+                  void commitBoard({ ...boardRef.current, pages: nextPages });
+                },
+              }
+            : {}),
+        });
+      } else if (row.actId.startsWith('buzzer:') && settings.notifyBuzzer) {
+        pushToast({
+          id: `buz-${key}`,
+          kind: 'buzzer',
+          title: `⚡ ${label} กดไฟตอบ!`,
+          subtitle: 'ตรวจสอบลำดับบนการ์ดกดไฟแย่งตอบ',
+          badgeCls: 'border-amber-400/50 bg-amber-500/25 text-amber-100',
+        });
+      }
+    }
+  }, [activityResponses, attendance, settings, pushToast, commitBoard]);
+
+  const activePage: CanvasPage =
+    board.pages[board.activePageIndex] ?? board.pages[0] ?? createEmptyCanvasPage(0);
+
+  const updateActivePage = (updater: (page: CanvasPage) => CanvasPage, undoLabel?: string) => {
+    const nextPages = board.pages.map((p, idx) =>
+      idx === board.activePageIndex ? updater(p) : p,
+    );
+    void commitBoard({ ...board, pages: nextPages }, undoLabel);
+  };
+
+  const addItemToBoard = (type: CanvasItemType, nx?: number, ny?: number, extra?: Partial<CanvasItem>) => {
+    const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const created = createCanvasItem(type, {
+      zIndex: maxZ + 1,
+      ...extra,
+    });
+    if (typeof nx === 'number' && typeof ny === 'number') {
+      created.x = Math.max(0, Math.min(1 - created.w, nx - created.w / 2));
+      created.y = Math.max(0, Math.min(1 - created.h, ny - 0.05));
+    }
+    updateActivePage(
+      (p) => ({ ...p, items: [...p.items, created] }),
+      `เพิ่ม ${type}`,
+    );
+    setInteractionMode('select');
+    return created;
+  };
+
+  const handleDockClickOrDrop = (type: CanvasItemType, nx?: number, ny?: number) => {
+    if (type === 'image') {
+      imageInputRef.current?.click();
+      return;
+    }
+    if (type === 'pdf_slide') {
+      pdfInputRef.current?.click();
+      return;
+    }
+    if (type === 'youtube' || type === 'embed') {
+      setLinkErr(null);
+      setLinkUrlInput('');
+      setLinkTitleInput('');
+      setLinkPromptKind(type);
+      return;
+    }
+    addItemToBoard(type, nx, ny);
+  };
+
+  const handleImageFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    setStatusBanner('กำลังย่อขนาดภาพเพื่อวางบนกระดาน...');
+    try {
+      const file = files[0];
+      const dataUrl = await compressImageFileToDataUrl(file);
+      const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+      const item = createCanvasItem('image', {
+        zIndex: maxZ + 1,
+        data: {
+          kind: 'image',
+          mediaType: 'image',
+          title: file.name,
+          url: dataUrl,
+          annotations: [],
+        },
+      });
+      updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มรูปภาพ');
+      setInteractionMode('select');
+    } catch {
+      setStatusBanner('ไม่สามารถเปิดไฟล์ภาพนี้ได้');
+    } finally {
+      e.target.value = '';
+      window.setTimeout(() => setStatusBanner(null), 2000);
+    }
+  };
+
+  const handlePdfFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStatusBanner('กำลังแปลงสไลด์ PDF...');
+    try {
+      const rendered = await renderPdfToSlides(file, 30, (cur, total) => {
+        setStatusBanner(`กำลังแปลงสไลด์ PDF ${cur}/${total}...`);
+      });
+      if (rendered.length === 0) throw new Error('empty');
+      const deck = rendered.map((r) => ({
+        title: `${file.name} (${r.index + 1}/${rendered.length})`,
+        dataUrl: r.dataUrl,
+      }));
+      const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+      const item = createCanvasItem('pdf_slide', {
+        zIndex: maxZ + 1,
+        data: {
+          kind: 'pdf_slide',
+          mediaType: 'pdf_slide',
+          title: deck[0].title,
+          url: deck[0].dataUrl,
+          slideIndex: 0,
+          slideCount: deck.length,
+          annotations: [],
+        },
+      });
+      setSlideDecks((prev) => ({ ...prev, [item.id]: deck }));
+      updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มสไลด์ PDF');
+      setInteractionMode('select');
+    } catch {
+      setStatusBanner('ไม่สามารถแปลงไฟล์ PDF นี้ได้');
+    } finally {
+      e.target.value = '';
+      window.setTimeout(() => setStatusBanner(null), 2000);
+    }
+  };
+
+  const handleConfirmLinkModal = () => {
+    setLinkErr(null);
+    const parsed = parseMediaUrl(linkUrlInput);
+    if (!parsed.ok) {
+      setLinkErr(parsed.error);
+      return;
+    }
+    const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const type: CanvasItemType =
+      parsed.mediaType === 'youtube' ? 'youtube' : parsed.mediaType === 'image' ? 'image' : 'embed';
+    const item = createCanvasItem(type, {
+      zIndex: maxZ + 1,
+      data: {
+        kind: type,
+        mediaType: parsed.mediaType,
+        title: linkTitleInput.trim() || parsed.title,
+        url: parsed.embedUrl,
+        videoId: parsed.videoId,
+        annotations: [],
+      },
+    });
+    updateActivePage((p) => ({ ...p, items: [...p.items, item] }), `เพิ่ม ${parsed.title}`);
+    setLinkPromptKind(null);
+    setInteractionMode('select');
+  };
+
+  const handleLoadProjectFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const loaded = parseBoardProject(text);
+      await commitBoard(loaded.board, 'โหลดโปรเจกต์กระดาน');
+      if (loaded.notes) setNotesDraft(loaded.notes);
+      if (loaded.answerKey) setAnswerKeyDraft(loaded.answerKey);
+      if (loaded.roster && loaded.roster.length > 0) {
+        setRoster(loaded.roster);
+        saveTeacherRoster(loaded.roster);
+      }
+      setStatusBanner('เปิดไฟล์กระดานสอนสำเร็จ');
+    } catch (err) {
+      setStatusBanner(err instanceof Error ? err.message : 'เปิดไฟล์ไม่สำเร็จ');
+    } finally {
+      e.target.value = '';
+      setShowSaveMenu(false);
+      window.setTimeout(() => setStatusBanner(null), 2500);
+    }
+  };
 
   const handleUndo = async () => {
     const { snapshot, remaining } = popUndo(undoStack);
@@ -314,1121 +811,858 @@ export function ControllerPage() {
     if (snapshot.isLocked !== session.isLocked) {
       await sync.setLocked(pin, snapshot.isLocked);
     }
-    if (snapshot.stage.payload.kind === 'timer') {
-      setTimerPayload(snapshot.stage.payload.data);
+    if (snapshot.stage.payload.kind === 'canvas') {
+      setBoard(snapshot.stage.payload.data);
     }
   };
 
   const handleRotatePin = async () => {
-    if (session) {
-      await sync.endSession(session.pin);
-    }
+    if (session) await sync.endSession(session.pin);
     const nextPin = generatePin();
     window.localStorage.setItem(ACTIVE_PIN_KEY, nextPin);
     setUndoStack([]);
-    setPickedIds([]);
-    setPickerHistory([]);
-    setSelectedStudent(null);
+    setPickedStudentIds([]);
+    setScores({});
     setPin(nextPin);
   };
 
-  const switchWidget = async (widget: StageWidgetType) => {
-    if (!session) return;
-    pushUndoSnapshot(`สลับโหมดเป็น ${widget}`);
-
-    let nextStage: StageState = {
-      ...session.stage,
-      widget,
-      isBlackout: false,
-      updatedAt: Date.now(),
-    };
-
-    if (widget === 'welcome') {
-      nextStage = {
-        ...nextStage,
-        payload: {
-          kind: 'welcome',
-          data: {
-            title: 'ยินดีต้อนรับสู่ห้องเรียน',
-            subtitle: 'สแกน QR Code หรือกรอกรหัส PIN 4 หลักเพื่อเช็กชื่อและร่วมกิจกรรม',
-          },
-        },
-      };
-    } else if (widget === 'timer') {
-      nextStage = {
-        ...nextStage,
-        payload: { kind: 'timer', data: timerPayload },
-      };
-    } else if (widget === 'picker') {
-      const remaining = roster.length - pickedIds.length;
-      const pickerPayload: NamePickerPayload = {
-        selectedStudent,
-        isSpinning: false,
-        spinNonce: session.stage.payload.kind === 'picker' ? session.stage.payload.data.spinNonce : 0,
-        remainingCount: Math.max(0, remaining),
-        totalCount: roster.length,
-        pickedHistory: pickerHistory,
-        ttsEnabled: pickerTts,
-      };
-      nextStage = {
-        ...nextStage,
-        payload: { kind: 'picker', data: pickerPayload },
-      };
-    } else if (widget === 'sound') {
-      nextStage = {
-        ...nextStage,
-        payload: { kind: 'sound', data: soundPayload },
-      };
-    } else if (widget === 'prompt') {
-      nextStage = {
-        ...nextStage,
-        payload: {
-          kind: 'prompt',
-          data: {
-            title: promptTitle,
-            question: promptQuestion,
-            ...(session.stage.isRevealed && answerKeyDraft ? { answerPreview: answerKeyDraft } : {}),
-          },
-        },
-      };
-    } else if (widget === 'media') {
-      nextStage = {
-        ...nextStage,
-        payload: {
-          kind: 'media',
-          data: mediaPayload ?? {
-            mediaType: 'image',
-            title: 'ยังไม่ได้เลือกสื่อ',
-            url: '',
-            annotations: [],
-          },
-        },
-      };
-    } else if (widget === 'whiteboard') {
-      nextStage = {
-        ...nextStage,
-        payload: {
-          kind: 'whiteboard',
-          data: whiteboardPayload,
-        },
-      };
-    }
-
-    await sync.updateStage(pin, nextStage);
+  const handleAwardPoint = (sid: string, delta: number) => {
+    setScores((prev) => ({ ...prev, [sid]: (prev[sid] ?? 0) + delta }));
   };
 
-  const handlePublishMedia = async (nextMedia: MediaPayload) => {
-    setMediaPayload(nextMedia);
-    if (!session) return;
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'media',
-      isBlackout: false,
-      payload: { kind: 'media', data: nextMedia },
-      updatedAt: Date.now(),
+  const handleAwardClassPoint = (delta: number) => {
+    setScores((prev) => {
+      const next = { ...prev };
+      for (const st of attendance) {
+        next[st.sid] = (next[st.sid] ?? 0) + delta;
+      }
+      return next;
     });
   };
 
-  const handleWhiteboardChange = async (
-    strokes: WhiteboardStroke[],
-    background: WhiteboardBackground = whiteboardPayload.background,
-  ) => {
-    const nextWb: WhiteboardPayload = {
-      ...whiteboardPayload,
-      strokes,
-      background,
-      clearNonce: strokes.length === 0 ? whiteboardPayload.clearNonce + 1 : whiteboardPayload.clearNonce,
-    };
-    setWhiteboardPayload(nextWb);
-    if (!session) return;
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'whiteboard',
-      isBlackout: false,
-      payload: { kind: 'whiteboard', data: nextWb },
-      updatedAt: Date.now(),
-    });
+  const handleSpinStudent = (itemId: string) => {
+    const res = pickNextStudent(roster, pickedStudentIds);
+    if (!res.picked) return;
+    setPickedStudentIds(res.nextPickedIds);
+    updateActivePage((p) => ({
+      ...p,
+      items: p.items.map((it) =>
+        it.id === itemId && it.data.kind === 'randomizer'
+          ? {
+              ...it,
+              data: {
+                kind: 'randomizer',
+                data: {
+                  ...it.data.data,
+                  selectedText: res.picked!.nickname,
+                  selectedSubtext: `เลขที่ ${res.picked!.no}`,
+                  spinNonce: it.data.data.spinNonce + 1,
+                  remainingCount: res.remainingPool.length,
+                  totalCount: roster.length,
+                },
+              },
+            }
+          : it,
+      ),
+    }));
   };
 
-  const handleToggleBlackout = async () => {
-    if (!session) return;
-    const nextVal = !session.stage.isBlackout;
-    pushUndoSnapshot(nextVal ? 'พักจอ Blackout' : 'ยกเลิกพักจอ');
-    await sync.setBlackout(pin, nextVal, 'วางปากกา มองครู');
-  };
-
-  const handleToggleLock = async () => {
-    if (!session) return;
-    const nextVal = !session.isLocked;
-    pushUndoSnapshot(nextVal ? 'ล็อกคำตอบ' : 'ปลดล็อกคำตอบ');
-    await sync.setLocked(pin, nextVal);
-  };
-
-  const handleToggleReveal = async () => {
-    if (!session) return;
-    const nextVal = !session.stage.isRevealed;
-    pushUndoSnapshot(nextVal ? 'เปิดเฉลย' : 'ซ่อนเฉลย');
-    // Only pass answerKeyDraft when revealing = true; never leak when hidden
-    await sync.setReveal(pin, nextVal, nextVal ? answerKeyDraft : undefined);
-  };
-
-  // Timer Actions
-  const syncTimerToStage = async (nextTimer: TimerPayload) => {
-    setTimerPayload(nextTimer);
-    if (!session) return;
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'timer',
-      isBlackout: false,
-      payload: { kind: 'timer', data: nextTimer },
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handleTimerPreset = async (presetId: string) => {
-    const preset = TIMER_PRESETS.find((p) => p.id === presetId) ?? TIMER_PRESETS[0];
-    pushUndoSnapshot(`ตั้งเวลา ${preset.name}`);
-    const next = createInitialTimerPayload(preset, timerPayload.ttsEnabled);
-    await syncTimerToStage(next);
-  };
-
-  const handleUpdatePhase = (idx: number, patch: Partial<TimerPhase>) => {
-    const nextPhases = timerPayload.phases.map((p, i) => (i === idx ? { ...p, ...patch } : p));
-    const current = nextPhases[timerPayload.currentPhaseIndex];
-    const next: TimerPayload = {
-      ...timerPayload,
-      phases: nextPhases,
-      remainingSec:
-        !timerPayload.isRunning && idx === timerPayload.currentPhaseIndex && current
-          ? current.durationSec
-          : timerPayload.remainingSec,
-      updatedAtMs: Date.now(),
-    };
-    void syncTimerToStage(next);
-  };
-
-  const handleAddPhase = () => {
-    const nextPhases: TimerPhase[] = [
-      ...timerPayload.phases,
-      {
-        id: `phase-${Date.now()}`,
-        label: `ขั้นที่ ${timerPayload.phases.length + 1}`,
-        durationSec: 60,
-        color: 'indigo',
-      },
-    ];
-    void syncTimerToStage({ ...timerPayload, phases: nextPhases, updatedAtMs: Date.now() });
-  };
-
-  const handleRemovePhase = (idx: number) => {
-    if (timerPayload.phases.length <= 1) return;
-    const nextPhases = timerPayload.phases.filter((_, i) => i !== idx);
-    const nextIdx = Math.min(timerPayload.currentPhaseIndex, nextPhases.length - 1);
-    void syncTimerToStage({
-      ...timerPayload,
-      phases: nextPhases,
-      currentPhaseIndex: nextIdx,
-      remainingSec: nextPhases[nextIdx].durationSec,
-      isRunning: false,
-      startedAtMs: null,
-      updatedAtMs: Date.now(),
-    });
-  };
-
-  // Name Picker Actions
-  const handlePickStudent = async () => {
-    if (!session) return;
-    const result = pickNextStudent(roster, pickedIds);
-    if (!result.picked) return;
-
-    pushUndoSnapshot(`สุ่มชื่อ ${result.picked.nickname}`);
-    const nextHistory = [result.picked, ...pickerHistory].slice(0, 10);
-    setPickedIds(result.nextPickedIds);
-    setSelectedStudent(result.picked);
-    setPickerHistory(nextHistory);
-
-    const prevNonce =
-      session.stage.payload.kind === 'picker' ? session.stage.payload.data.spinNonce : 0;
-
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'picker',
-      isBlackout: false,
-      payload: {
-        kind: 'picker',
-        data: {
-          selectedStudent: result.picked,
-          isSpinning: true,
-          spinNonce: prevNonce + 1,
-          remainingCount: result.remainingPool.length,
-          totalCount: roster.length,
-          pickedHistory: nextHistory,
-          ttsEnabled: pickerTts,
-        },
-      },
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handleResetPicker = async () => {
-    if (!session) return;
-    pushUndoSnapshot('รีเซ็ตรายชื่อสุ่ม');
-    setPickedIds([]);
-    setSelectedStudent(null);
-    setPickerHistory([]);
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'picker',
-      payload: {
-        kind: 'picker',
-        data: {
-          selectedStudent: null,
-          isSpinning: false,
-          spinNonce: 0,
-          remainingCount: roster.length,
-          totalCount: roster.length,
-          pickedHistory: [],
-          ttsEnabled: pickerTts,
-        },
-      },
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handleSaveRoster = () => {
-    const parsed = parseRosterText(rosterTextDraft);
-    if (parsed.length === 0) return;
-    setRoster(parsed);
-    saveTeacherRoster(parsed);
-    setPickedIds([]);
-    setSelectedStudent(null);
-    setPickerHistory([]);
-    setShowRosterEditor(false);
-  };
-
-  // Sound Meter Remote Config
-  const updateSoundConfig = async (thresholdDb: number, sensitivity: SoundSensitivity, label: string) => {
-    const next: SoundMeterPayload = { thresholdDb, sensitivity, label };
-    setSoundPayload(next);
-    if (!session) return;
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'sound',
-      isBlackout: false,
-      payload: { kind: 'sound', data: next },
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handlePushPrompt = async () => {
-    if (!session) return;
-    pushUndoSnapshot('ส่งโจทย์ขึ้นจอ');
-    await sync.updateStage(pin, {
-      ...session.stage,
-      widget: 'prompt',
-      isBlackout: false,
-      payload: {
-        kind: 'prompt',
-        data: {
-          title: promptTitle.trim() || 'คำถามประจำคาบ',
-          question: promptQuestion.trim(),
-          ...(session.stage.isRevealed && answerKeyDraft ? { answerPreview: answerKeyDraft } : {}),
-        },
-      },
-      updatedAt: Date.now(),
-    });
-  };
-
-  const handleCopyJoinLink = async () => {
-    const url = buildStudentJoinUrl(pin);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedMsg('คัดลอกลิงก์นักเรียนแล้ว');
-      window.setTimeout(() => setCopiedMsg(null), 2000);
-    } catch {
-      setCopiedMsg(url);
-    }
+  const handleResetStudentPool = (itemId: string) => {
+    setPickedStudentIds([]);
+    updateActivePage((p) => ({
+      ...p,
+      items: p.items.map((it) =>
+        it.id === itemId && it.data.kind === 'randomizer'
+          ? {
+              ...it,
+              data: {
+                kind: 'randomizer',
+                data: {
+                  ...it.data.data,
+                  selectedText: null,
+                  selectedSubtext: undefined,
+                  remainingCount: roster.length,
+                  totalCount: roster.length,
+                },
+              },
+            }
+          : it,
+      ),
+    }));
   };
 
   const joinUrl = buildStudentJoinUrl(pin);
   const stageConnected = presence.some(
     (p) => p.role === 'stage' && Date.now() - p.lastSeen < 45000,
   );
-  const activeWidget = session?.stage.widget ?? 'welcome';
   const isBlackout = session?.stage.isBlackout ?? false;
   const isLocked = session?.isLocked ?? false;
-  const isRevealed = session?.stage.isRevealed ?? false;
-
-  const filteredAttendance = attendance.filter((row) => {
-    const q = attendanceQuery.trim().toLowerCase();
-    if (!q) return true;
-    return row.nickname.toLowerCase().includes(q) || row.no.toLowerCase().includes(q);
-  });
-
-  const remainingStudentsCount = Math.max(0, roster.length - pickedIds.length);
-  const lastUndo = undoStack[undoStack.length - 1];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Top Command Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/90 bg-slate-950/90 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 md:px-6">
-          <div className="flex items-center gap-3">
-            <Link
-              to="/"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 text-slate-950 shadow-md"
-              title="กลับหน้าหลัก"
-            >
-              <Sparkles className="h-5 w-5" />
-            </Link>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="font-display text-base font-bold text-white md:text-lg">
-                  Teacher Controller
-                </h1>
-                <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
-              </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      stageConnected ? 'bg-emerald-400' : 'bg-slate-600'
-                    }`}
-                  />
-                  {stageConnected ? 'จอ Stage เชื่อมต่อแล้ว' : 'รอจอ Stage เชื่อมต่อ'}
-                </span>
-                <span className="inline-flex items-center gap-1 text-cyan-300">
-                  <Users className="h-3.5 w-3.5" />
-                  นักเรียนเช็กชื่อ {attendance.length} คน
-                </span>
-              </div>
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+      {/* Hidden File Inputs */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleImageFiles(e)}
+        className="hidden"
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={(e) => void handleImageFiles(e)}
+        className="hidden"
+      />
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        onChange={(e) => void handlePdfFile(e)}
+        className="hidden"
+      />
+      <input
+        ref={projectInputRef}
+        type="file"
+        accept=".json,.gorclass.json"
+        onChange={(e) => void handleLoadProjectFile(e)}
+        className="hidden"
+      />
+
+      {/* TOP COMMAND BAR */}
+      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/95 px-3 py-2 backdrop-blur-xl">
+        <div className="flex items-center gap-2.5">
+          <Link
+            to="/"
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 text-slate-950 shadow"
+            title="กลับหน้าหลัก"
+          >
+            <Sparkles className="h-4 w-4" />
+          </Link>
+          <div className="hidden sm:block">
+            <div className="flex items-center gap-2">
+              <span className="font-display text-sm font-bold text-white">GorClass Canvas</span>
+              <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
+            </div>
+            <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
+              <span className="inline-flex items-center gap-1">
+                <span
+                  className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-emerald-400' : 'bg-slate-600'}`}
+                />
+                {stageConnected ? 'ทีวีพร้อม' : 'รอจอ Stage'}
+              </span>
+              <span className="inline-flex items-center gap-1 text-cyan-300">
+                <Users className="h-3 w-3" /> {attendance.length} คน
+              </span>
             </div>
           </div>
 
-          {/* PIN + Quick Links */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-2xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
-                PIN
-              </span>
-              <span className="font-mono text-2xl font-extrabold tracking-widest text-white">
-                {pin}
-              </span>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleCopyJoinLink}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-            >
-              <Copy className="h-3.5 w-3.5 text-cyan-400" />
-              {copiedMsg ? 'คัดลอกแล้ว!' : 'ลิงก์เข้าเรียน'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowPrintModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-            >
-              <QrCode className="h-3.5 w-3.5 text-indigo-400" />
-              QR / พิมพ์
-            </button>
-
-            <a
-              href={`/stage/${pin}${syncMode === 'lan' ? '?sync=lan' : ''}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
-            >
-              <Monitor className="h-3.5 w-3.5" />
-              เปิดจอ Stage
-              <ExternalLink className="h-3 w-3" />
-            </a>
-
-            <button
-              type="button"
-              onClick={() => void handleRotatePin()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 transition hover:border-rose-500/40 hover:text-rose-200"
-              title="สุ่มรหัส PIN 4 หลักใหม่"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              PIN ใหม่
-            </button>
+          <div className="flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1">
+            <span className="text-[10px] font-bold text-cyan-300">PIN</span>
+            <span className="font-mono text-lg font-extrabold tracking-widest text-white">
+              {pin}
+            </span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShowPrintModal(true)}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+          >
+            <QrCode className="h-3.5 w-3.5 text-indigo-300" />
+            <span className="hidden md:inline">QR</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(joinUrl);
+                setCopiedMsg('คัดลอกแล้ว');
+                window.setTimeout(() => setCopiedMsg(null), 1500);
+              } catch {
+                setCopiedMsg(joinUrl);
+              }
+            }}
+            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 md:inline-flex"
+          >
+            <Copy className="h-3.5 w-3.5 text-cyan-400" />
+            {copiedMsg ?? 'ลิงก์เด็ก'}
+          </button>
+
+          <a
+            href={`/stage/${pin}${syncMode === 'lan' ? '?sync=lan' : ''}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+          >
+            <Monitor className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Stage</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
         </div>
 
-        {/* Instant Tactical Control Strip */}
-        <div className="border-t border-slate-800/70 bg-slate-900/70">
-          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2.5 md:px-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleToggleBlackout()}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition active:scale-[0.98] ${
-                  isBlackout
-                    ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/30'
-                    : 'border border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
-                }`}
-              >
-                {isBlackout ? <Monitor className="h-4 w-4" /> : <MonitorOff className="h-4 w-4" />}
-                {isBlackout ? 'กำลังพักจอ (กดเพื่อแสดงผลต่อ)' : 'พักจอ (Blackout)'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleToggleLock()}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition active:scale-[0.98] ${
-                  isLocked
-                    ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/25'
-                    : 'border border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
-                }`}
-              >
-                {isLocked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
-                {isLocked ? 'ล็อกคำตอบอยู่ (Locked)' : 'Lock คำตอบ'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleToggleReveal()}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition active:scale-[0.98] ${
-                  isRevealed
-                    ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/25'
-                    : 'border border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
-                }`}
-              >
-                {isRevealed ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-                {isRevealed ? 'เปิดเฉลยบนจออยู่' : 'Reveal เฉลย'}
-              </button>
-            </div>
-
+        {/* Multi-Page Switcher */}
+        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-2 py-1">
+          <button
+            type="button"
+            disabled={board.activePageIndex <= 0}
+            onClick={() =>
+              void commitBoard({ ...board, activePageIndex: board.activePageIndex - 1 })
+            }
+            className="rounded p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <span className="inline-flex items-center gap-1 px-1.5 font-mono text-xs font-bold text-white">
+            <Layers className="h-3 w-3 text-cyan-300" />
+            {board.activePageIndex + 1}/{board.pages.length}
+          </span>
+          <button
+            type="button"
+            disabled={board.activePageIndex >= board.pages.length - 1}
+            onClick={() =>
+              void commitBoard({ ...board, activePageIndex: board.activePageIndex + 1 })
+            }
+            className="rounded p-1 text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const newPage = createEmptyCanvasPage(board.pages.length, activePage.background);
+              const nextPages = [...board.pages, newPage];
+              void commitBoard(
+                { ...board, pages: nextPages, activePageIndex: nextPages.length - 1 },
+                'เพิ่มหน้ากระดาน',
+              );
+            }}
+            title="เพิ่มหน้ากระดานใหม่"
+            className="rounded-lg bg-cyan-500/20 px-2 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/30"
+          >
+            + หน้า
+          </button>
+          {board.pages.length > 1 && (
             <button
               type="button"
-              onClick={() => void handleUndo()}
-              disabled={undoStack.length === 0}
-              title={lastUndo ? `ย้อนกลับ: ${lastUndo.label}` : 'ไม่มีรายการให้ย้อนกลับ'}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+              onClick={() => {
+                const nextPages = board.pages.filter((_, i) => i !== board.activePageIndex);
+                void commitBoard(
+                  {
+                    ...board,
+                    pages: nextPages,
+                    activePageIndex: Math.min(board.activePageIndex, nextPages.length - 1),
+                  },
+                  'ลบหน้ากระดาน',
+                );
+              }}
+              title="ลบหน้านี้"
+              className="rounded p-1 text-slate-400 hover:text-rose-300"
             >
-              <Undo2 className="h-4 w-4 text-cyan-300" />
-              Undo {undoStack.length > 0 ? `(${undoStack.length})` : ''}
+              <Trash2 className="h-3 w-3" />
             </button>
-          </div>
+          )}
+        </div>
+
+        {/* Record / Save / Tactical / Settings */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Recording Indicator or Save Menu */}
+          {recorder.isRecording ? (
+            <div className="flex items-center gap-1 rounded-xl border border-rose-500/50 bg-rose-500/20 px-2.5 py-1 text-xs font-bold text-rose-100">
+              <span className="h-2 w-2 rounded-full bg-rose-400 animate-pulse" />
+              <span className="font-mono">
+                {String(Math.floor(recorder.elapsedSec / 60)).padStart(2, '0')}:
+                {String(recorder.elapsedSec % 60).padStart(2, '0')}
+              </span>
+              <button
+                type="button"
+                onClick={recorder.isPaused ? recorder.resumeRecording : recorder.pauseRecording}
+                className="rounded bg-slate-900/70 px-1.5 py-0.5 text-[10px]"
+              >
+                {recorder.isPaused ? 'ต่อ' : 'พัก'}
+              </button>
+              <button
+                type="button"
+                onClick={recorder.stopAndDownload}
+                className="rounded bg-rose-600 px-2 py-0.5 text-[10px] text-white"
+              >
+                หยุด & บันทึก
+              </button>
+            </div>
+          ) : (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowSaveMenu((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <Save className="h-3.5 w-3.5" />
+                บันทึกการสอน
+              </button>
+
+              {showSaveMenu && (
+                <div className="absolute right-0 top-10 z-50 w-64 rounded-2xl border border-slate-700 bg-slate-900 p-2 text-xs shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSaveMenu(false);
+                      void recorder.startRecording(inkCanvasRef.current);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-rose-200 hover:bg-slate-800"
+                  >
+                    <Video className="h-4 w-4 text-rose-400" />
+                    อัดวิดีโอการสอน + เสียง (.webm)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSaveMenu(false);
+                      downloadBoardProject({
+                        title: session?.title ?? 'GorClass AI',
+                        board,
+                        notes: notesDraft,
+                        answerKey: answerKeyDraft,
+                        roster,
+                      });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-cyan-200 hover:bg-slate-800"
+                  >
+                    <Download className="h-4 w-4 text-cyan-400" />
+                    เซฟโปรเจกต์กระดาน (.gorclass.json)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => projectInputRef.current?.click()}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <FolderOpen className="h-4 w-4 text-amber-300" />
+                    เปิดไฟล์กระดานที่เซฟไว้
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSaveMenu(false);
+                      void exportBoardPageToPng(activePage);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-200 hover:bg-slate-800"
+                  >
+                    <ImageIcon className="h-4 w-4 text-indigo-300" />
+                    ส่งออกหน้ากระดานเป็นภาพ PNG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSaveMenu(false);
+                      downloadAttendanceCsv(attendance, {
+                        pin,
+                        title: session?.title,
+                        scores,
+                      });
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-emerald-200 hover:bg-slate-800"
+                  >
+                    <FileUp className="h-4 w-4 text-emerald-400" />
+                    ส่งออกเช็กชื่อ + คะแนน (CSV ปถ.05)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!session) return;
+              void sync.setBlackout(pin, !isBlackout, 'วางปากกา มองครู');
+            }}
+            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+              isBlackout ? 'bg-rose-600 text-white' : 'border border-slate-700 bg-slate-900 text-slate-200'
+            }`}
+          >
+            {isBlackout ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
+            พักจอ
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!session) return;
+              void sync.setLocked(pin, !isLocked);
+            }}
+            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+              isLocked ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 bg-slate-900 text-slate-200'
+            }`}
+          >
+            {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+            ล็อก
+          </button>
+
+          <button
+            type="button"
+            disabled={undoStack.length === 0}
+            onClick={() => void handleUndo()}
+            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-35"
+            title="Undo"
+          >
+            <Undo2 className="h-3.5 w-3.5 text-cyan-300" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRotatePin()}
+            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-rose-300"
+            title="สร้างรหัส PIN ใหม่"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800"
+            title="ตั้งค่าและเชื่อมต่อ"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
         </div>
       </header>
 
-      {/* Main 2-Column Bento Workspace */}
-      <main className="mx-auto grid w-full max-w-7xl flex-1 gap-6 px-4 py-6 md:px-6 lg:grid-cols-[1.2fr_0.95fr]">
-        {/* LEFT COLUMN: Public Stage Control Deck */}
-        <section className="flex flex-col gap-5">
-          {/* Widget Mode Tabs */}
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-3">
-            <div className="mb-2 px-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              ควบคุมการแสดงผลบนจอ Stage (Public View)
-            </div>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
-              {(
-                [
-                  { id: 'welcome', label: 'QR ต้อนรับ', icon: QrCode },
-                  { id: 'media', label: 'ฉายสื่อ/สไลด์', icon: Presentation },
-                  { id: 'whiteboard', label: 'กระดานเขียนสด', icon: PenTool },
-                  { id: 'timer', label: 'จับเวลา', icon: Timer },
-                  { id: 'picker', label: 'สุ่มชื่อ', icon: Shuffle },
-                  { id: 'sound', label: 'วัดเสียง', icon: Mic },
-                  { id: 'prompt', label: 'โจทย์ & เฉลย', icon: Eye },
-                ] as const
-              ).map(({ id, label, icon: Icon }) => {
-                const active = activeWidget === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => void switchWidget(id)}
-                    className={`flex items-center justify-center gap-2 rounded-2xl px-3 py-3 text-xs font-bold transition ${
-                      active
-                        ? 'bg-gradient-to-r from-cyan-500 to-indigo-600 text-white shadow-lg shadow-cyan-500/20'
-                        : 'bg-slate-950/70 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+      {/* MAIN FREEFORM WORKSPACE: Left Dock + Center Canvas + Right Edge Drawers */}
+      <div className="relative flex flex-1 overflow-hidden">
+        {/* LEFT DOCK: Media & Teaching Tools (Click or Drag onto Board) */}
+        <aside className="flex w-16 shrink-0 flex-col items-center gap-1.5 overflow-y-auto border-r border-slate-800 bg-slate-950/90 px-1.5 py-2.5 sm:w-20">
+          <div className="text-[9px] font-bold uppercase tracking-wider text-slate-500">สื่อสอน</div>
+          {(
+            [
+              { type: 'image', label: 'รูปภาพ', icon: ImageIcon, cls: 'text-cyan-300' },
+              { type: 'pdf_slide', label: 'PDF/PPT', icon: FileText, cls: 'text-indigo-300' },
+              { type: 'youtube', label: 'YouTube', icon: Youtube, cls: 'text-rose-400' },
+              { type: 'embed', label: 'ลิงก์สื่อ', icon: Link2, cls: 'text-emerald-300' },
+              { type: 'note', label: 'โน้ต/โจทย์', icon: StickyNote, cls: 'text-amber-300' },
+            ] as const
+          ).map(({ type, label, icon: Icon, cls }) => (
+            <button
+              key={type}
+              type="button"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-gorclass-tool', type);
+              }}
+              onClick={() => handleDockClickOrDrop(type)}
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
+            >
+              <Icon className={`h-4 w-4 ${cls}`} />
+              <span className="truncate">{label}</span>
+            </button>
+          ))}
+
+          <button
+            type="button"
+            onClick={() => cameraInputRef.current?.click()}
+            className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
+            title="ถ่ายภาพสมุด/ใบงานด้วยกล้องแท็บเล็ต"
+          >
+            <Camera className="h-4 w-4 text-sky-300" />
+            <span className="truncate">กล้องถ่าย</span>
+          </button>
+
+          <div className="mt-1 border-t border-slate-800 pt-1.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
+            เครื่องมือ
           </div>
+          {(
+            [
+              { type: 'timer', label: 'จับเวลา', icon: Timer, cls: 'text-cyan-300' },
+              { type: 'sound', label: 'วัดเสียง', icon: Mic, cls: 'text-emerald-300' },
+              { type: 'randomizer', label: 'สุ่มเลือก', icon: Shuffle, cls: 'text-indigo-300' },
+              { type: 'poll', label: 'โหวตสด', icon: Vote, cls: 'text-amber-300' },
+              { type: 'comment_wall', label: 'คอมเมนต์', icon: MessageSquare, cls: 'text-sky-300' },
+              { type: 'buzzer', label: 'แย่งตอบ', icon: Zap, cls: 'text-rose-300' },
+              { type: 'dice', label: 'ลูกเต๋า', icon: Dices, cls: 'text-purple-300' },
+              { type: 'qr', label: 'QR ลอย', icon: QrCode, cls: 'text-slate-200' },
+            ] as const
+          ).map(({ type, label, icon: Icon, cls }) => (
+            <button
+              key={type}
+              type="button"
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('application/x-gorclass-tool', type);
+              }}
+              onClick={() => handleDockClickOrDrop(type)}
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
+            >
+              <Icon className={`h-4 w-4 ${cls}`} />
+              <span className="truncate">{label}</span>
+            </button>
+          ))}
+        </aside>
 
-          {/* Active Widget Control Panel */}
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
-            {activeWidget === 'welcome' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-lg font-bold text-white">
-                    หน้าจอต้อนรับ & QR Pairing
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setShowPrintModal(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
-                  >
-                    <Printer className="h-4 w-4" />
-                    พิมพ์ QR สำรอง
-                  </button>
-                </div>
-                <p className="text-sm text-slate-300">
-                  จอ Stage กำลังแสดงรหัส PIN <span className="font-mono font-bold text-cyan-300">{pin}</span>{' '}
-                  และ QR Code ให้นักเรียนสแกนเข้าห้องเพื่อเช็กชื่ออัตโนมัติ
-                </p>
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 text-xs text-slate-400">
-                  ลิงก์เข้าเรียนตรง:{' '}
-                  <a href={joinUrl} target="_blank" rel="noreferrer" className="text-cyan-300 underline">
-                    {joinUrl}
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {activeWidget === 'timer' && (
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-white">
-                      Multi-phase Timer
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      เปลี่ยนขั้นอัตโนมัติพร้อมเสียงแจ้งเตือน (ทำงานต่อได้แม้เน็ตหลุด)
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void syncTimerToStage({
-                        ...timerPayload,
-                        ttsEnabled: !timerPayload.ttsEnabled,
-                        updatedAtMs: Date.now(),
-                      })
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ${
-                      timerPayload.ttsEnabled
-                        ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/30'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {timerPayload.ttsEnabled ? (
-                      <Volume2 className="h-4 w-4" />
-                    ) : (
-                      <VolumeX className="h-4 w-4" />
-                    )}
-                    เสียงอ่านภาษาไทย (TTS)
-                  </button>
-                </div>
-
-                {/* Live Timer Preview & Controls */}
-                <div className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-950/80 p-5 sm:flex-row">
-                  <div>
-                    <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
-                      {computedTimer.isCompleted
-                        ? 'ครบทุกขั้นตอนแล้ว'
-                        : `ขั้นที่ ${computedTimer.phaseIndex + 1}/${timerPayload.phases.length}: ${
-                            computedTimer.currentPhase?.label ?? ''
-                          }`}
-                    </div>
-                    <div className="font-mono mt-1 text-5xl font-extrabold text-white">
-                      {formatMmSs(computedTimer.remainingSec)}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = computedTimer.isRunning
-                          ? pauseTimerPayload(timerPayload)
-                          : startTimerPayload(timerPayload);
-                        void syncTimerToStage(next);
-                      }}
-                      className={`inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white transition ${
-                        computedTimer.isRunning
-                          ? 'bg-amber-600 hover:bg-amber-500'
-                          : 'bg-emerald-600 hover:bg-emerald-500'
-                      }`}
-                    >
-                      {computedTimer.isRunning ? (
-                        <>
-                          <Pause className="h-4 w-4" /> พักเวลา
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-4 w-4" /> เริ่มนับเวลา
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void syncTimerToStage(skipTimerPhasePayload(timerPayload))}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-3 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-                    >
-                      <SkipForward className="h-4 w-4" /> ข้ามขั้น
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        pushUndoSnapshot('รีเซ็ตเวลา');
-                        void syncTimerToStage(resetTimerPayload(timerPayload));
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-3 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-                    >
-                      <RotateCcw className="h-4 w-4" /> รีเซ็ต
-                    </button>
-                  </div>
-                </div>
-
-                {/* Presets */}
-                <div className="flex flex-wrap gap-2">
-                  {TIMER_PRESETS.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => void handleTimerPreset(preset.id)}
-                      className="rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-left text-xs transition hover:border-cyan-400/40 hover:bg-slate-800"
-                    >
-                      <div className="font-bold text-white">{preset.name}</div>
-                      <div className="text-[11px] text-slate-400">{preset.description}</div>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Phase Builder */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-300">
-                    <span>ลำดับขั้นตอนเวลา</span>
-                    <button
-                      type="button"
-                      onClick={handleAddPhase}
-                      className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> เพิ่มขั้น
-                    </button>
-                  </div>
-                  {timerPayload.phases.map((phase, idx) => (
-                    <div
-                      key={phase.id}
-                      className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5"
-                    >
-                      <span className="w-6 text-center font-mono text-xs font-bold text-slate-400">
-                        {idx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        value={phase.label}
-                        onChange={(e) => handleUpdatePhase(idx, { label: e.target.value })}
-                        className="min-w-[140px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="number"
-                          min={5}
-                          max={3600}
-                          value={phase.durationSec}
-                          onChange={(e) =>
-                            handleUpdatePhase(idx, {
-                              durationSec: Math.max(5, Number.parseInt(e.target.value || '60', 10)),
-                            })
-                          }
-                          className="w-20 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-center font-mono text-xs text-white outline-none focus:border-cyan-400"
-                        />
-                        <span className="text-xs text-slate-400">วิ</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemovePhase(idx)}
-                        disabled={timerPayload.phases.length <= 1}
-                        className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-300 disabled:opacity-30"
-                        aria-label="ลบขั้นเวลา"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {activeWidget === 'picker' && (
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-white">
-                      สุ่มชื่อนักเรียนแบบไม่ซ้ำ (No-Repeat Picker)
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      เหลือคิวที่ยังไม่ถูกสุ่ม{' '}
-                      <span className="font-bold text-cyan-300">
-                        {remainingStudentsCount}/{roster.length}
-                      </span>{' '}
-                      คน
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPickerTts((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold ${
-                        pickerTts
-                          ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/30'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {pickerTts ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                      อ่านชื่อ
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowRosterEditor((v) => !v)}
-                      className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-                    >
-                      {showRosterEditor ? 'ปิดแก้ไขรายชื่อ' : 'แก้ไขรายชื่อ'}
-                    </button>
-                  </div>
-                </div>
-
-                {showRosterEditor && (
-                  <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-950/90 p-4">
-                    <div className="text-xs text-slate-300">
-                      กรอกรายชื่อ 1 คนต่อ 1 บรรทัด (รูปแบบ: <code className="text-cyan-300">เลขที่ ชื่อเล่น</code>)
-                    </div>
-                    <textarea
-                      rows={5}
-                      value={rosterTextDraft}
-                      onChange={(e) => setRosterTextDraft(e.target.value)}
-                      className="w-full rounded-xl border border-slate-700 bg-slate-900 p-3 font-mono text-xs text-white outline-none focus:border-cyan-400"
-                    />
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={handleSaveRoster}
-                        className="rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400"
-                      >
-                        บันทึกรายชื่อ ({parseRosterText(rosterTextDraft).length} คน)
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex flex-col items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-950/80 p-5 sm:flex-row">
-                  <div>
-                    <div className="text-xs uppercase tracking-wider text-slate-400">
-                      ผู้โชคดีล่าสุด
-                    </div>
-                    <div className="font-display mt-1 text-2xl font-extrabold text-white">
-                      {selectedStudent
-                        ? `เลขที่ ${selectedStudent.no} • ${selectedStudent.nickname}`
-                        : 'ยังไม่ได้สุ่มในรอบนี้'}
-                    </div>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handlePickStudent()}
-                      disabled={remainingStudentsCount === 0}
-                      className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-cyan-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <Shuffle className="h-4 w-4" />
-                      {remainingStudentsCount === 0 ? 'สุ่มครบทุกคนแล้ว' : 'สุ่มชื่อเลย!'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleResetPicker()}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-xs font-semibold text-slate-200 hover:bg-slate-800"
-                    >
-                      <RotateCcw className="h-4 w-4" /> รีเซ็ตรอบ
-                    </button>
-                  </div>
-                </div>
-
-                {pickerHistory.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-slate-400">สุ่มไปแล้ว:</span>
-                    {pickerHistory.map((item) => (
-                      <span
-                        key={item.sid}
-                        className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1 text-xs text-slate-300"
-                      >
-                        #{item.no} {item.nickname}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeWidget === 'sound' && (
-              <div className="space-y-5">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-white">
-                    Sound Level Meter (ฝั่งจอ Stage)
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-400">
-                    ไมโครโฟนวัดเสียงทำงานเฉพาะบนเครื่องจอใหญ่หน้าห้อง (Stage) ครูปรับเพดานความดังที่ยอมรับได้จากตรงนี้
-                  </p>
-                </div>
-
-                <div className="rounded-2xl border border-slate-800 bg-slate-950/80 p-5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-slate-200">
-                      เพดานแจ้งเตือนเสียงดัง (Threshold)
-                    </span>
-                    <span className="font-mono text-2xl font-extrabold text-cyan-300">
-                      {soundPayload.thresholdDb} dB
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={55}
-                    max={95}
-                    step={1}
-                    value={soundPayload.thresholdDb}
-                    onChange={(e) =>
-                      void updateSoundConfig(
-                        Number.parseInt(e.target.value, 10),
-                        soundPayload.sensitivity,
-                        soundPayload.label,
-                      )
-                    }
-                    className="mt-4 w-full accent-cyan-400"
-                  />
-                  <div className="mt-4 grid grid-cols-3 gap-2">
-                    {(
-                      [
-                        {
-                          sensitivity: 'quiet',
-                          db: 65,
-                          title: 'เงียบสงบ',
-                          label: 'โหมดอ่าน/สอบเงียบ (65 dB)',
-                        },
-                        {
-                          sensitivity: 'normal',
-                          db: 75,
-                          title: 'ทำงานกลุ่ม',
-                          label: 'โหมดทำงานกลุ่ม (75 dB)',
-                        },
-                        {
-                          sensitivity: 'lively',
-                          db: 86,
-                          title: 'กิจกรรมคึกคัก',
-                          label: 'โหมดกิจกรรมอภิปราย (86 dB)',
-                        },
-                      ] as const
-                    ).map((preset) => (
-                      <button
-                        key={preset.sensitivity}
-                        type="button"
-                        onClick={() =>
-                          void updateSoundConfig(preset.db, preset.sensitivity, preset.label)
-                        }
-                        className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
-                          soundPayload.sensitivity === preset.sensitivity
-                            ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-200'
-                            : 'border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        <div>{preset.title}</div>
-                        <div className="font-mono text-[11px] opacity-80">{preset.db} dB</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {activeWidget === 'prompt' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="font-display text-lg font-bold text-white">
-                      โจทย์คำถาม & ระบบซ่อน/เปิดเฉลย
-                    </h2>
-                    <p className="text-xs text-slate-400">
-                      เฉลยในช่อง Private ขวาจะไม่ถูกส่งขึ้นจอ Stage จนกว่าครูจะกดปุ่ม Reveal เฉลย
-                    </p>
-                  </div>
-                </div>
-
-                <input
-                  type="text"
-                  value={promptTitle}
-                  onChange={(e) => setPromptTitle(e.target.value)}
-                  placeholder="หัวข้อกิจกรรม"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm font-semibold text-white outline-none focus:border-cyan-400"
-                />
-                <textarea
-                  rows={3}
-                  value={promptQuestion}
-                  onChange={(e) => setPromptQuestion(e.target.value)}
-                  placeholder="พิมพ์คำถามที่จะแสดงบนจอใหญ่..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3.5 text-sm text-white outline-none focus:border-cyan-400"
-                />
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs text-slate-400">
-                    สถานะเฉลยบนจอ:{' '}
-                    <strong className={isRevealed ? 'text-emerald-300' : 'text-amber-300'}>
-                      {isRevealed ? 'กำลังเปิดเฉลย' : 'ซ่อนอยู่ (ปลอดภัย)'}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handlePushPrompt()}
-                    className="rounded-xl bg-cyan-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-cyan-400"
-                  >
-                    อัปเดตโจทย์ขึ้นจอ Stage
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {activeWidget === 'media' && (
-              <MediaPresenterPanel
-                activeMedia={mediaPayload}
-                onPublishMedia={(next) => void handlePublishMedia(next)}
-              />
-            )}
-
-            {activeWidget === 'whiteboard' && (
-              <div className="space-y-3">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-white">
-                    กระดานเขียนสด (Live Whiteboard)
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    ใช้ปากกา Apple Pencil / S-Pen หรือนิ้ววาดบนแท็บเล็ต ลายเส้นจะขึ้นจอทีวี `/stage` ทันที
-                  </p>
-                </div>
-                <WhiteboardCanvas
-                  strokes={whiteboardPayload.strokes}
-                  background={whiteboardPayload.background}
-                  interactive
-                  onStrokesChange={(next) => void handleWhiteboardChange(next)}
-                  onBackgroundChange={(bg) =>
-                    void handleWhiteboardChange(whiteboardPayload.strokes, bg)
-                  }
-                />
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* RIGHT COLUMN: Strict Teacher Private Layer */}
-        <aside className="flex flex-col gap-5">
-          {/* Traffic Light Dashboard (with live named roster + auto-dismiss toasts) */}
-          <TrafficLightPrivatePanel
-            trafficStats={trafficStats}
-            attendance={attendance}
-            onReset={() => void sync.resetTrafficLight(pin, trafficNonce + 1)}
-          />
-
-          {/* Speaker Notes & Answer Key (Private) */}
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="h-4 w-4 text-indigo-300" />
-                <h2 className="font-display text-base font-bold text-white">
-                  โพยการสอน & เฉลยส่วนตัว
-                </h2>
-              </div>
-              <span className="text-[11px] text-emerald-300">
-                {notesSavedAt || privDoc ? 'บันทึกใน Private Layer แล้ว' : 'กำลังเตรียม...'}
-              </span>
+        {/* CENTER FREEFORM BOARD + BOTTOM DRAWING BAR */}
+        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-slate-950 p-2 sm:p-3">
+          {(statusBanner || recorder.error) && (
+            <div className="mb-1 rounded-full border border-cyan-400/30 bg-cyan-500/15 px-4 py-1 text-xs font-semibold text-cyan-200">
+              {recorder.error ?? statusBanner}
             </div>
+          )}
 
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                Speaker Notes (โพยการสอน — Stage และนักเรียนไม่เห็น)
-              </label>
-              <textarea
-                rows={3}
-                value={notesDraft}
-                onChange={(e) => setNotesDraft(e.target.value)}
-                placeholder="จดลำดับการสอน จุดเน้นย้ำ หรือคำถามต่อยอด..."
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-100 outline-none focus:border-indigo-400"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-300">
-                Answer Key (เฉลย — ส่งขึ้นจอ Stage เฉพาะเมื่อกด Reveal เฉลย)
-              </label>
-              <textarea
-                rows={2}
-                value={answerKeyDraft}
-                onChange={(e) => setAnswerKeyDraft(e.target.value)}
-                placeholder="พิมพ์เฉลยคำตอบเก็บไว้ล่วงหน้า..."
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-100 outline-none focus:border-emerald-400"
+          {/* 16:9 Canvas Container */}
+          <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
+            <div className="w-full max-w-5xl">
+              <SmartBoardCanvas
+                page={activePage}
+                laser={board.laser}
+                interactive
+                interactionMode={interactionMode}
+                activeTool={activeTool}
+                activeColor={activeColor}
+                activeWidth={activeWidth}
+                pin={pin}
+                joinUrl={joinUrl}
+                roster={roster}
+                pickedStudentIds={pickedStudentIds}
+                attendance={attendance}
+                activityResponses={activityResponses}
+                nowMs={nowMs}
+                slideDecks={slideDecks}
+                canvasElementRef={inkCanvasRef}
+                onStrokesChange={(nextStrokes: WhiteboardStroke[]) =>
+                  updateActivePage((p) => ({ ...p, strokes: nextStrokes }))
+                }
+                onLaserChange={(laser) => {
+                  void commitBoard({ ...board, laser });
+                }}
+                onShadeChange={(shade: ScreenShadeState) =>
+                  updateActivePage((p) => ({ ...p, shade }))
+                }
+                onUpdateItemGeometry={(id, patch) =>
+                  updateActivePage((p) => ({
+                    ...p,
+                    items: p.items.map((it) => (it.id === id ? { ...it, ...patch } : it)),
+                  }))
+                }
+                onBringItemToFront={(id) =>
+                  updateActivePage((p) => {
+                    const maxZ = p.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+                    return {
+                      ...p,
+                      items: p.items.map((it) => (it.id === id ? { ...it, zIndex: maxZ + 1 } : it)),
+                    };
+                  })
+                }
+                onToggleItemLock={(id) =>
+                  updateActivePage((p) => ({
+                    ...p,
+                    items: p.items.map((it) =>
+                      it.id === id ? { ...it, locked: !it.locked } : it,
+                    ),
+                  }))
+                }
+                onDeleteItem={(id) =>
+                  updateActivePage(
+                    (p) => ({ ...p, items: p.items.filter((it) => it.id !== id) }),
+                    'ลบวัตถุบนกระดาน',
+                  )
+                }
+                onUpdateItemData={(id, nextData: CanvasItemData) =>
+                  updateActivePage((p) => ({
+                    ...p,
+                    items: p.items.map((it) => (it.id === id ? { ...it, data: nextData } : it)),
+                  }))
+                }
+                onSpinStudent={handleSpinStudent}
+                onResetStudentPool={handleResetStudentPool}
+                onClearActivityResponses={(actId, targetSid) =>
+                  void sync.clearActivityResponses(pin, actId, targetSid)
+                }
+                onAwardPoint={handleAwardPoint}
+                onDropTool={handleDockClickOrDrop}
               />
             </div>
           </div>
 
-          {/* Auto-Attendance & Export ปถ.05 */}
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/70 p-6 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-base font-bold text-white">
-                  เช็กชื่ออัตโนมัติ (Auto-Attendance)
-                </h2>
-                <p className="text-xs text-slate-400">
-                  เช็กชื่อทันทีที่เข้าผ่าน PIN • รองรับส่งออก ปถ.05
-                </p>
-              </div>
+          {/* BOTTOM FLOATING INK & TEMPLATE BAR */}
+          <div className="mt-2 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs shadow-xl">
+            {/* Interaction Mode */}
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => downloadAttendanceCsv(attendance, { pin, title: session?.title })}
-                disabled={attendance.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-40"
+                onClick={() => setInteractionMode('select')}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                  interactionMode === 'select'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
               >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV (ปถ.05)
+                <MousePointer2 className="h-3.5 w-3.5" /> เลือก/ลาก
+              </button>
+              <button
+                type="button"
+                onClick={() => setInteractionMode('draw')}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                  interactionMode === 'draw'
+                    ? 'bg-indigo-500 text-white'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Pen className="h-3.5 w-3.5" /> วาดเขียน
+              </button>
+              <button
+                type="button"
+                onClick={() => setInteractionMode('laser')}
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                  interactionMode === 'laser'
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800'
+                }`}
+              >
+                <Radio className="h-3.5 w-3.5" /> เลเซอร์
               </button>
             </div>
 
-            <input
-              type="text"
-              value={attendanceQuery}
-              onChange={(e) => setAttendanceQuery(e.target.value)}
-              placeholder="ค้นหาเลขที่ หรือชื่อเล่น..."
-              className="mt-4 w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2 text-xs text-white outline-none focus:border-cyan-400"
-            />
+            {/* Drawing Tools & Shapes */}
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'pen', label: 'ปากกา', icon: Pen },
+                  { id: 'highlighter', label: 'ไฮไลต์', icon: Highlighter },
+                  { id: 'eraser', label: 'ยางลบ', icon: Eraser },
+                  { id: 'line', label: 'เส้น', icon: Minus },
+                  { id: 'arrow', label: 'ลูกศร', icon: ArrowRight },
+                  { id: 'rect', label: 'กล่อง', icon: Square },
+                  { id: 'circle', label: 'วงกลม', icon: Circle },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTool(id);
+                    setInteractionMode('draw');
+                  }}
+                  title={label}
+                  className={`rounded-lg p-1.5 transition ${
+                    interactionMode === 'draw' && activeTool === id
+                      ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
+                      : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
 
-            <div className="mt-3 max-h-56 space-y-2 overflow-y-auto pr-1">
-              {filteredAttendance.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
-                  ยังไม่มีนักเรียนเช็กชื่อเข้าห้อง (เปิดแท็บ /join?pin={pin} เพื่อทดสอบ)
-                </div>
-              ) : (
-                filteredAttendance.map((student) => (
-                  <div
-                    key={student.sid}
-                    className="flex items-center justify-between rounded-xl border border-slate-800/80 bg-slate-950/70 px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-500/15 font-mono font-bold text-cyan-300">
-                        {student.no}
-                      </span>
-                      <span className="font-semibold text-white">{student.nickname}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-emerald-300">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span className="font-mono text-[11px] text-slate-400">
-                        {new Date(student.joinedAt).toLocaleTimeString('th-TH', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  </div>
-                ))
-              )}
+            {/* Colors & Width */}
+            <div className="flex items-center gap-1.5">
+              {PEN_PRESET_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => {
+                    setActiveColor(c);
+                    if (activeTool === 'eraser') setActiveTool('pen');
+                    setInteractionMode('draw');
+                  }}
+                  className={`h-5 w-5 rounded-full border ${
+                    activeColor === c ? 'scale-110 border-white ring-2 ring-cyan-400/50' : 'border-slate-700'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+              <input
+                type="color"
+                value={activeColor}
+                onChange={(e) => {
+                  setActiveColor(e.target.value);
+                  setInteractionMode('draw');
+                }}
+                title="เลือกสีอิสระ"
+                className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+              />
+              {([2, 4, 8] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => setActiveWidth(w)}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                    activeWidth === w ? 'bg-indigo-600 text-white' : 'bg-slate-950 text-slate-400'
+                  }`}
+                >
+                  {w === 2 ? 'S' : w === 4 ? 'M' : 'L'}
+                </button>
+              ))}
+            </div>
+
+            {/* Shade + Clear Ink + Background Template */}
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  updateActivePage(
+                    (p) => ({
+                      ...p,
+                      shade: {
+                        enabled: !p.shade?.enabled,
+                        heightRatio: p.shade?.heightRatio ?? 0.55,
+                      },
+                    }),
+                    'สลับม่านบังเฉลย',
+                  )
+                }
+                className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
+                  activePage.shade?.enabled
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'border border-slate-700 bg-slate-950 text-slate-200'
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5" /> ม่านบัง
+              </button>
+
+              <button
+                type="button"
+                disabled={activePage.strokes.length === 0}
+                onClick={() =>
+                  updateActivePage((p) => ({ ...p, strokes: p.strokes.slice(0, -1) }))
+                }
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-200 disabled:opacity-35"
+                title="ย้อนเส้นล่าสุด"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={activePage.strokes.length === 0}
+                onClick={() => updateActivePage((p) => ({ ...p, strokes: [] }), 'ล้างหมึก')}
+                className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-2 py-1.5 text-rose-200 disabled:opacity-35"
+                title="ล้างลายเส้นทั้งหน้า"
+              >
+                ล้างหมึก
+              </button>
+
+              <select
+                value={activePage.background}
+                onChange={(e) =>
+                  updateActivePage(
+                    (p) => ({ ...p, background: e.target.value as WhiteboardBackground }),
+                    'เปลี่ยนพื้นหลังกระดาน',
+                  )
+                }
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
+              >
+                {BG_OPTIONS.map((bg) => (
+                  <option key={bg.id} value={bg.id}>
+                    {bg.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
-        </aside>
-      </main>
+        </main>
 
-      <BrandFooter />
+        {/* RIGHT EDGE RAIL + PRIVATE DRAWERS + SMART POPUPS */}
+        <TeacherEdgeDrawers
+          activeDrawer={activeDrawer}
+          onSelectDrawer={setActiveDrawer}
+          pin={pin}
+          sessionTitle={session?.title}
+          trafficStats={trafficStats}
+          attendance={attendance}
+          activityResponses={activityResponses}
+          scores={scores}
+          notesDraft={notesDraft}
+          answerKeyDraft={answerKeyDraft}
+          notesSaved={notesSaved}
+          roster={roster}
+          sharedResource={board.sharedResource ?? null}
+          onResetTrafficLight={() => void sync.resetTrafficLight(pin, trafficNonce + 1)}
+          onClearHandRaise={(targetSid) =>
+            void sync.clearActivityResponses(pin, 'hand_raise', targetSid)
+          }
+          onAwardPoint={handleAwardPoint}
+          onAwardClassPoint={handleAwardClassPoint}
+          onResetScores={() => setScores({})}
+          onNotesChange={setNotesDraft}
+          onAnswerKeyChange={setAnswerKeyDraft}
+          onSaveRoster={(nextRoster) => {
+            setRoster(nextRoster);
+            saveTeacherRoster(nextRoster);
+            setPickedStudentIds([]);
+          }}
+          onPushResource={(res: SharedResourcePush | null) => {
+            void commitBoard({ ...board, sharedResource: res }, 'แชร์ลิงก์ให้นักเรียน');
+          }}
+        />
+      </div>
+
+      <TeacherNotificationToasts toasts={toasts} />
+      <BrandFooter compact />
+
+      {/* Quick Link Modal (YouTube / Canva / Slides / PowerPoint Online / PhET / GeoGebra) */}
+      {linkPromptKind && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-3xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-bold text-white">
+                {linkPromptKind === 'youtube'
+                  ? 'เพิ่มคลิปวิดีโอ YouTube ลงกระดาน'
+                  : 'เพิ่มลิงก์งานนำเสนอ / สื่อการสอน'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLinkPromptKind(null)}
+                className="rounded-full bg-slate-800 p-1.5 text-slate-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              {linkPromptKind === 'youtube'
+                ? 'วางลิงก์ YouTube เพื่อฉายบนกระดานและสั่งเล่น/หยุดจากแท็บเล็ต'
+                : 'รองรับลิงก์ Canva, Google Slides, PowerPoint Online (OneDrive), PhET, GeoGebra'}
+            </p>
+            {linkErr && (
+              <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/15 p-2.5 text-xs text-rose-200">
+                {linkErr}
+              </div>
+            )}
+            <div className="mt-4 space-y-3">
+              <input
+                type="text"
+                value={linkTitleInput}
+                onChange={(e) => setLinkTitleInput(e.target.value)}
+                placeholder="ชื่อสื่อ (ไม่บังคับ)"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white"
+              />
+              <input
+                type="url"
+                value={linkUrlInput}
+                onChange={(e) => setLinkUrlInput(e.target.value)}
+                placeholder="https://..."
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-white"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setLinkPromptKind(null)}
+                  className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmLinkModal}
+                  className="rounded-xl bg-cyan-500 px-5 py-2 text-xs font-bold text-slate-950"
+                >
+                  วางลงกระดาน
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPrintModal && (
         <PrintablePinCard
@@ -1436,6 +1670,17 @@ export function ControllerPage() {
           title={session?.title ?? 'GorClass AI • PTN Smart Board'}
           joinUrl={joinUrl}
           onClose={() => setShowPrintModal(false)}
+        />
+      )}
+
+      {showSettingsModal && (
+        <BoardSettingsModal
+          settings={settings}
+          onChangeSettings={(next) => {
+            setSettings(next);
+            window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+          }}
+          onClose={() => setShowSettingsModal(false)}
         />
       )}
     </div>

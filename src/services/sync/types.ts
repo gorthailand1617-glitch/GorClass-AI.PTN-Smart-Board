@@ -3,6 +3,7 @@ import type {
   PresenceDoc,
   PrivateTeacherDoc,
   PublicAttendanceSummary,
+  ResponseDoc,
   SessionDoc,
   StageState,
   TrafficLightStats,
@@ -36,7 +37,7 @@ export interface ControllerSyncClient {
   savePrivateData(
     pin: string,
     tid: string,
-    patch: Partial<Pick<PrivateTeacherDoc, 'notes' | 'answerKey' | 'aiSummary'>>,
+    patch: Partial<Pick<PrivateTeacherDoc, 'notes' | 'answerKey' | 'aiSummary' | 'scores'>>,
   ): Promise<void>;
   subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn;
   subscribePrivateData(
@@ -51,6 +52,8 @@ export interface ControllerSyncClient {
     resetNonce: number,
     onChange: (stats: TrafficLightStats) => void,
   ): UnsubscribeFn;
+  subscribeActivityResponses(pin: string, onChange: (rows: ResponseDoc[]) => void): UnsubscribeFn;
+  clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void>;
   resetTrafficLight(pin: string, nextNonce: number): Promise<void>;
   sendHeartbeat(pin: string, deviceId: string): Promise<void>;
 }
@@ -87,5 +90,13 @@ export interface StudentSyncClient {
     vote: TrafficLightVote,
     resetNonce: number,
   ): Promise<void>;
+  submitActivityResponse(
+    pin: string,
+    actId: string,
+    sid: string,
+    answer: string,
+    resetNonce?: number,
+  ): Promise<void>;
+  clearActivityResponse(pin: string, actId: string, sid: string): Promise<void>;
   sendStudentHeartbeat(pin: string, sid: string): Promise<void>;
 }

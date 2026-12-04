@@ -1,6 +1,7 @@
 import {
   Timestamp,
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -10,12 +11,14 @@ import {
   writeBatch,
   type DocumentData,
 } from 'firebase/firestore';
+import { sanitizeStageForPublic } from '../../lib/canvasHelpers';
 import { ensureAnonymousAuth, getFirebaseServices } from '../../lib/firebase';
 import type {
   AttendanceDoc,
   PresenceDoc,
   PrivateTeacherDoc,
   PublicAttendanceSummary,
+  ResponseDoc,
   SessionDoc,
   StageState,
   TrafficLightVote,
@@ -149,20 +152,7 @@ export function createFirestoreControllerSync(): ControllerSyncClient {
     async updateStage(pin: string, stage: StageState): Promise<void> {
       await ensureAnonymousAuth();
       const db = requireDb();
-      const sanitizedStage: StageState = { ...stage, updatedAt: Date.now() };
-      if (
-        sanitizedStage.payload.kind === 'prompt' &&
-        !sanitizedStage.isRevealed &&
-        sanitizedStage.payload.data.answerPreview
-      ) {
-        sanitizedStage.payload = {
-          kind: 'prompt',
-          data: {
-            title: sanitizedStage.payload.data.title,
-            question: sanitizedStage.payload.data.question,
-          },
-        };
-      }
+      const sanitizedStage = sanitizeStageForPublic(stage);
       await updateDoc(doc(db, 'sessions', pin), { stage: sanitizedStage });
     },
 
@@ -340,6 +330,51 @@ export function createFirestoreControllerSync(): ControllerSyncClient {
       };
     },
 
+    subscribeActivityResponses(pin: string, onChange: (rows: ResponseDoc[]) => void): UnsubscribeFn {
+      const db = requireDb();
+      let unsubInner: UnsubscribeFn = () => {};
+      let cancelled = false;
+      void ensureAnonymousAuth().then(() => {
+        if (cancelled) return;
+        const col = collection(db, 'sessions', pin, 'responses', 'hand_raise', 'submissions');
+        unsubInner = onSnapshot(col, (snap) => {
+          onChange(
+            snap.docs.map((d) => {
+              const raw = d.data();
+              return {
+                sid: String(raw.sid ?? d.id),
+                actId: String(raw.actId ?? 'hand_raise'),
+                answer: String(raw.answer ?? ''),
+                isApproved: true,
+                resetNonce: Number(raw.resetNonce ?? 0),
+                ts: toMillis(raw.ts),
+              };
+            }),
+          );
+        });
+      });
+      return () => {
+        cancelled = true;
+        unsubInner();
+      };
+    },
+
+    async clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void> {
+      await ensureAnonymousAuth();
+      const db = requireDb();
+      if (sid) {
+        await deleteDoc(doc(db, 'sessions', pin, 'responses', actId, 'submissions', sid));
+        return;
+      }
+      const col = collection(db, 'sessions', pin, 'responses', actId, 'submissions');
+      const snap = await getDocs(col);
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    },
+
     async resetTrafficLight(pin: string, nextNonce: number): Promise<void> {
       await ensureAnonymousAuth();
       const db = requireDb();
@@ -479,6 +514,31 @@ export function createFirestoreStudentSync(): StudentSyncClient {
         resetNonce,
         ts: Date.now(),
       });
+    },
+
+    async submitActivityResponse(
+      pin: string,
+      actId: string,
+      _sid: string,
+      answer: string,
+      resetNonce = 0,
+    ): Promise<void> {
+      const uid = await ensureAnonymousAuth();
+      const db = requireDb();
+      await setDoc(doc(db, 'sessions', pin, 'responses', actId.slice(0, 64), 'submissions', uid), {
+        sid: uid,
+        actId: actId.slice(0, 64),
+        answer: answer.slice(0, 500),
+        isApproved: true,
+        resetNonce,
+        ts: Date.now(),
+      });
+    },
+
+    async clearActivityResponse(pin: string, actId: string, _sid: string): Promise<void> {
+      const uid = await ensureAnonymousAuth();
+      const db = requireDb();
+      await deleteDoc(doc(db, 'sessions', pin, 'responses', actId.slice(0, 64), 'submissions', uid));
     },
 
     async sendStudentHeartbeat(pin: string, _sid: string): Promise<void> {

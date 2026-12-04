@@ -1,0 +1,500 @@
+import type {
+  CanvasBoardPayload,
+  CanvasItem,
+  CanvasItemType,
+  CanvasPage,
+  PickedStudentRef,
+  WhiteboardBackground,
+  WhiteboardStroke,
+  WhiteboardTool,
+} from '../types';
+import { isSafeExternalResourceUrl, isSafeMediaImageSrc, parseMediaUrl } from './mediaParser';
+
+const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
+  'image',
+  'pdf_slide',
+  'youtube',
+  'embed',
+  'note',
+  'timer',
+  'sound',
+  'randomizer',
+  'poll',
+  'comment_wall',
+  'buzzer',
+  'dice',
+  'qr',
+]);
+
+const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
+  'dark',
+  'light',
+  'grid',
+  'lined',
+  'dots',
+  'venn',
+  'tchart',
+  'kwl',
+]);
+
+const ALLOWED_TOOLS = new Set<WhiteboardTool>([
+  'pen',
+  'highlighter',
+  'eraser',
+  'line',
+  'arrow',
+  'rect',
+  'circle',
+]);
+
+function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
+  if (!Array.isArray(raw)) return [];
+  const result: WhiteboardStroke[] = [];
+  for (const s of raw.slice(0, 300)) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
+    const stroke = s as Partial<WhiteboardStroke>;
+    if (!ALLOWED_TOOLS.has(stroke.tool as WhiteboardTool) || !Array.isArray(stroke.points)) {
+      continue;
+    }
+    const pts: Array<[number, number]> = [];
+    for (const pt of stroke.points.slice(0, 500)) {
+      if (
+        Array.isArray(pt) &&
+        pt.length >= 2 &&
+        typeof pt[0] === 'number' &&
+        typeof pt[1] === 'number' &&
+        Number.isFinite(pt[0]) &&
+        Number.isFinite(pt[1])
+      ) {
+        pts.push([Math.max(0, Math.min(1, pt[0])), Math.max(0, Math.min(1, pt[1]))]);
+      }
+    }
+    if (pts.length === 0) continue;
+    result.push({
+      id: typeof stroke.id === 'string' ? stroke.id.slice(0, 64) : `st-${result.length}`,
+      tool: stroke.tool as WhiteboardTool,
+      color: typeof stroke.color === 'string' ? stroke.color.slice(0, 32) : '#22d3ee',
+      width:
+        typeof stroke.width === 'number' && Number.isFinite(stroke.width)
+          ? Math.max(1, Math.min(40, stroke.width))
+          : 4,
+      points: pts,
+    });
+  }
+  return result;
+}
+
+export interface SavedBoardProjectV3 {
+  schemaVersion: 3;
+  savedAt: number;
+  title: string;
+  board: CanvasBoardPayload;
+  notes?: string;
+  answerKey?: string;
+  roster?: PickedStudentRef[];
+}
+
+export function serializeBoardProject(input: {
+  title: string;
+  board: CanvasBoardPayload;
+  notes?: string;
+  answerKey?: string;
+  roster?: PickedStudentRef[];
+}): string {
+  const payload: SavedBoardProjectV3 = {
+    schemaVersion: 3,
+    savedAt: Date.now(),
+    title: input.title,
+    board: input.board,
+    notes: input.notes ?? '',
+    answerKey: input.answerKey ?? '',
+    roster: input.roster,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const item = raw as CanvasItem;
+  if (
+    typeof item.id !== 'string' ||
+    !item.id.trim() ||
+    !ALLOWED_CANVAS_TYPES.has(item.type) ||
+    !item.data ||
+    typeof item.data !== 'object' ||
+    Array.isArray(item.data) ||
+    item.data.kind !== item.type
+  ) {
+    return null;
+  }
+
+  const nextItem: CanvasItem = {
+    ...item,
+    id: item.id.slice(0, 80),
+    x: Number.isFinite(item.x) ? Math.max(0, Math.min(0.92, item.x)) : 0.08,
+    y: Number.isFinite(item.y) ? Math.max(0, Math.min(0.92, item.y)) : 0.08,
+    w: Number.isFinite(item.w) ? Math.max(0.14, Math.min(1, item.w)) : 0.4,
+    h: Number.isFinite(item.h) ? Math.max(0.12, Math.min(1, item.h)) : 0.35,
+    zIndex: Number.isFinite(item.zIndex) ? Math.max(0, Math.min(1000, item.zIndex)) : 1,
+    locked: Boolean(item.locked),
+  };
+
+  const itemData = nextItem.data;
+  if (
+    itemData.kind === 'image' ||
+    itemData.kind === 'pdf_slide' ||
+    itemData.kind === 'youtube' ||
+    itemData.kind === 'embed'
+  ) {
+    if (itemData.kind === 'image' || itemData.kind === 'pdf_slide') {
+      if (typeof itemData.url !== 'string' || !isSafeMediaImageSrc(itemData.url)) {
+        return null;
+      }
+      nextItem.data = {
+        ...itemData,
+        title: typeof itemData.title === 'string' ? itemData.title.slice(0, 120) : 'สื่อการสอน',
+        annotations: sanitizeStrokes(itemData.annotations),
+      };
+    } else {
+      if (typeof itemData.url !== 'string') return null;
+      const parsed = parseMediaUrl(itemData.url);
+      if (!parsed.ok) return null;
+      nextItem.data = {
+        ...itemData,
+        title: typeof itemData.title === 'string' ? itemData.title.slice(0, 120) : parsed.title,
+        url: parsed.embedUrl,
+        videoId: parsed.videoId,
+        annotations: sanitizeStrokes(itemData.annotations),
+      };
+    }
+  } else if (
+    !('data' in itemData) ||
+    !itemData.data ||
+    typeof itemData.data !== 'object' ||
+    Array.isArray(itemData.data)
+  ) {
+    return null;
+  } else if (itemData.kind === 'note') {
+    const n = itemData.data;
+    nextItem.data = {
+      kind: 'note',
+      data: {
+        title: typeof n.title === 'string' ? n.title.slice(0, 120) : 'บันทึก / โจทย์',
+        text: typeof n.text === 'string' ? n.text.slice(0, 2000) : '',
+        answerPreview: typeof n.answerPreview === 'string' ? n.answerPreview.slice(0, 1000) : undefined,
+        isRevealed: Boolean(n.isRevealed),
+        color:
+          n.color === 'amber' ||
+          n.color === 'cyan' ||
+          n.color === 'emerald' ||
+          n.color === 'rose' ||
+          n.color === 'slate'
+            ? n.color
+            : 'amber',
+      },
+    };
+  } else if (itemData.kind === 'poll') {
+    const p = itemData.data;
+    if (!Array.isArray(p.options)) return null;
+    nextItem.data = {
+      kind: 'poll',
+      data: {
+        question: typeof p.question === 'string' ? p.question.slice(0, 300) : 'โหวตคำตอบ',
+        options: p.options.slice(0, 5).map((opt, idx) => ({
+          id: typeof opt?.id === 'string' ? opt.id.slice(0, 8) : String.fromCharCode(65 + idx),
+          label: typeof opt?.label === 'string' ? opt.label.slice(0, 120) : `ตัวเลือก ${idx + 1}`,
+        })),
+        counts: {},
+        total: 0,
+        showResults: Boolean(p.showResults),
+        correctOptionId: typeof p.correctOptionId === 'string' ? p.correctOptionId.slice(0, 8) : null,
+        resetNonce: Number.isInteger(p.resetNonce) ? p.resetNonce : 0,
+      },
+    };
+  } else if (itemData.kind === 'comment_wall') {
+    const cw = itemData.data;
+    nextItem.data = {
+      kind: 'comment_wall',
+      data: {
+        prompt: typeof cw.prompt === 'string' ? cw.prompt.slice(0, 300) : 'แสดงความคิดเห็น',
+        autoApprove: Boolean(cw.autoApprove),
+        comments: Array.isArray(cw.comments)
+          ? cw.comments.slice(0, 100).map((c, idx) => ({
+              id: typeof c?.id === 'string' ? c.id.slice(0, 64) : `cmt-imp-${idx}`,
+              no: typeof c?.no === 'string' ? c.no.slice(0, 10) : '-',
+              nickname: typeof c?.nickname === 'string' ? c.nickname.slice(0, 40) : 'นักเรียน',
+              text: typeof c?.text === 'string' ? c.text.slice(0, 500) : '',
+              ts: typeof c?.ts === 'number' && Number.isFinite(c.ts) ? c.ts : Date.now(),
+              ...(c?.pinned ? { pinned: true } : {}),
+            }))
+          : [],
+        resetNonce: Number.isInteger(cw.resetNonce) ? cw.resetNonce : 0,
+      },
+    };
+  } else if (itemData.kind === 'buzzer') {
+    const b = itemData.data;
+    nextItem.data = {
+      kind: 'buzzer',
+      data: {
+        prompt: typeof b.prompt === 'string' ? b.prompt.slice(0, 300) : 'ใครรู้คำตอบ กดปุ่มเลย!',
+        isOpen: Boolean(b.isOpen),
+        winners: Array.isArray(b.winners)
+          ? b.winners.slice(0, 50).map((w) => ({
+              no: typeof w?.no === 'string' ? w.no.slice(0, 10) : '-',
+              nickname: typeof w?.nickname === 'string' ? w.nickname.slice(0, 40) : 'นักเรียน',
+              ts: typeof w?.ts === 'number' && Number.isFinite(w.ts) ? w.ts : 0,
+            }))
+          : [],
+        resetNonce: Number.isInteger(b.resetNonce) ? b.resetNonce : 0,
+      },
+    };
+  } else if (itemData.kind === 'qr') {
+    nextItem.data = {
+      kind: 'qr',
+      data: {
+        title:
+          typeof itemData.data.title === 'string'
+            ? itemData.data.title.slice(0, 120)
+            : 'สแกน QR เข้าห้องเรียน',
+      },
+    };
+  } else if (itemData.kind === 'dice') {
+    const d = itemData.data;
+    const cnt = d.count === 1 || d.count === 2 || d.count === 3 ? d.count : 1;
+    nextItem.data = {
+      kind: 'dice',
+      data: {
+        count: cnt,
+        values: Array.isArray(d.values)
+          ? d.values
+              .slice(0, 3)
+              .map((v) => (Number.isInteger(v) && v >= 1 && v <= 6 ? v : 1))
+          : [1],
+        rollNonce: Number.isInteger(d.rollNonce) ? d.rollNonce : 0,
+      },
+    };
+  } else if (itemData.kind === 'timer') {
+    const t = itemData.data;
+    if (!Array.isArray(t.phases) || t.phases.length === 0) return null;
+    const phases = t.phases
+      .slice(0, 10)
+      .filter((ph) => ph && typeof ph === 'object' && !Array.isArray(ph))
+      .map((ph, idx) => ({
+        id: typeof ph.id === 'string' ? ph.id.slice(0, 40) : `phase-${idx + 1}`,
+        label: typeof ph.label === 'string' ? ph.label.slice(0, 60) : `ช่วงที่ ${idx + 1}`,
+        durationSec:
+          typeof ph.durationSec === 'number' && Number.isFinite(ph.durationSec)
+            ? Math.max(5, Math.min(86400, Math.round(ph.durationSec)))
+            : 300,
+        color:
+          ph.color === 'cyan' ||
+          ph.color === 'amber' ||
+          ph.color === 'emerald' ||
+          ph.color === 'indigo' ||
+          ph.color === 'rose'
+            ? ph.color
+            : ('cyan' as const),
+      }));
+    if (phases.length === 0) return null;
+    const currentPhaseIndex =
+      typeof t.currentPhaseIndex === 'number' && Number.isInteger(t.currentPhaseIndex)
+        ? Math.max(0, Math.min(phases.length - 1, t.currentPhaseIndex))
+        : 0;
+    nextItem.data = {
+      kind: 'timer',
+      data: {
+        phases,
+        currentPhaseIndex,
+        remainingSec:
+          typeof t.remainingSec === 'number' && Number.isFinite(t.remainingSec)
+            ? Math.max(0, Math.min(86400, t.remainingSec))
+            : phases[currentPhaseIndex].durationSec,
+        isRunning: Boolean(t.isRunning),
+        startedAtMs:
+          typeof t.startedAtMs === 'number' && Number.isFinite(t.startedAtMs)
+            ? t.startedAtMs
+            : null,
+        updatedAtMs:
+          typeof t.updatedAtMs === 'number' && Number.isFinite(t.updatedAtMs)
+            ? t.updatedAtMs
+            : Date.now(),
+        ttsEnabled: Boolean(t.ttsEnabled),
+      },
+    };
+  } else if (itemData.kind === 'sound') {
+    const s = itemData.data;
+    nextItem.data = {
+      kind: 'sound',
+      data: {
+        thresholdDb:
+          typeof s.thresholdDb === 'number' && Number.isFinite(s.thresholdDb)
+            ? Math.max(55, Math.min(95, Math.round(s.thresholdDb)))
+            : 75,
+        sensitivity:
+          s.sensitivity === 'quiet' || s.sensitivity === 'normal' || s.sensitivity === 'lively'
+            ? s.sensitivity
+            : 'normal',
+        label:
+          typeof s.label === 'string' && s.label.trim()
+            ? s.label.slice(0, 120)
+            : 'วัดระดับเสียงในห้อง',
+      },
+    };
+  } else if (itemData.kind === 'randomizer') {
+    const r = itemData.data;
+    nextItem.data = {
+      kind: 'randomizer',
+      data: {
+        mode:
+          r.mode === 'students' || r.mode === 'options' || r.mode === 'roles'
+            ? r.mode
+            : 'students',
+        customOptions: Array.isArray(r.customOptions)
+          ? r.customOptions
+              .slice(0, 50)
+              .filter((x): x is string => typeof x === 'string')
+              .map((x) => x.slice(0, 120))
+          : ['กลุ่ม 1', 'กลุ่ม 2', 'กลุ่ม 3', 'กลุ่ม 4'],
+        selectedText: typeof r.selectedText === 'string' ? r.selectedText.slice(0, 120) : null,
+        selectedSubtext:
+          typeof r.selectedSubtext === 'string' ? r.selectedSubtext.slice(0, 120) : undefined,
+        spinNonce: Number.isInteger(r.spinNonce) && r.spinNonce >= 0 ? r.spinNonce : 0,
+        remainingCount:
+          Number.isInteger(r.remainingCount) && r.remainingCount >= 0 ? r.remainingCount : 0,
+        totalCount: Number.isInteger(r.totalCount) && r.totalCount >= 0 ? r.totalCount : 0,
+        ttsEnabled: Boolean(r.ttsEnabled),
+      },
+    };
+  }
+  return nextItem;
+}
+
+export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
+  if (rawJson.length > 15 * 1024 * 1024) {
+    throw new Error('ขนาดไฟล์โปรเจกต์ใหญ่เกินไป');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('ไฟล์โปรเจกต์ไม่ถูกต้อง (ไม่สามารถอ่าน JSON ได้)');
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('โครงสร้างไฟล์โปรเจกต์ไม่ถูกต้อง');
+  }
+
+  const obj = parsed as Partial<SavedBoardProjectV3>;
+  if (obj.schemaVersion !== 3 || !obj.board || !Array.isArray(obj.board.pages)) {
+    throw new Error('ไฟล์นี้ไม่ใช่โปรเจกต์ GorClass AI v3.0');
+  }
+
+  const pages: CanvasPage[] = obj.board.pages
+    .filter((p): p is CanvasPage => Boolean(p && typeof p === 'object' && !Array.isArray(p)))
+    .slice(0, 20)
+    .map((p, idx) => ({
+      id: typeof p.id === 'string' ? p.id.slice(0, 64) : `page-${idx + 1}`,
+      title: typeof p.title === 'string' ? p.title.slice(0, 60) : `หน้า ${idx + 1}`,
+      background: ALLOWED_BACKGROUNDS.has(p.background) ? p.background : 'dark',
+      items: Array.isArray(p.items)
+        ? p.items
+            .slice(0, 40)
+            .map(sanitizeCanvasItemOnImport)
+            .filter((x): x is CanvasItem => x !== null)
+        : [],
+      strokes: sanitizeStrokes(p.strokes),
+      shade:
+        p.shade && typeof p.shade.enabled === 'boolean'
+          ? {
+              enabled: p.shade.enabled,
+              heightRatio: Number.isFinite(p.shade.heightRatio)
+                ? Math.max(0.1, Math.min(1, p.shade.heightRatio))
+                : 0.5,
+            }
+          : { enabled: false, heightRatio: 0.5 },
+    }));
+
+  if (pages.length === 0) {
+    throw new Error('ไม่พบหน้ากระดานในไฟล์ที่นำเข้า');
+  }
+
+  const rawSr = obj.board.sharedResource;
+  const sharedResource =
+    rawSr &&
+    typeof rawSr === 'object' &&
+    !Array.isArray(rawSr) &&
+    typeof rawSr.url === 'string' &&
+    typeof rawSr.title === 'string' &&
+    isSafeExternalResourceUrl(rawSr.url)
+      ? {
+          url: rawSr.url.trim().slice(0, 1000),
+          title: rawSr.title.trim().slice(0, 120) || 'ลิงก์สื่อการเรียน',
+          pushedAt:
+            typeof rawSr.pushedAt === 'number' && Number.isFinite(rawSr.pushedAt)
+              ? rawSr.pushedAt
+              : Date.now(),
+        }
+      : null;
+
+  const rawIndex = obj.board.activePageIndex;
+  const activePageIndex =
+    typeof rawIndex === 'number' && Number.isInteger(rawIndex)
+      ? Math.min(Math.max(0, rawIndex), pages.length - 1)
+      : 0;
+
+  const sanitizedRoster = Array.isArray(obj.roster)
+    ? obj.roster
+        .slice(0, 200)
+        .filter(
+          (r): r is PickedStudentRef =>
+            Boolean(
+              r &&
+                typeof r === 'object' &&
+                !Array.isArray(r) &&
+                typeof r.sid === 'string' &&
+                typeof r.no === 'string' &&
+                typeof r.nickname === 'string' &&
+                r.sid.trim().length > 0 &&
+                r.nickname.trim().length > 0,
+            ),
+        )
+        .map((r) => ({
+          sid: r.sid.trim().slice(0, 64),
+          no: r.no.trim().slice(0, 10),
+          nickname: r.nickname.trim().slice(0, 40),
+        }))
+    : undefined;
+
+  return {
+    schemaVersion: 3,
+    savedAt: typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) ? obj.savedAt : Date.now(),
+    title: typeof obj.title === 'string' ? obj.title.slice(0, 100) : 'กระดานสอน GorClass AI',
+    board: {
+      pages,
+      activePageIndex,
+      sharedResource,
+    },
+    notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 5000) : '',
+    answerKey: typeof obj.answerKey === 'string' ? obj.answerKey.slice(0, 2000) : '',
+    roster: sanitizedRoster,
+  };
+}
+
+export function downloadBoardProject(input: {
+  title: string;
+  board: CanvasBoardPayload;
+  notes?: string;
+  answerKey?: string;
+  roster?: PickedStudentRef[];
+}): void {
+  const json = serializeBoardProject(input);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `gorclass-board-${new Date().toISOString().slice(0, 10)}.gorclass.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

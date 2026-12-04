@@ -14,7 +14,8 @@ export type StageWidgetType =
   | 'sound'
   | 'prompt'
   | 'media'
-  | 'whiteboard';
+  | 'whiteboard'
+  | 'canvas';
 
 export type TrafficLightVote = 'green' | 'yellow' | 'red';
 
@@ -105,9 +106,24 @@ export interface WelcomePayload {
   subtitle: string;
 }
 
-export type WhiteboardTool = 'pen' | 'highlighter' | 'eraser';
+export type WhiteboardTool =
+  | 'pen'
+  | 'highlighter'
+  | 'eraser'
+  | 'line'
+  | 'arrow'
+  | 'rect'
+  | 'circle';
 
-export type WhiteboardBackground = 'dark' | 'light' | 'grid';
+export type WhiteboardBackground =
+  | 'dark'
+  | 'light'
+  | 'grid'
+  | 'lined'
+  | 'dots'
+  | 'venn'
+  | 'tchart'
+  | 'kwl';
 
 export interface WhiteboardStroke {
   id: string;
@@ -144,6 +160,166 @@ export interface MediaPayload {
   annotations: WhiteboardStroke[];
 }
 
+export type CanvasItemType =
+  | 'image'
+  | 'pdf_slide'
+  | 'youtube'
+  | 'embed'
+  | 'note'
+  | 'timer'
+  | 'sound'
+  | 'randomizer'
+  | 'poll'
+  | 'comment_wall'
+  | 'buzzer'
+  | 'dice'
+  | 'qr';
+
+export type RandomizerMode = 'students' | 'options' | 'roles';
+
+export interface PollOption {
+  id: string;
+  label: string;
+}
+
+export interface ApprovedCommentItem {
+  id: string;
+  no: string;
+  nickname: string;
+  text: string;
+  ts: number;
+  pinned?: boolean;
+}
+
+export interface BuzzerWinnerItem {
+  no: string;
+  nickname: string;
+  ts: number;
+}
+
+export interface RandomizerData {
+  mode: RandomizerMode;
+  customOptions: string[];
+  selectedText: string | null;
+  selectedSubtext?: string;
+  spinNonce: number;
+  remainingCount: number;
+  totalCount: number;
+  ttsEnabled: boolean;
+}
+
+export interface PollData {
+  question: string;
+  options: PollOption[];
+  counts: Record<string, number>;
+  total: number;
+  showResults: boolean;
+  correctOptionId?: string | null;
+  resetNonce: number;
+}
+
+export interface CommentWallData {
+  prompt: string;
+  autoApprove: boolean;
+  comments: ApprovedCommentItem[];
+  resetNonce: number;
+}
+
+export interface BuzzerData {
+  prompt: string;
+  isOpen: boolean;
+  winners: BuzzerWinnerItem[];
+  resetNonce: number;
+}
+
+export interface DiceData {
+  count: 1 | 2 | 3;
+  values: number[];
+  rollNonce: number;
+}
+
+export interface NoteData {
+  title: string;
+  text: string;
+  answerPreview?: string;
+  isRevealed?: boolean;
+  color: 'amber' | 'cyan' | 'emerald' | 'rose' | 'slate';
+}
+
+export interface QrWidgetData {
+  title: string;
+}
+
+export type CanvasItemData =
+  | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
+  | { kind: 'note'; data: NoteData }
+  | { kind: 'timer'; data: TimerPayload }
+  | { kind: 'sound'; data: SoundMeterPayload }
+  | { kind: 'randomizer'; data: RandomizerData }
+  | { kind: 'poll'; data: PollData }
+  | { kind: 'comment_wall'; data: CommentWallData }
+  | { kind: 'buzzer'; data: BuzzerData }
+  | { kind: 'dice'; data: DiceData }
+  | { kind: 'qr'; data: QrWidgetData };
+
+export interface CanvasItem {
+  id: string;
+  type: CanvasItemType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  zIndex: number;
+  locked?: boolean;
+  data: CanvasItemData;
+}
+
+export interface ScreenShadeState {
+  enabled: boolean;
+  heightRatio: number;
+}
+
+export interface LaserPointerState {
+  x: number;
+  y: number;
+  active: boolean;
+  ts: number;
+}
+
+export interface SharedResourcePush {
+  title: string;
+  url: string;
+  pushedAt: number;
+}
+
+export interface CanvasPage {
+  id: string;
+  title: string;
+  background: WhiteboardBackground;
+  items: CanvasItem[];
+  strokes: WhiteboardStroke[];
+  shade: ScreenShadeState;
+}
+
+export interface CanvasBoardPayload {
+  pages: CanvasPage[];
+  activePageIndex: number;
+  laser?: LaserPointerState;
+  sharedResource?: SharedResourcePush | null;
+}
+
+export interface TeacherSettings {
+  ttsEnabled: boolean;
+  defaultSoundDb: number;
+  autoApproveComments: boolean;
+  notifyTraffic: boolean;
+  notifyHand: boolean;
+  notifyAttendance: boolean;
+  notifyComments: boolean;
+  notifyBuzzer: boolean;
+  soundEffectsEnabled: boolean;
+}
+
 export type StagePayload =
   | { kind: 'welcome'; data: WelcomePayload }
   | { kind: 'timer'; data: TimerPayload }
@@ -151,7 +327,8 @@ export type StagePayload =
   | { kind: 'sound'; data: SoundMeterPayload }
   | { kind: 'prompt'; data: PromptPayload }
   | { kind: 'media'; data: MediaPayload }
-  | { kind: 'whiteboard'; data: WhiteboardPayload };
+  | { kind: 'whiteboard'; data: WhiteboardPayload }
+  | { kind: 'canvas'; data: CanvasBoardPayload };
 
 /**
  * StageState lives inside `sessions/{pin}.stage` (and mirrored for Stage Read-Only listeners).
@@ -206,6 +383,7 @@ export interface PrivateTeacherDoc {
   aiSummary: string;
   trafficLightStats: TrafficLightStats;
   handQueue: HandQueueItem[];
+  scores?: Record<string, number>;
   updatedAt: number;
 }
 

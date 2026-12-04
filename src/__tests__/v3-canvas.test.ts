@@ -1,0 +1,288 @@
+import { afterEach, describe, expect, it } from 'vitest';
+// @ts-expect-error Node ws module used only in Vitest integration test
+import WebSocket from 'ws';
+// @ts-expect-error ESM JS server module without d.ts
+import { createLanServer } from '../../server/lanServer.mjs';
+import { parseBoardProject, serializeBoardProject } from '../lib/boardStorage';
+import {
+  createCanvasItem,
+  createDefaultCanvasBoard,
+  extractActiveStudentActivities,
+  sanitizeStageForPublic,
+} from '../lib/canvasHelpers';
+import { buildAttendanceCsv } from '../lib/csvExport';
+import { isSafeExternalResourceUrl, parseMediaUrl } from '../lib/mediaParser';
+import {
+  createLanControllerSync,
+  createLanStageSync,
+  createLanStudentSync,
+  type WebSocketCtor,
+} from '../services/sync/lanWsSyncAdapter';
+import {
+  clearLocalSyncMemoryForTests,
+  createLocalControllerSync,
+  createLocalStageSync,
+  createLocalStudentSync,
+} from '../services/sync/localSyncAdapter';
+import type { ResponseDoc } from '../types';
+
+const WsCtor = WebSocket as unknown as WebSocketCtor;
+
+function waitFor(ms = 40): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+describe('v3.0 Canvas Helpers, Media & Board Storage', () => {
+  it('allows PhET / GeoGebra and validates safe HTTPS external resources', () => {
+    const phet = parseMediaUrl('https://phet.colorado.edu/sims/html/balloons/latest/balloons_en.html');
+    expect(phet.ok).toBe(true);
+    if (phet.ok) expect(phet.mediaType).toBe('embed');
+
+    const ggb = parseMediaUrl('https://www.geogebra.org/m/abcdef12');
+    expect(ggb.ok).toBe(true);
+
+    expect(isSafeExternalResourceUrl('https://forms.gle/abc123')).toBe(true);
+    expect(isSafeExternalResourceUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeExternalResourceUrl('http://insecure.example.com')).toBe(false);
+  });
+
+  it('serializes and parses .gorclass.json while stripping unsafe media items on import', () => {
+    const board = createDefaultCanvasBoard();
+    const poll = createCanvasItem('poll');
+    const badImage = createCanvasItem('image', {
+      data: {
+        kind: 'image',
+        mediaType: 'image',
+        title: 'Bad',
+        url: 'data:image/svg+xml;base64,PHN2Zz4=',
+        annotations: [],
+      },
+    });
+    board.pages[0].items.push(poll, badImage);
+
+    const json = serializeBoardProject({ title: 'Physics v3', board, notes: 'Note A' });
+    const loaded = parseBoardProject(json);
+
+    expect(loaded.schemaVersion).toBe(3);
+    expect(loaded.board.pages[0].items).toHaveLength(1);
+    expect(loaded.board.pages[0].items[0].type).toBe('poll');
+
+    const acts = extractActiveStudentActivities(loaded.board);
+    expect(acts.polls).toHaveLength(1);
+  });
+
+  it('exports cumulative student scores safely in CSV ปถ.05', () => {
+    const csv = buildAttendanceCsv(
+      [{ sid: 's1', no: '1', nickname: 'กอร์', joinedAt: 1_700_000_000_000, status: 'present' }],
+      { pin: '1973', scores: { s1: 12 } },
+    );
+    expect(csv).toContain('คะแนนสะสม');
+    expect(csv).toContain(',12,');
+  });
+
+  it('sanitizes canvas secrets/SIDs, rejects credential URLs, and hardens .gorclass.json imports', () => {
+    // 1. Credential URL rejection
+    expect(parseMediaUrl('https://user:secret@www.youtube.com/watch?v=dQw4w9WgXcQ').ok).toBe(false);
+    expect(isSafeExternalResourceUrl('https://user:secret@example.com')).toBe(false);
+
+    // 2. Canvas payload sanitization
+    const board = createDefaultCanvasBoard();
+    const note = createCanvasItem('note', {
+      data: {
+        kind: 'note',
+        data: {
+          title: 'Q1',
+          text: '1+1=?',
+          answerPreview: '2',
+          isRevealed: false,
+          color: 'amber',
+        },
+      },
+    });
+    const poll = createCanvasItem('poll', {
+      data: {
+        kind: 'poll',
+        data: {
+          question: 'Pick A',
+          options: [{ id: 'A', label: 'A' }],
+          counts: {},
+          total: 0,
+          showResults: false,
+          correctOptionId: 'A',
+          resetNonce: 0,
+        },
+      },
+    });
+    const buzzer = createCanvasItem('buzzer', {
+      data: {
+        kind: 'buzzer',
+        data: {
+          prompt: 'Fast',
+          isOpen: true,
+          winners: [{ no: '1', nickname: 'กอร์', ts: 100, sid: 'secret-sid' } as any],
+          resetNonce: 0,
+        },
+      },
+    });
+    const commentWall = createCanvasItem('comment_wall', {
+      data: {
+        kind: 'comment_wall',
+        data: {
+          prompt: 'Discuss',
+          autoApprove: false,
+          comments: [{ id: 'c1', no: '1', nickname: 'กอร์', text: 'ดีมาก', ts: 100, sid: 'secret-sid' } as any],
+          resetNonce: 0,
+        },
+      },
+    });
+    board.pages[0].items.push(note, poll, buzzer, commentWall);
+
+    const sanitized = sanitizeStageForPublic({
+      widget: 'canvas',
+      payload: { kind: 'canvas', data: board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: 0,
+    });
+    if (sanitized.payload.kind !== 'canvas') throw new Error('Expected canvas');
+    const items = sanitized.payload.data.pages[0].items;
+    expect((items[0].data as any).data.answerPreview).toBeUndefined();
+    expect((items[1].data as any).data.correctOptionId).toBeNull();
+    expect((items[2].data as any).data.winners[0].sid).toBeUndefined();
+    expect((items[3].data as any).data.comments[0].sid).toBeUndefined();
+
+    // 3. Hardened board import (including malformed timer/sound/randomizer)
+    const malformedJson = JSON.stringify({
+      schemaVersion: 3,
+      board: {
+        activePageIndex: Number.NaN,
+        sharedResource: { url: 'https://forms.gle/ok', title: { bad: true }, pushedAt: 1 },
+        pages: [
+          {
+            id: 'p1',
+            title: 'Test',
+            background: 'dark',
+            items: [
+              { id: 'x', type: 'poll', data: 'bad' },
+              { id: 't1', type: 'timer', data: { kind: 'timer', data: {} } },
+              { id: 's1', type: 'sound', data: { kind: 'sound', data: { thresholdDb: 999 } } },
+              { id: 'r1', type: 'randomizer', data: { kind: 'randomizer', data: {} } },
+            ],
+            strokes: [
+              { id: 's1', tool: 'pen', color: '#fff', width: 4, points: [[Number.NaN, 0.5]] },
+            ],
+          },
+        ],
+      },
+      roster: [{ bad: true }, { sid: 's1', no: '1', nickname: 'โอเค' }],
+    });
+    const parsed = parseBoardProject(malformedJson);
+    expect(parsed.board.activePageIndex).toBe(0);
+    expect(parsed.board.sharedResource).toBeNull();
+    // Broken `poll` & empty-phases `timer` are dropped; `sound` & `randomizer` are safely defaulted
+    expect(parsed.board.pages[0].items).toHaveLength(2);
+    const parsedSound = parsed.board.pages[0].items[0].data;
+    const parsedRand = parsed.board.pages[0].items[1].data;
+    expect(parsedSound.kind === 'sound' && parsedSound.data.thresholdDb).toBe(95);
+    expect(parsedRand.kind === 'randomizer' && Array.isArray(parsedRand.data.customOptions)).toBe(true);
+    expect(parsed.board.pages[0].strokes).toHaveLength(0);
+    expect(parsed.roster).toHaveLength(1);
+  });
+});
+
+describe('v3.0 Generic Activity Sync & Role Isolation', () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      await cleanups.pop()!();
+    }
+  });
+
+  it('syncs hand_raise, poll, comment, and buzzer locally with lock enforcement', async () => {
+    clearLocalSyncMemoryForTests();
+    const ctrl = createLocalControllerSync();
+    const stage = createLocalStageSync();
+    const stu = createLocalStudentSync();
+
+    await ctrl.createOrResumeSession({ pin: '3344', title: 'v3 Local' });
+    await stu.joinSession('3344', { sid: 's1', no: '1', nickname: 'กอร์' });
+
+    let responses: ResponseDoc[] = [];
+    const readResponses = () => responses;
+    const unsub = ctrl.subscribeActivityResponses('3344', (r) => {
+      responses = r;
+    });
+
+    await stu.submitActivityResponse('3344', 'poll:p1', 's1', 'A', 0);
+    await stu.submitActivityResponse('3344', 'hand_raise', 's1', 'raised', 0);
+    expect(readResponses()).toHaveLength(2);
+
+    // When locked, poll submit & clear are blocked, but hand_raise remains allowed
+    await ctrl.setLocked('3344', true);
+    await expect(stu.submitActivityResponse('3344', 'poll:p1', 's1', 'B', 0)).rejects.toThrow();
+    await expect(stu.clearActivityResponse('3344', 'poll:p1', 's1')).rejects.toThrow();
+    await stu.clearActivityResponse('3344', 'hand_raise', 's1');
+    expect(readResponses().filter((r) => r.actId === 'hand_raise')).toHaveLength(0);
+
+    expect('subscribeActivityResponses' in stage).toBe(false);
+    unsub();
+  });
+
+  it('syncs activity responses over LAN WebSocket and blocks unauthorized Stage access', async () => {
+    const lan = createLanServer({ port: 0, host: '127.0.0.1' });
+    const port = await lan.listen();
+    const wsUrl = `ws://127.0.0.1:${port}/ws`;
+
+    const ctrl = createLanControllerSync(wsUrl, WsCtor);
+    const stage = createLanStageSync(wsUrl, WsCtor);
+    const stu = createLanStudentSync(wsUrl, WsCtor);
+
+    cleanups.push(async () => {
+      ctrl.closeConnection();
+      stage.closeConnection();
+      stu.closeConnection();
+      await lan.close();
+    });
+
+    await ctrl.createOrResumeSession({ pin: '9012', title: 'LAN v3' });
+    await stu.joinSession('9012', { sid: 's9', no: '9', nickname: 'มะลิ' });
+
+    let responses: ResponseDoc[] = [];
+    const readResponses = () => responses;
+    const unsub = ctrl.subscribeActivityResponses('9012', (r) => {
+      responses = r;
+    });
+    await waitFor(50);
+
+    await stu.submitActivityResponse('9012', 'comment:c1', 's9', 'เข้าใจแล้วครับ', 0);
+    await waitFor(50);
+    expect(readResponses()).toHaveLength(1);
+    expect(readResponses()[0]?.answer).toBe('เข้าใจแล้วครับ');
+
+    // Locked session must also block student clearActivityResponse on LAN
+    await ctrl.setLocked('9012', true);
+    await expect(stu.clearActivityResponse('9012', 'comment:c1', 's9')).rejects.toThrow();
+    await ctrl.setLocked('9012', false);
+
+    await ctrl.clearActivityResponses('9012', 'comment:c1', 's9');
+    await waitFor(50);
+    expect(readResponses()).toHaveLength(0);
+
+    // Stage cannot subscribe to raw `responses` channel
+    const rogue = new WebSocket(wsUrl);
+    await new Promise<void>((resolve) => rogue.once('open', () => resolve()));
+    const reply = await new Promise<any>((resolve) => {
+      rogue.once('message', (raw: { toString(): string }) => resolve(JSON.parse(raw.toString())));
+      rogue.send(
+        JSON.stringify({ reqId: 'r1', action: 'subscribe', pin: '9012', channel: 'responses' }),
+      );
+    });
+    expect(reply.type).toBe('error');
+    expect(reply.code).toBe('FORBIDDEN');
+    rogue.close();
+    unsub();
+  });
+});

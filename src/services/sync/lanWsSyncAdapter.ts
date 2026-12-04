@@ -2,6 +2,7 @@ import type {
   AttendanceDoc,
   PresenceDoc,
   PublicAttendanceSummary,
+  ResponseDoc,
   SessionDoc,
   StageState,
   TrafficLightVote,
@@ -455,6 +456,23 @@ export function createLanControllerSync(
       );
     },
 
+    subscribeActivityResponses(pin: string, onChange: (rows: ResponseDoc[]) => void): UnsubscribeFn {
+      return conn.subscribe(pin, 'responses', (rows) => onChange(rows ?? []), {
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+      });
+    },
+
+    async clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void> {
+      await conn.request('clear_activity_responses', {
+        pin,
+        tid: getOrCreateLanTeacherId(),
+        teacherToken: getToken(pin),
+        actId,
+        sid,
+      });
+    },
+
     async resetTrafficLight(pin: string, nextNonce: number): Promise<void> {
       await conn.request('reset_traffic_light', {
         pin,
@@ -581,6 +599,32 @@ export function createLanStudentSync(
         studentToken: getStudentToken(pin, sid),
         vote,
         resetNonce,
+      });
+    },
+
+    async submitActivityResponse(
+      pin: string,
+      actId: string,
+      sid: string,
+      answer: string,
+      resetNonce = 0,
+    ): Promise<void> {
+      await conn.request('submit_activity_response', {
+        pin,
+        actId,
+        sid,
+        studentToken: getStudentToken(pin, sid),
+        answer,
+        resetNonce,
+      });
+    },
+
+    async clearActivityResponse(pin: string, actId: string, sid: string): Promise<void> {
+      await conn.request('clear_activity_response', {
+        pin,
+        actId,
+        sid,
+        studentToken: getStudentToken(pin, sid),
       });
     },
 

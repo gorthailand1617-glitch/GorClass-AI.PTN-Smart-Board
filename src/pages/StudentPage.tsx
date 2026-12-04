@@ -2,16 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
+  ExternalLink,
   EyeOff,
+  Hand,
   Lock,
   LogOut,
+  MessageSquare,
+  Send,
   ShieldCheck,
   Sparkles,
   Timer,
+  Vote,
+  Zap,
 } from 'lucide-react';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { extractActiveStudentActivities } from '../lib/canvasHelpers';
+import { isSafeExternalResourceUrl } from '../lib/mediaParser';
 import { computeTimerDisplay, formatMmSs } from '../lib/timerEngine';
 import { createStudentSync } from '../services/sync';
 import type { SessionDoc, TrafficLightVote } from '../types';
@@ -63,6 +71,12 @@ export function StudentPage() {
   });
   const [session, setSession] = useState<SessionDoc | null>(null);
   const [selectedVote, setSelectedVote] = useState<TrafficLightVote | null>(null);
+  const [handRaised, setHandRaised] = useState(false);
+  const [pollChoices, setPollChoices] = useState<Record<string, string>>({});
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentSent, setCommentSent] = useState<Record<string, boolean>>({});
+  const [buzzedNonces, setBuzzedNonces] = useState<Record<string, number>>({});
+  const [activityFeedback, setActivityFeedback] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -159,6 +173,60 @@ export function StudentPage() {
       );
     } catch {
       setJoinError('ไม่สามารถส่งสัญญาณได้ (ครูล็อกคำตอบหรือหมดเวลาแล้ว)');
+    }
+  };
+
+  const handleToggleHandRaise = async () => {
+    if (!joined || !session) return;
+    const next = !handRaised;
+    setHandRaised(next);
+    try {
+      if (next) {
+        await sync.submitActivityResponse(joined.pin, 'hand_raise', joined.sid, 'raised');
+      } else {
+        await sync.clearActivityResponse(joined.pin, 'hand_raise', joined.sid);
+      }
+    } catch {
+      setHandRaised(!next);
+      setActivityFeedback('ไม่สามารถส่งสัญญาณยกมือได้ในขณะนี้');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
+    }
+  };
+
+  const handleSubmitPoll = async (itemId: string, optionId: string, resetNonce: number) => {
+    if (!joined || !session || session.isLocked) return;
+    setPollChoices((prev) => ({ ...prev, [itemId]: optionId }));
+    try {
+      await sync.submitActivityResponse(joined.pin, `poll:${itemId}`, joined.sid, optionId, resetNonce);
+    } catch {
+      setActivityFeedback('ส่งคำตอบโหวตไม่สำเร็จ (ครูล็อกคำตอบแล้ว)');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
+    }
+  };
+
+  const handleSubmitComment = async (itemId: string, resetNonce: number) => {
+    if (!joined || !session || session.isLocked) return;
+    const text = (commentDrafts[itemId] ?? '').trim().slice(0, 200);
+    if (!text) return;
+    try {
+      await sync.submitActivityResponse(joined.pin, `comment:${itemId}`, joined.sid, text, resetNonce);
+      setCommentDrafts((prev) => ({ ...prev, [itemId]: '' }));
+      setCommentSent((prev) => ({ ...prev, [itemId]: true }));
+      window.setTimeout(() => setCommentSent((prev) => ({ ...prev, [itemId]: false })), 2500);
+    } catch {
+      setActivityFeedback('ส่งความคิดเห็นไม่สำเร็จ (ครูล็อกคำตอบแล้ว)');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
+    }
+  };
+
+  const handleBuzz = async (itemId: string, resetNonce: number) => {
+    if (!joined || !session || session.isLocked) return;
+    setBuzzedNonces((prev) => ({ ...prev, [itemId]: resetNonce }));
+    try {
+      await sync.submitActivityResponse(joined.pin, `buzzer:${itemId}`, joined.sid, 'buzz', resetNonce);
+    } catch {
+      setActivityFeedback('กดไฟไม่สำเร็จ (ครูปิดรับคำตอบแล้ว)');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
     }
   };
 
@@ -322,6 +390,162 @@ export function StudentPage() {
             ครูล็อกคำตอบชั่วคราวแล้ว — รอครูปลดล็อกเพื่อส่งสัญญาณรอบถัดไป
           </div>
         )}
+
+        {activityFeedback && (
+          <div className="rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-200">
+            {activityFeedback}
+          </div>
+        )}
+
+        {/* Quick Hand Raise + Shared Resource Link */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void handleToggleHandRaise()}
+            className={`flex flex-1 items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-bold transition active:scale-[0.98] ${
+              handRaised
+                ? 'border-amber-400 bg-amber-500/25 text-amber-100 ring-2 ring-amber-400/30'
+                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <Hand className="h-4 w-4 text-amber-300" />
+            {handRaised ? 'กำลังยกมือถามครู (กดซ้ำเพื่อเอาลง)' : 'ยกมือดิจิทัล (ขอถาม/ให้ครูมาดู)'}
+          </button>
+        </div>
+
+        {session?.stage.payload.kind === 'canvas' &&
+          session.stage.payload.data.sharedResource &&
+          isSafeExternalResourceUrl(session.stage.payload.data.sharedResource.url) && (
+            <a
+              href={session.stage.payload.data.sharedResource.url}
+              target="_blank"
+              rel="noreferrer"
+              className="animate-spotlight flex items-center justify-between gap-3 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-3.5 text-sm font-bold text-cyan-100"
+            >
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-cyan-300">
+                  ลิงก์ / ใบงานจากคุณครู
+                </div>
+                <div>{session.stage.payload.data.sharedResource.title}</div>
+              </div>
+              <ExternalLink className="h-5 w-5 shrink-0 text-cyan-300" />
+            </a>
+          )}
+
+        {/* Dynamic Interactive Activities from Freeform Canvas */}
+        {session?.stage.payload.kind === 'canvas' && (() => {
+          const acts = extractActiveStudentActivities(session.stage.payload.data);
+          return (
+            <>
+              {acts.buzzers.map((b) => {
+                const buzzedThisRound = buzzedNonces[b.itemId] === b.data.resetNonce;
+                return (
+                  <section
+                    key={b.itemId}
+                    className="rounded-3xl border border-amber-500/40 bg-gradient-to-b from-amber-950/35 to-slate-900 p-5 text-center shadow-xl"
+                  >
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-300">
+                      <Zap className="h-4 w-4" />
+                      {b.data.prompt}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isLocked || !b.data.isOpen || buzzedThisRound}
+                      onClick={() => void handleBuzz(b.itemId, b.data.resetNonce)}
+                      className={`mt-4 w-full rounded-2xl py-5 font-display text-xl font-extrabold transition active:scale-[0.97] disabled:opacity-50 ${
+                        buzzedThisRound
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-gradient-to-r from-amber-400 to-rose-500 text-slate-950 shadow-lg shadow-amber-500/25'
+                      }`}
+                    >
+                      {buzzedThisRound
+                        ? '⚡ กดไฟแล้ว! รอดูอันดับบนจอทีวี'
+                        : !b.data.isOpen
+                          ? 'ครูยังไม่เปิดให้กดไฟ'
+                          : 'กดไฟแย่งตอบ!'}
+                    </button>
+                  </section>
+                );
+              })}
+
+              {acts.polls.map((poll) => {
+                const chosen = pollChoices[poll.itemId];
+                return (
+                  <section
+                    key={poll.itemId}
+                    className="rounded-3xl border border-cyan-500/30 bg-slate-900/80 p-5 shadow-xl"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-bold text-cyan-300">
+                      <Vote className="h-4 w-4" /> โหวตสด
+                    </div>
+                    <h3 className="font-display mt-1 text-base font-bold text-white">
+                      {poll.data.question}
+                    </h3>
+                    <div className="mt-3 grid gap-2">
+                      {poll.data.options.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          disabled={isLocked}
+                          onClick={() =>
+                            void handleSubmitPoll(poll.itemId, opt.id, poll.data.resetNonce)
+                          }
+                          className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-left text-sm font-bold transition disabled:opacity-45 ${
+                            chosen === opt.id
+                              ? 'border-cyan-400 bg-cyan-500/25 text-white'
+                              : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          <span>
+                            {opt.id}. {opt.label}
+                          </span>
+                          {chosen === opt.id && <CheckCircle2 className="h-4 w-4 text-cyan-300" />}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })}
+
+              {acts.commentWalls.map((cw) => (
+                <section
+                  key={cw.itemId}
+                  className="rounded-3xl border border-indigo-500/30 bg-slate-900/80 p-5 shadow-xl"
+                >
+                  <div className="flex items-center gap-2 text-xs font-bold text-indigo-300">
+                    <MessageSquare className="h-4 w-4" /> {cw.data.prompt}
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      type="text"
+                      maxLength={200}
+                      disabled={isLocked}
+                      value={commentDrafts[cw.itemId] ?? ''}
+                      onChange={(e) =>
+                        setCommentDrafts((prev) => ({ ...prev, [cw.itemId]: e.target.value }))
+                      }
+                      placeholder="พิมพ์คำตอบหรือความคิดเห็น..."
+                      className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white outline-none focus:border-cyan-400 disabled:opacity-45"
+                    />
+                    <button
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() => void handleSubmitComment(cw.itemId, cw.data.resetNonce)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-bold text-slate-950 disabled:opacity-45"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {commentSent[cw.itemId] && (
+                    <div className="mt-2 text-xs font-semibold text-emerald-300">
+                      ✓ ส่งความคิดเห็นถึงคุณครูแล้ว
+                    </div>
+                  )}
+                </section>
+              ))}
+            </>
+          );
+        })()}
 
         {/* Traffic Light Understanding Selector */}
         <section className="rounded-3xl border border-slate-800 bg-slate-900/75 p-5 shadow-xl">
@@ -487,6 +711,17 @@ export function StudentPage() {
             <div className="mt-3 rounded-2xl border border-slate-800 bg-slate-950 p-4 text-sm text-slate-300">
               คุณครูกำลังเขียนอธิบายบน <strong className="text-cyan-300">กระดานเขียนสด</strong>{' '}
               ดูที่จอใหญ่หน้าห้องได้เลย
+            </div>
+          )}
+
+          {session?.stage.payload.kind === 'canvas' && (
+            <div className="mt-3 rounded-2xl border border-slate-800 bg-slate-950 p-4 text-sm text-slate-300">
+              กระดานสอนเปิดอยู่หน้า{' '}
+              <strong className="text-cyan-300">
+                {(session.stage.payload.data.activePageIndex ?? 0) + 1}/
+                {session.stage.payload.data.pages.length}
+              </strong>{' '}
+              ดูสื่อและคำอธิบายบนจอใหญ่หน้าห้องได้เลย
             </div>
           )}
         </section>

@@ -1,3 +1,4 @@
+import { sanitizeStageForPublic } from '../../lib/canvasHelpers';
 import type {
   AttendanceDoc,
   PresenceDoc,
@@ -24,6 +25,7 @@ const PRIVATE_PREFIX = 'gorclass_private_v1_';
 const ATTENDANCE_PREFIX = 'gorclass_attendance_v1_';
 const PRESENCE_PREFIX = 'gorclass_presence_v1_';
 const TRAFFIC_PREFIX = 'gorclass_traffic_v1_';
+const RESPONSES_PREFIX = 'gorclass_responses_v1_';
 const TEACHER_ID_KEY = 'gorclass_local_teacher_id_v1';
 
 interface StorageLike {
@@ -57,7 +59,7 @@ function getStore(): StorageLike {
 }
 
 type SyncEventMessage = {
-  type: 'session' | 'private' | 'attendance' | 'presence' | 'traffic';
+  type: 'session' | 'private' | 'attendance' | 'presence' | 'traffic' | 'responses';
   pin: string;
 };
 
@@ -101,10 +103,12 @@ function subscribeChannel(
         ? 'session'
         : ev.key.startsWith(ATTENDANCE_PREFIX)
           ? 'attendance'
-          : ev.key.startsWith(PRESENCE_PREFIX)
-            ? 'presence'
-            : ev.key.startsWith(TRAFFIC_PREFIX)
-              ? 'traffic'
+        : ev.key.startsWith(PRESENCE_PREFIX)
+          ? 'presence'
+          : ev.key.startsWith(TRAFFIC_PREFIX)
+            ? 'traffic'
+            : ev.key.startsWith(RESPONSES_PREFIX)
+              ? 'responses'
               : 'private';
       handler({ type, pin });
     }
@@ -154,6 +158,7 @@ export function purgeExpiredLocalSessions(nowMs = Date.now()): void {
     store.removeItem(`${ATTENDANCE_PREFIX}${pin}`);
     store.removeItem(`${PRESENCE_PREFIX}${pin}`);
     store.removeItem(`${TRAFFIC_PREFIX}${pin}`);
+    store.removeItem(`${RESPONSES_PREFIX}${pin}`);
     for (let i = store.length - 1; i >= 0; i -= 1) {
       const k = store.key(i);
       if (k && k.startsWith(`${PRIVATE_PREFIX}${pin}_`)) {
@@ -284,25 +289,7 @@ export function createLocalControllerSync(): ControllerSyncClient {
     async updateStage(pin: string, stage: StageState): Promise<void> {
       const session = readValidSession(pin);
       if (!session) return;
-      const sanitizedStage: StageState = {
-        ...stage,
-        updatedAt: Date.now(),
-      };
-      // Enforce security rule: never store answerPreview when not revealed
-      if (
-        sanitizedStage.payload.kind === 'prompt' &&
-        !sanitizedStage.isRevealed &&
-        sanitizedStage.payload.data.answerPreview
-      ) {
-        sanitizedStage.payload = {
-          kind: 'prompt',
-          data: {
-            title: sanitizedStage.payload.data.title,
-            question: sanitizedStage.payload.data.question,
-          },
-        };
-      }
-      session.stage = sanitizedStage;
+      session.stage = sanitizeStageForPublic(stage);
       writeJson(`${SESSION_PREFIX}${pin}`, session);
       emitSyncEvent({ type: 'session', pin });
     },
@@ -451,6 +438,35 @@ export function createLocalControllerSync(): ControllerSyncClient {
         },
         [TRAFFIC_PREFIX],
       );
+    },
+
+    subscribeActivityResponses(pin: string, onChange: (rows: ResponseDoc[]) => void): UnsubscribeFn {
+      const readRows = () => {
+        const map = readJson<Record<string, ResponseDoc>>(`${RESPONSES_PREFIX}${pin}`) ?? {};
+        return Object.values(map).sort((a, b) => a.ts - b.ts);
+      };
+      onChange(readRows());
+      return subscribeChannel(
+        (msg) => {
+          if (msg.type === 'responses' && msg.pin === pin) {
+            onChange(readRows());
+          }
+        },
+        [RESPONSES_PREFIX],
+      );
+    },
+
+    async clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void> {
+      const key = `${RESPONSES_PREFIX}${pin}`;
+      const map = readJson<Record<string, ResponseDoc>>(key) ?? {};
+      for (const k of Object.keys(map)) {
+        const item = map[k];
+        if (item.actId === actId && (!sid || item.sid === sid)) {
+          delete map[k];
+        }
+      }
+      writeJson(key, map);
+      emitSyncEvent({ type: 'responses', pin });
     },
 
     async resetTrafficLight(pin: string, nextNonce: number): Promise<void> {
@@ -616,6 +632,50 @@ export function createLocalStudentSync(): StudentSyncClient {
       };
       writeJson(key, map);
       emitSyncEvent({ type: 'traffic', pin });
+    },
+
+    async submitActivityResponse(
+      pin: string,
+      actId: string,
+      sid: string,
+      answer: string,
+      resetNonce = 0,
+    ): Promise<void> {
+      const session = readValidSession(pin);
+      if (!session || session.status !== 'active') {
+        throw new Error('เซสชันหมดอายุแล้ว');
+      }
+      // Hand raise remains available even when poll/answers are locked
+      if (session.isLocked && actId !== 'hand_raise') {
+        throw new Error('ครูกำลังล็อกคำตอบอยู่');
+      }
+      const key = `${RESPONSES_PREFIX}${pin}`;
+      const map = readJson<Record<string, ResponseDoc>>(key) ?? {};
+      map[`${actId}:${sid}`] = {
+        sid,
+        actId: actId.slice(0, 64),
+        answer: answer.slice(0, 500),
+        isApproved: true,
+        resetNonce,
+        ts: Date.now(),
+      };
+      writeJson(key, map);
+      emitSyncEvent({ type: 'responses', pin });
+    },
+
+    async clearActivityResponse(pin: string, actId: string, sid: string): Promise<void> {
+      const session = readValidSession(pin);
+      if (!session || session.status !== 'active') {
+        throw new Error('เซสชันหมดอายุแล้ว');
+      }
+      if (session.isLocked && actId !== 'hand_raise') {
+        throw new Error('ครูกำลังล็อกคำตอบอยู่');
+      }
+      const key = `${RESPONSES_PREFIX}${pin}`;
+      const map = readJson<Record<string, ResponseDoc>>(key) ?? {};
+      delete map[`${actId}:${sid}`];
+      writeJson(key, map);
+      emitSyncEvent({ type: 'responses', pin });
     },
 
     async sendStudentHeartbeat(pin: string, sid: string): Promise<void> {

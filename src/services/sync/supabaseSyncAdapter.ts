@@ -1,9 +1,11 @@
+import { sanitizeStageForPublic } from '../../lib/canvasHelpers';
 import { ensureSupabaseAnonymousAuth, getSupabaseClient } from '../../lib/supabase';
 import type {
   AttendanceDoc,
   PresenceDoc,
   PrivateTeacherDoc,
   PublicAttendanceSummary,
+  ResponseDoc,
   SessionDoc,
   StageState,
   TrafficLightStats,
@@ -88,12 +90,15 @@ function mapSessionRow(row: SupabaseSessionRow): SessionDoc {
 }
 
 function mapPrivateRow(row: SupabasePrivateRow): PrivateTeacherDoc {
+  const rawStats = row.traffic_light_stats as
+    | (TrafficLightStats & { scores?: Record<string, number> })
+    | undefined;
   return {
     tid: row.tid,
     notes: row.notes ?? '',
     answerKey: row.answer_key ?? '',
     aiSummary: row.ai_summary ?? '',
-    trafficLightStats: row.traffic_light_stats ?? {
+    trafficLightStats: rawStats ?? {
       green: 0,
       yellow: 0,
       red: 0,
@@ -101,6 +106,7 @@ function mapPrivateRow(row: SupabasePrivateRow): PrivateTeacherDoc {
       resetNonce: 0,
     },
     handQueue: row.hand_queue ?? [],
+    scores: rawStats?.scores ?? {},
     updatedAt: toMs(row.updated_at),
   };
 }
@@ -121,24 +127,6 @@ function defaultStageState(nowMs = Date.now()): StageState {
     trafficResetNonce: 0,
     updatedAt: nowMs,
   };
-}
-
-function sanitizeStageForPublic(stage: StageState): StageState {
-  const sanitized: StageState = { ...stage, updatedAt: Date.now() };
-  if (
-    sanitized.payload.kind === 'prompt' &&
-    !sanitized.isRevealed &&
-    sanitized.payload.data.answerPreview
-  ) {
-    sanitized.payload = {
-      kind: 'prompt',
-      data: {
-        title: sanitized.payload.data.title,
-        question: sanitized.payload.data.question,
-      },
-    };
-  }
-  return sanitized;
 }
 
 function requireClient() {
@@ -321,6 +309,16 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       if (patch.notes !== undefined) updates.notes = patch.notes;
       if (patch.answerKey !== undefined) updates.answer_key = patch.answerKey;
       if (patch.aiSummary !== undefined) updates.ai_summary = patch.aiSummary;
+      if (patch.scores !== undefined) {
+        updates.traffic_light_stats = {
+          green: 0,
+          yellow: 0,
+          red: 0,
+          total: 0,
+          resetNonce: 0,
+          scores: patch.scores,
+        };
+      }
 
       const { error } = await sb.from('session_private').upsert(updates, { onConflict: 'pin,tid' });
       if (error) throw new Error('ไม่สามารถบันทึกข้อมูลส่วนตัวได้');
@@ -528,6 +526,65 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
         active = false;
         void sb.removeChannel(channel);
       };
+    },
+
+    subscribeActivityResponses(pin: string, onChange: (rows: ResponseDoc[]) => void): UnsubscribeFn {
+      const sb = requireClient();
+      let active = true;
+      const channelName = `ctrl-acts-${pin}-${Math.random().toString(36).slice(2, 8)}`;
+
+      const refresh = async () => {
+        try {
+          await ensureSupabaseAnonymousAuth();
+          const { data, error } = await sb
+            .from('session_responses')
+            .select('*')
+            .eq('pin', pin)
+            .neq('act_id', 'traffic_light')
+            .order('ts', { ascending: true });
+          if (error || !active || !data) return;
+          onChange(
+            (data as SupabaseResponseRow[]).map((row) => ({
+              sid: row.sid,
+              actId: row.act_id,
+              answer: row.answer,
+              isApproved: true,
+              resetNonce: row.reset_nonce ?? 0,
+              ts: toMs(row.ts),
+            })),
+          );
+        } catch {
+          // Ignore transient network errors
+        }
+      };
+
+      void refresh();
+      const channel = sb
+        .channel(channelName)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'session_responses', filter: `pin=eq.${pin}` },
+          () => {
+            void refresh();
+          },
+        )
+        .subscribe();
+
+      return () => {
+        active = false;
+        void sb.removeChannel(channel);
+      };
+    },
+
+    async clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void> {
+      await ensureSupabaseAnonymousAuth();
+      const sb = requireClient();
+      let q = sb.from('session_responses').delete().eq('pin', pin).eq('act_id', actId);
+      if (sid) {
+        q = q.eq('sid', sid);
+      }
+      const { error } = await q;
+      if (error) throw new Error('ไม่สามารถล้างข้อมูลกิจกรรมได้');
     },
 
     async resetTrafficLight(pin: string, nextNonce: number): Promise<void> {
@@ -804,6 +861,46 @@ export function createSupabaseStudentSync(): StudentSyncClient {
 
       if (error) {
         throw new Error('ไม่สามารถส่งสัญญาณได้ (ครูล็อกคำตอบหรือหมดเวลาแล้ว)');
+      }
+    },
+
+    async submitActivityResponse(
+      pin: string,
+      actId: string,
+      _sid: string,
+      answer: string,
+      resetNonce = 0,
+    ): Promise<void> {
+      const uid = await ensureSupabaseAnonymousAuth();
+      const sb = requireClient();
+      const { error } = await sb.from('session_responses').upsert(
+        {
+          pin,
+          act_id: actId.slice(0, 64),
+          sid: uid,
+          answer: answer.slice(0, 500),
+          is_approved: true,
+          reset_nonce: resetNonce,
+          ts: new Date().toISOString(),
+        },
+        { onConflict: 'pin,act_id,sid' },
+      );
+      if (error) {
+        throw new Error('ไม่สามารถส่งคำตอบได้ (ครูล็อกคำตอบหรือหมดเวลาแล้ว)');
+      }
+    },
+
+    async clearActivityResponse(pin: string, actId: string, _sid: string): Promise<void> {
+      const uid = await ensureSupabaseAnonymousAuth();
+      const sb = requireClient();
+      const { error } = await sb
+        .from('session_responses')
+        .delete()
+        .eq('pin', pin)
+        .eq('act_id', actId)
+        .eq('sid', uid);
+      if (error) {
+        throw new Error('ไม่สามารถยกเลิกสถานะได้');
       }
     },
 

@@ -21,6 +21,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { SmartBoardCanvas } from '../components/SmartBoardCanvas';
 import { StageMediaView } from '../components/StageMediaView';
 import { WhiteboardCanvas } from '../components/WhiteboardCanvas';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
@@ -187,15 +188,22 @@ export function StagePage() {
     }
   }, [session, localRoster]);
 
-  // Stop stage mic automatically if leaving sound widget
+  // Stop stage mic automatically if leaving sound widget or no sound widget on current canvas page
   const activeWidget = session?.stage.widget;
+  const hasCanvasSoundWidget = Boolean(
+    session?.stage.payload.kind === 'canvas' &&
+      session.stage.payload.data.pages[session.stage.payload.data.activePageIndex]?.items.some(
+        (it) => it.type === 'sound',
+      ),
+  );
   useEffect(() => {
     const isSoundActive =
-      (offlineStandby && offlineTool === 'sound') || (!offlineStandby && activeWidget === 'sound');
+      (offlineStandby && offlineTool === 'sound') ||
+      (!offlineStandby && (activeWidget === 'sound' || hasCanvasSoundWidget));
     if (!isSoundActive && soundMeter.isListening) {
       soundMeter.stopListening();
     }
-  }, [offlineStandby, offlineTool, activeWidget, soundMeter]);
+  }, [offlineStandby, offlineTool, activeWidget, hasCanvasSoundWidget, soundMeter]);
 
   const toggleFullscreen = async () => {
     if (!document.fullscreenElement) {
@@ -727,6 +735,27 @@ export function StagePage() {
               background={stage.payload.data.background}
               interactive={false}
               className="w-full"
+            />
+          </div>
+        )}
+
+        {stage.payload.kind === 'canvas' && (
+          <div className="w-full max-w-6xl">
+            <SmartBoardCanvas
+              page={
+                stage.payload.data.pages[stage.payload.data.activePageIndex] ??
+                stage.payload.data.pages[0]
+              }
+              laser={stage.payload.data.laser}
+              interactive={false}
+              pin={session.pin}
+              joinUrl={joinUrl}
+              roster={[]}
+              pickedStudentIds={[]}
+              attendance={[]}
+              activityResponses={[]}
+              nowMs={nowMs}
+              stageSoundMeter={soundMeter}
             />
           </div>
         )}

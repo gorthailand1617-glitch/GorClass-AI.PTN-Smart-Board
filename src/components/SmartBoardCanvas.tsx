@@ -1,0 +1,379 @@
+import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Eye } from 'lucide-react';
+import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
+import {
+  appendPointIfFarEnough,
+  normalizePoint,
+  renderWhiteboardCanvas,
+} from '../lib/whiteboardEngine';
+import type {
+  AttendanceDoc,
+  CanvasItem,
+  CanvasItemData,
+  CanvasItemType,
+  CanvasPage,
+  LaserPointerState,
+  PickedStudentRef,
+  ResponseDoc,
+  ScreenShadeState,
+  WhiteboardStroke,
+  WhiteboardTool,
+} from '../types';
+import { CanvasItemFrame } from './CanvasItemFrame';
+import { CanvasWidgetContent } from './CanvasWidgetContent';
+
+export type BoardInteractionMode = 'select' | 'draw' | 'laser';
+
+interface SmartBoardCanvasProps {
+  page: CanvasPage;
+  laser?: LaserPointerState;
+  interactive: boolean;
+  interactionMode?: BoardInteractionMode;
+  activeTool?: WhiteboardTool;
+  activeColor?: string;
+  activeWidth?: number;
+  pin: string;
+  joinUrl: string;
+  roster: PickedStudentRef[];
+  pickedStudentIds: string[];
+  attendance: AttendanceDoc[];
+  activityResponses: ResponseDoc[];
+  nowMs: number;
+  stageSoundMeter?: ReturnType<typeof useStageSoundMeter>;
+  slideDecks?: Record<string, Array<{ title: string; dataUrl: string }>>;
+  onStrokesChange?: (next: WhiteboardStroke[]) => void;
+  onLaserChange?: (laser: LaserPointerState) => void;
+  onShadeChange?: (shade: ScreenShadeState) => void;
+  onUpdateItemGeometry?: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
+  onBringItemToFront?: (id: string) => void;
+  onToggleItemLock?: (id: string) => void;
+  onDeleteItem?: (id: string) => void;
+  onUpdateItemData?: (id: string, nextData: CanvasItemData) => void;
+  onSpinStudent?: (itemId: string) => void;
+  onResetStudentPool?: (itemId: string) => void;
+  onClearActivityResponses?: (actId: string, sid?: string) => void;
+  onAwardPoint?: (sid: string, delta: number) => void;
+  onDropTool?: (type: CanvasItemType, nx: number, ny: number) => void;
+  canvasElementRef?: React.MutableRefObject<HTMLCanvasElement | null>;
+}
+
+export function SmartBoardCanvas({
+  page,
+  laser,
+  interactive,
+  interactionMode = 'select',
+  activeTool = 'pen',
+  activeColor = '#22d3ee',
+  activeWidth = 4,
+  pin,
+  joinUrl,
+  roster,
+  pickedStudentIds,
+  attendance,
+  activityResponses,
+  nowMs,
+  stageSoundMeter,
+  slideDecks,
+  onStrokesChange,
+  onLaserChange,
+  onShadeChange,
+  onUpdateItemGeometry,
+  onBringItemToFront,
+  onToggleItemLock,
+  onDeleteItem,
+  onUpdateItemData,
+  onSpinStudent,
+  onResetStudentPool,
+  onClearActivityResponses,
+  onAwardPoint,
+  onDropTool,
+  canvasElementRef,
+}: SmartBoardCanvasProps) {
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
+  const isDrawingRef = useRef(false);
+  const draftRef = useRef<WhiteboardStroke | null>(null);
+  const lastLiveSyncRef = useRef<number>(0);
+  const lastLaserSyncRef = useRef<number>(0);
+  const shadeDragRef = useRef(false);
+
+  const paintLayers = useCallback(() => {
+    const board = boardRef.current;
+    const bgCanvas = bgCanvasRef.current;
+    const inkCanvas = inkCanvasRef.current;
+    if (!board || !bgCanvas || !inkCanvas) return;
+
+    if (canvasElementRef) {
+      canvasElementRef.current = inkCanvas;
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.max(320, Math.round(board.clientWidth));
+    const height = Math.max(180, Math.round(board.clientHeight));
+
+    for (const c of [bgCanvas, inkCanvas]) {
+      if (c.width !== Math.round(width * dpr) || c.height !== Math.round(height * dpr)) {
+        c.width = Math.round(width * dpr);
+        c.height = Math.round(height * dpr);
+      }
+    }
+
+    const bgCtx = bgCanvas.getContext('2d');
+    if (bgCtx) {
+      bgCtx.save();
+      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      renderWhiteboardCanvas(bgCtx, width, height, [], page.background, false);
+      bgCtx.restore();
+    }
+
+    const inkCtx = inkCanvas.getContext('2d');
+    if (inkCtx) {
+      inkCtx.save();
+      inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const combined = draftRef.current ? [...page.strokes, draftRef.current] : page.strokes;
+      renderWhiteboardCanvas(inkCtx, width, height, combined, page.background, true);
+      inkCtx.restore();
+    }
+  }, [page.background, page.strokes, canvasElementRef]);
+
+  useEffect(() => {
+    paintLayers();
+  }, [paintLayers, draftStroke]);
+
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const obs = new ResizeObserver(() => paintLayers());
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [paintLayers]);
+
+  const handleInkPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!interactive || !inkCanvasRef.current) return;
+    if (interactionMode === 'laser') {
+      e.preventDefault();
+      inkCanvasRef.current.setPointerCapture(e.pointerId);
+      const rect = inkCanvasRef.current.getBoundingClientRect();
+      const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+      isDrawingRef.current = true;
+      onLaserChange?.({ x: nx, y: ny, active: true, ts: Date.now() });
+      return;
+    }
+
+    if (interactionMode !== 'draw') return;
+    e.preventDefault();
+    inkCanvasRef.current.setPointerCapture(e.pointerId);
+    const rect = inkCanvasRef.current.getBoundingClientRect();
+    const pt = normalizePoint(e.clientX, e.clientY, rect);
+    const nextStroke: WhiteboardStroke = {
+      id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      tool: activeTool,
+      color: activeColor,
+      width: activeWidth,
+      points: [pt],
+    };
+    isDrawingRef.current = true;
+    draftRef.current = nextStroke;
+    lastLiveSyncRef.current = Date.now();
+    setDraftStroke(nextStroke);
+  };
+
+  const handleInkPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!interactive || !isDrawingRef.current || !inkCanvasRef.current) return;
+    e.preventDefault();
+    const rect = inkCanvasRef.current.getBoundingClientRect();
+    const pt = normalizePoint(e.clientX, e.clientY, rect);
+
+    if (interactionMode === 'laser') {
+      const now = Date.now();
+      if (now - lastLaserSyncRef.current >= 55) {
+        lastLaserSyncRef.current = now;
+        onLaserChange?.({ x: pt[0], y: pt[1], active: true, ts: now });
+      }
+      return;
+    }
+
+    if (interactionMode !== 'draw' || !draftRef.current) return;
+
+    // Shape tools only keep start + current endpoint for crisp live preview
+    const isShape =
+      draftRef.current.tool === 'line' ||
+      draftRef.current.tool === 'arrow' ||
+      draftRef.current.tool === 'rect' ||
+      draftRef.current.tool === 'circle';
+
+    const nextPoints = isShape
+      ? [draftRef.current.points[0], pt]
+      : appendPointIfFarEnough(draftRef.current.points, pt);
+
+    if (!isShape && nextPoints === draftRef.current.points) return;
+
+    const updated: WhiteboardStroke = { ...draftRef.current, points: nextPoints };
+    draftRef.current = updated;
+    setDraftStroke(updated);
+
+    const now = Date.now();
+    if (now - lastLiveSyncRef.current >= 220) {
+      lastLiveSyncRef.current = now;
+      onStrokesChange?.([...page.strokes, updated]);
+    }
+  };
+
+  const handleInkPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!interactive || !isDrawingRef.current) return;
+    isDrawingRef.current = false;
+    if (inkCanvasRef.current?.hasPointerCapture(e.pointerId)) {
+      inkCanvasRef.current.releasePointerCapture(e.pointerId);
+    }
+
+    if (interactionMode === 'laser') {
+      onLaserChange?.({ x: 0.5, y: 0.5, active: false, ts: Date.now() });
+      return;
+    }
+
+    const finished = draftRef.current;
+    draftRef.current = null;
+    setDraftStroke(null);
+    if (finished && finished.points.length > 0) {
+      onStrokesChange?.([...page.strokes, finished]);
+    }
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!interactive || !onDropTool) return;
+    if (e.dataTransfer.types.includes('application/x-gorclass-tool')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!interactive || !onDropTool || !boardRef.current) return;
+    const rawType = e.dataTransfer.getData('application/x-gorclass-tool') as CanvasItemType;
+    if (!rawType) return;
+    e.preventDefault();
+    const rect = boardRef.current.getBoundingClientRect();
+    const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+    onDropTool(rawType, nx, ny);
+  };
+
+  const sortedItems = [...page.items].sort((a, b) => a.zIndex - b.zIndex);
+  const inkCaptureActive = interactive && (interactionMode === 'draw' || interactionMode === 'laser');
+  const showLaserDot = Boolean(laser?.active && Date.now() - laser.ts < 4000);
+
+  return (
+    <div
+      ref={boardRef}
+      onDragOver={handleDragOver}
+      onDrop={handleDrop}
+      className="relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none"
+    >
+      {/* Layer 1: Background & Educational Templates */}
+      <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
+
+      {/* Layer 2: Freeform Media & Interactive Classroom Widgets */}
+      <div className="absolute inset-0 z-10 pointer-events-none">
+        {sortedItems.map((item) => (
+          <CanvasItemFrame
+            key={item.id}
+            item={item}
+            interactive={interactive}
+            passThroughPointer={inkCaptureActive}
+            boardRef={boardRef}
+            onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
+            onBringToFront={(id) => onBringItemToFront?.(id)}
+            onToggleLock={(id) => onToggleItemLock?.(id)}
+            onDelete={(id) => onDeleteItem?.(id)}
+          >
+            <CanvasWidgetContent
+              item={item}
+              interactive={interactive}
+              pin={pin}
+              joinUrl={joinUrl}
+              roster={roster}
+              pickedStudentIds={pickedStudentIds}
+              attendance={attendance}
+              activityResponses={activityResponses}
+              nowMs={nowMs}
+              stageSoundMeter={stageSoundMeter}
+              slideDecks={slideDecks}
+              onUpdateData={(id, nextData) => onUpdateItemData?.(id, nextData)}
+              onSpinStudent={onSpinStudent}
+              onResetStudentPool={onResetStudentPool}
+              onClearActivityResponses={onClearActivityResponses}
+              onAwardPoint={onAwardPoint}
+            />
+          </CanvasItemFrame>
+        ))}
+      </div>
+
+      {/* Layer 3: Full-Board Ink Drawing + Shapes + Laser Pointer */}
+      <canvas
+        ref={inkCanvasRef}
+        onPointerDown={handleInkPointerDown}
+        onPointerMove={handleInkPointerMove}
+        onPointerUp={handleInkPointerUp}
+        onPointerCancel={handleInkPointerUp}
+        className={`absolute inset-0 z-20 h-full w-full ${
+          inkCaptureActive ? 'pointer-events-auto cursor-crosshair touch-none' : 'pointer-events-none'
+        }`}
+      />
+
+      {showLaserDot && laser && (
+        <div
+          style={{ left: `${laser.x * 100}%`, top: `${laser.y * 100}%` }}
+          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+        >
+          <span className="block h-5 w-5 rounded-full bg-rose-500 shadow-[0_0_24px_8px_rgba(244,63,94,0.85)] ring-2 ring-white" />
+        </div>
+      )}
+
+      {/* Layer 4: Screen Shade / Curtain (ม่านบังเฉลย) */}
+      {page.shade?.enabled && (
+        <div
+          style={{
+            height: `${Math.max(10, Math.min(100, page.shade.heightRatio * 100))}%`,
+            opacity: interactive ? 0.82 : 0.98,
+          }}
+          className="absolute inset-x-0 bottom-0 z-30 flex flex-col justify-between border-t-4 border-cyan-400 bg-slate-950/95 backdrop-blur-md transition-all duration-75"
+        >
+          {interactive ? (
+            <div
+              onPointerDown={(e) => {
+                e.preventDefault();
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                shadeDragRef.current = true;
+              }}
+              onPointerMove={(e) => {
+                if (!shadeDragRef.current || !boardRef.current) return;
+                const rect = boardRef.current.getBoundingClientRect();
+                const ratioFromBottom = 1 - (e.clientY - rect.top) / Math.max(1, rect.height);
+                onShadeChange?.({
+                  enabled: true,
+                  heightRatio: Math.max(0.1, Math.min(0.95, Math.round(ratioFromBottom * 100) / 100)),
+                });
+              }}
+              onPointerUp={(e) => {
+                shadeDragRef.current = false;
+                if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+                  (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                }
+              }}
+              className="flex cursor-ns-resize items-center justify-center gap-2 bg-cyan-500/20 py-1.5 text-xs font-bold text-cyan-200 touch-none"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              ลากขึ้น-ลงเพื่อเปิด/ปิดม่านบังเฉลย ({Math.round((1 - page.shade.heightRatio) * 100)}% ที่เปิดให้เด็กเห็น)
+            </div>
+          ) : (
+            <div className="flex h-full items-center justify-center text-lg font-bold text-slate-500">
+              ม่านบังคำตอบ (รอครูเปิดทีละส่วน)
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

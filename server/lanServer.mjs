@@ -92,6 +92,89 @@ function sanitizeStage(stage) {
         question: next.payload.data.question,
       },
     };
+    return next;
+  }
+
+  if (
+    next.payload &&
+    typeof next.payload === 'object' &&
+    next.payload.kind === 'canvas' &&
+    next.payload.data &&
+    Array.isArray(next.payload.data.pages)
+  ) {
+    const board = next.payload.data;
+    next.payload = {
+      kind: 'canvas',
+      data: {
+        ...board,
+        pages: board.pages.map((page) => ({
+          ...page,
+          items: Array.isArray(page.items)
+            ? page.items.map((item) => {
+                if (!item || typeof item !== 'object' || !item.data || typeof item.data !== 'object') {
+                  return item;
+                }
+                if (item.data.kind === 'note' && item.data.data && !item.data.data.isRevealed) {
+                  const { answerPreview: _omit, ...restNote } = item.data.data;
+                  return {
+                    ...item,
+                    data: { kind: 'note', data: restNote },
+                  };
+                }
+                if (item.data.kind === 'poll' && item.data.data && !item.data.data.showResults) {
+                  return {
+                    ...item,
+                    data: {
+                      kind: 'poll',
+                      data: { ...item.data.data, correctOptionId: null },
+                    },
+                  };
+                }
+                if (item.data.kind === 'buzzer' && item.data.data) {
+                  return {
+                    ...item,
+                    data: {
+                      kind: 'buzzer',
+                      data: {
+                        ...item.data.data,
+                        winners: Array.isArray(item.data.data.winners)
+                          ? item.data.data.winners.map((w) => ({
+                              no: w?.no ?? '-',
+                              nickname: w?.nickname ?? 'นักเรียน',
+                              ts: Number(w?.ts) || 0,
+                            }))
+                          : [],
+                      },
+                    },
+                  };
+                }
+                if (item.data.kind === 'comment_wall' && item.data.data) {
+                  return {
+                    ...item,
+                    data: {
+                      kind: 'comment_wall',
+                      data: {
+                        ...item.data.data,
+                        comments: Array.isArray(item.data.data.comments)
+                          ? item.data.data.comments.map((c) => ({
+                              id: c?.id ?? '',
+                              no: c?.no ?? '-',
+                              nickname: c?.nickname ?? 'นักเรียน',
+                              text: c?.text ?? '',
+                              ts: Number(c?.ts) || 0,
+                              ...(c?.pinned ? { pinned: true } : {}),
+                            }))
+                          : [],
+                      },
+                    },
+                  };
+                }
+                return item;
+              })
+            : [],
+        })),
+      },
+    };
   }
   return next;
 }
@@ -203,7 +286,11 @@ export function createLanServer(options = {}) {
       const addr = server.address();
       const activePort = typeof addr === 'object' && addr ? addr.port : requestedPort;
       const ips = getLanIPv4Addresses();
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      });
       res.end(
         JSON.stringify({
           mode: 'lan',
@@ -264,7 +351,11 @@ export function createLanServer(options = {}) {
 
     const ext = path.extname(resolvedPath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': contentType });
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
     if (req.method === 'HEAD') {
       res.end();
       return;
@@ -284,8 +375,18 @@ export function createLanServer(options = {}) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
 
   wss.on('connection', (ws) => {
-    const clientState = { ws, subs: new Map() };
+    const clientState = { ws, subs: new Map(), lookupTimestamps: [] };
     clients.add(clientState);
+
+    const checkLookupRateLimit = () => {
+      const now = Date.now();
+      clientState.lookupTimestamps = clientState.lookupTimestamps.filter((t) => now - t < 10_000);
+      if (clientState.lookupTimestamps.length >= 60) {
+        return false;
+      }
+      clientState.lookupTimestamps.push(now);
+      return true;
+    };
 
     ws.on('error', () => {
       clients.delete(clientState);
@@ -382,18 +483,27 @@ export function createLanServer(options = {}) {
           studentTokenMap: new Map(),
           presenceMap: new Map(),
           trafficMap: new Map(),
+          responsesMap: new Map(),
         });
         replyOk({ session: sessionDoc, teacherToken });
         return;
       }
 
       if (action === 'get_session') {
+        if (!checkLookupRateLimit()) {
+          replyErr('RATE_LIMITED', 'คำขอถี่เกินไป กรุณารอสักครู่');
+          return;
+        }
         const entry = getActiveEntry(pin);
         replyOk({ session: entry ? entry.sessionDoc : null });
         return;
       }
 
       if (action === 'subscribe') {
+        if (!checkLookupRateLimit()) {
+          replyErr('RATE_LIMITED', 'คำขอถี่เกินไป กรุณารอสักครู่');
+          return;
+        }
         const channel = msg.channel;
         if (!pin || typeof pin !== 'string' || typeof channel !== 'string') {
           replyErr('BAD_REQUEST', 'Missing pin or channel');
@@ -405,7 +515,8 @@ export function createLanServer(options = {}) {
           channel === 'private' ||
           channel === 'attendance' ||
           channel === 'presence' ||
-          channel === 'traffic'
+          channel === 'traffic' ||
+          channel === 'responses'
         ) {
           if (!verifyTeacher(entry, msg)) {
             replyErr('FORBIDDEN', 'Teacher authorization required');
@@ -437,6 +548,9 @@ export function createLanServer(options = {}) {
         } else if (channel === 'traffic') {
           const resetNonce = entry.sessionDoc.stage.trafficResetNonce ?? 0;
           replyOk({ snapshot: computeTrafficStats(entry.trafficMap, resetNonce) });
+        } else if (channel === 'responses') {
+          const rows = Array.from(entry.responsesMap.values()).sort((a, b) => a.ts - b.ts);
+          replyOk({ snapshot: rows });
         }
         return;
       }
@@ -461,7 +575,8 @@ export function createLanServer(options = {}) {
         action === 'set_locked' ||
         action === 'end_session' ||
         action === 'save_private' ||
-        action === 'reset_traffic_light'
+        action === 'reset_traffic_light' ||
+        action === 'clear_activity_responses'
       ) {
         const entry = getActiveEntry(pin);
         if (!verifyTeacher(entry, msg)) {
@@ -539,14 +654,43 @@ export function createLanServer(options = {}) {
 
         if (action === 'save_private') {
           const patch = msg.patch || {};
+          let cleanScores;
+          if (patch.scores && typeof patch.scores === 'object' && !Array.isArray(patch.scores)) {
+            cleanScores = {};
+            for (const [k, v] of Object.entries(patch.scores).slice(0, 200)) {
+              const keyStr = String(k).trim().slice(0, 64);
+              if (keyStr && typeof v === 'number' && Number.isFinite(v)) {
+                cleanScores[keyStr] = Math.max(-9999, Math.min(9999, Math.trunc(v)));
+              }
+            }
+          }
           entry.privateDoc = {
             ...entry.privateDoc,
             ...(typeof patch.notes === 'string' ? { notes: patch.notes.slice(0, 5000) } : {}),
             ...(typeof patch.answerKey === 'string' ? { answerKey: patch.answerKey.slice(0, 2000) } : {}),
             ...(typeof patch.aiSummary === 'string' ? { aiSummary: patch.aiSummary.slice(0, 5000) } : {}),
+            ...(cleanScores !== undefined ? { scores: cleanScores } : {}),
             updatedAt: Date.now(),
           };
           broadcastEvent(pin, 'private', entry.privateDoc);
+          replyOk();
+          return;
+        }
+
+        if (action === 'clear_activity_responses') {
+          const actId = typeof msg.actId === 'string' ? msg.actId.trim().slice(0, 64) : '';
+          const targetSid = typeof msg.sid === 'string' ? msg.sid.trim().slice(0, 64) : '';
+          if (!actId) {
+            replyErr('BAD_REQUEST', 'Missing actId');
+            return;
+          }
+          for (const [key, doc] of entry.responsesMap.entries()) {
+            if (doc.actId === actId && (!targetSid || doc.sid === targetSid)) {
+              entry.responsesMap.delete(key);
+            }
+          }
+          const rows = Array.from(entry.responsesMap.values()).sort((a, b) => a.ts - b.ts);
+          broadcastEvent(pin, 'responses', rows);
           replyOk();
           return;
         }
@@ -572,6 +716,10 @@ export function createLanServer(options = {}) {
 
       // Student Join (Auto-Attendance + opaque per-student token)
       if (action === 'join_session') {
+        if (!checkLookupRateLimit()) {
+          replyErr('RATE_LIMITED', 'คำขอถี่เกินไป กรุณารอสักครู่');
+          return;
+        }
         const entry = getActiveEntry(pin);
         if (!entry || entry.sessionDoc.status !== 'active') {
           replyErr('NOT_FOUND', 'ไม่พบรหัสห้องเรียนนี้ หรือครูจบคาบเรียนแล้ว');
@@ -661,6 +809,76 @@ export function createLanServer(options = {}) {
           ts: Date.now(),
         });
         broadcastEvent(pin, 'traffic', computeTrafficStats(entry.trafficMap, resetNonce));
+        replyOk();
+        return;
+      }
+
+      // Generic Student Activity Response (Poll / Comment / Buzzer / Hand Raise)
+      if (action === 'submit_activity_response') {
+        const entry = getActiveEntry(pin);
+        if (!entry || entry.sessionDoc.status !== 'active') {
+          replyErr('EXPIRED', 'เซสชันหมดอายุแล้ว');
+          return;
+        }
+        const actId = typeof msg.actId === 'string' ? msg.actId.trim().slice(0, 64) : '';
+        if (!actId) {
+          replyErr('BAD_REQUEST', 'Missing actId');
+          return;
+        }
+        if (entry.sessionDoc.isLocked && actId !== 'hand_raise') {
+          replyErr('LOCKED', 'ครูกำลังล็อกคำตอบอยู่');
+          return;
+        }
+        const sid = typeof msg.sid === 'string' ? msg.sid.trim().slice(0, 64) : '';
+        const expectedToken = sid ? entry.studentTokenMap.get(sid) : undefined;
+        if (!sid || !entry.attendanceMap.has(sid) || !constantTimeEqual(msg.studentToken, expectedToken)) {
+          replyErr('UNAUTHORIZED_STUDENT', 'กรุณาเช็กชื่อเข้าห้องเรียนก่อนส่งคำตอบ');
+          return;
+        }
+        const answer = typeof msg.answer === 'string' ? msg.answer.slice(0, 500) : '';
+        const key = `${actId}:${sid}`;
+        if (entry.responsesMap.size >= MAX_STUDENTS_PER_SESSION * 10 && !entry.responsesMap.has(key)) {
+          replyErr('CAPACITY_REACHED', 'Activity responses capacity reached');
+          return;
+        }
+        entry.responsesMap.set(key, {
+          sid,
+          actId,
+          answer,
+          isApproved: true,
+          resetNonce: Number.isInteger(msg.resetNonce) ? msg.resetNonce : 0,
+          ts: Date.now(),
+        });
+        const rows = Array.from(entry.responsesMap.values()).sort((a, b) => a.ts - b.ts);
+        broadcastEvent(pin, 'responses', rows);
+        replyOk();
+        return;
+      }
+
+      if (action === 'clear_activity_response') {
+        const entry = getActiveEntry(pin);
+        if (!entry || entry.sessionDoc.status !== 'active') {
+          replyErr('EXPIRED', 'เซสชันหมดอายุแล้ว');
+          return;
+        }
+        const actId = typeof msg.actId === 'string' ? msg.actId.trim().slice(0, 64) : '';
+        if (!actId) {
+          replyErr('BAD_REQUEST', 'Missing actId');
+          return;
+        }
+        if (entry.sessionDoc.isLocked && actId !== 'hand_raise') {
+          replyErr('LOCKED', 'ครูกำลังล็อกคำตอบอยู่');
+          return;
+        }
+        const sid = typeof msg.sid === 'string' ? msg.sid.trim().slice(0, 64) : '';
+        const expectedToken = sid ? entry.studentTokenMap.get(sid) : undefined;
+        if (!sid || !constantTimeEqual(msg.studentToken, expectedToken)) {
+          replyErr('UNAUTHORIZED_STUDENT', 'Student authorization required');
+          return;
+        }
+        entry.responsesMap.delete(`${actId}:${sid}`);
+        const rows = Array.from(entry.responsesMap.values()).sort((a, b) => a.ts - b.ts);
+        broadcastEvent(pin, 'responses', rows);
         replyOk();
         return;
       }
