@@ -17,6 +17,7 @@ import {
   hashStudentPresenter,
   parsePresenterCommand,
   sanitizeStageForPublic,
+  sanitizeTextBoxData,
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
 import { isSafeExternalResourceUrl, parseMediaUrl } from '../lib/mediaParser';
@@ -542,5 +543,97 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(reply.code).toBe('FORBIDDEN');
     rogue.close();
     unsub();
+  });
+
+  it('creates, serializes, and sanitizes formatted T text box items safely', () => {
+    const defaultText = createCanvasItem('text');
+    expect(defaultText.type).toBe('text');
+    expect(defaultText.data.kind).toBe('text');
+    if (defaultText.data.kind !== 'text') throw new Error('Expected text item');
+    expect(defaultText.data.data).toMatchObject({
+      text: '',
+      fontSize: 32,
+      fontFamily: 'sans',
+      color: '#ffffff',
+      bold: false,
+      italic: false,
+      underline: false,
+      align: 'left',
+      bgStyle: 'none',
+    });
+
+    const board = createDefaultCanvasBoard();
+    const styledText = createCanvasItem('text', {
+      data: {
+        kind: 'text',
+        data: {
+          text: 'สรุปสมการ E = mc^2',
+          fontSize: 48,
+          fontFamily: 'serif',
+          color: '#22d3ee',
+          bold: true,
+          italic: true,
+          underline: true,
+          align: 'center',
+          bgStyle: 'dark',
+        },
+      },
+    });
+    const maliciousText = createCanvasItem('text', {
+      data: {
+        kind: 'text',
+        data: {
+          text: 'ทดสอบ',
+          fontSize: 999,
+          fontFamily: 'comic' as unknown as 'sans',
+          color: 'javascript:alert(1)',
+          bold: true,
+          italic: false,
+          underline: false,
+          align: 'justify' as unknown as 'left',
+          bgStyle: 'neon' as unknown as 'none',
+        },
+      },
+    });
+    board.pages[0].items.push(styledText, maliciousText);
+
+    const json = serializeBoardProject({ title: 'Text Test', board });
+    const parsed = parseBoardProject(json);
+    expect(parsed.board.pages[0].items).toHaveLength(2);
+    const p1 = parsed.board.pages[0].items[0].data;
+    const p2 = parsed.board.pages[0].items[1].data;
+    expect(p1.kind === 'text' && p1.data).toMatchObject({
+      text: 'สรุปสมการ E = mc^2',
+      fontSize: 48,
+      fontFamily: 'serif',
+      color: '#22d3ee',
+      bold: true,
+      italic: true,
+      underline: true,
+      align: 'center',
+      bgStyle: 'dark',
+    });
+    expect(p2.kind === 'text' && p2.data).toMatchObject({
+      text: 'ทดสอบ',
+      fontSize: 96,
+      fontFamily: 'sans',
+      color: '#ffffff',
+      align: 'left',
+      bgStyle: 'none',
+    });
+
+    const sanitized = sanitizeStageForPublic({
+      widget: 'canvas',
+      payload: { kind: 'canvas', data: board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: 0,
+    });
+    if (sanitized.payload.kind !== 'canvas') throw new Error('Expected canvas');
+    const pubMal = sanitized.payload.data.pages[0].items[1].data;
+    expect(pubMal.kind === 'text' && pubMal.data.color).toBe('#ffffff');
+    expect(sanitizeTextBoxData({ fontSize: 4 }).fontSize).toBe(16);
   });
 });

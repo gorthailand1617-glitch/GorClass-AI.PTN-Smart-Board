@@ -8,6 +8,7 @@ import type {
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
+import { sanitizeTextBoxData } from './canvasHelpers';
 import { isSafeExternalResourceUrl, isSafeMediaImageSrc, parseMediaUrl } from './mediaParser';
 
 const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
@@ -16,6 +17,7 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'youtube',
   'embed',
   'note',
+  'text',
   'timer',
   'sound',
   'randomizer',
@@ -133,8 +135,12 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     type: item.type,
     x: Number.isFinite(item.x) ? Math.max(0, Math.min(0.92, item.x)) : 0.08,
     y: Number.isFinite(item.y) ? Math.max(0, Math.min(0.92, item.y)) : 0.08,
-    w: Number.isFinite(item.w) ? Math.max(0.14, Math.min(1, item.w)) : 0.4,
-    h: Number.isFinite(item.h) ? Math.max(0.12, Math.min(1, item.h)) : 0.35,
+    w: Number.isFinite(item.w)
+      ? Math.max(item.type === 'text' ? 0.1 : 0.14, Math.min(1, item.w))
+      : 0.4,
+    h: Number.isFinite(item.h)
+      ? Math.max(item.type === 'text' ? 0.07 : 0.12, Math.min(1, item.h))
+      : 0.35,
     zIndex: Number.isFinite(item.zIndex) ? Math.max(0, Math.min(1000, item.zIndex)) : 1,
     zoom: Number.isFinite(item.zoom) ? Math.max(0.5, Math.min(2.5, item.zoom!)) : 1,
     panX: Number.isFinite(item.panX) ? Math.max(-1.5, Math.min(1.5, item.panX!)) : 0,
@@ -196,6 +202,11 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
             ? n.color
             : 'amber',
       },
+    };
+  } else if (itemData.kind === 'text') {
+    nextItem.data = {
+      kind: 'text',
+      data: sanitizeTextBoxData(itemData.data),
     };
   } else if (itemData.kind === 'poll') {
     const p = itemData.data;

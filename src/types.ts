@@ -176,6 +176,7 @@ export type CanvasItemType =
   | 'youtube'
   | 'embed'
   | 'note'
+  | 'text'
   | 'timer'
   | 'sound'
   | 'randomizer'
@@ -262,9 +263,26 @@ export interface QrWidgetData {
   title: string;
 }
 
+export type TextFontFamily = 'sans' | 'display' | 'serif' | 'mono';
+export type TextAlign = 'left' | 'center' | 'right';
+export type TextBgStyle = 'none' | 'dark' | 'light' | 'tinted';
+
+export interface TextBoxData {
+  text: string;
+  fontSize: number;
+  fontFamily: TextFontFamily;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  align: TextAlign;
+  bgStyle: TextBgStyle;
+}
+
 export type CanvasItemData =
   | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
   | { kind: 'note'; data: NoteData }
+  | { kind: 'text'; data: TextBoxData }
   | { kind: 'timer'; data: TimerPayload }
   | { kind: 'sound'; data: SoundMeterPayload }
   | { kind: 'randomizer'; data: RandomizerData }

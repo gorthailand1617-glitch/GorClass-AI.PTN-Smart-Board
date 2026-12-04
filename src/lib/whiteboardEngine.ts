@@ -1,4 +1,5 @@
 import type { CanvasPage, WhiteboardBackground, WhiteboardStroke } from '../types';
+import { getTextFontStack } from './canvasHelpers';
 import { isSafeMediaImageSrc } from './mediaParser';
 
 export function clamp01(val: number): number {
@@ -318,6 +319,93 @@ export async function exportBoardPageToPng(
       ctx.font = '18px sans-serif';
       ctx.fillStyle = '#cbd5e1';
       ctx.fillText(item.data.data.text, ix + 18, iy + 72, iw - 36);
+    } else if (item.data.kind === 'text') {
+      const t = item.data.data;
+      ctx.save();
+      const radius = 12 * (width / 1280);
+      if (t.bgStyle !== 'none') {
+        ctx.fillStyle =
+          t.bgStyle === 'light'
+            ? 'rgba(248, 250, 252, 0.92)'
+            : t.bgStyle === 'tinted'
+              ? 'rgba(34, 211, 238, 0.18)'
+              : 'rgba(15, 23, 42, 0.84)';
+        ctx.strokeStyle =
+          t.bgStyle === 'light'
+            ? 'rgba(148, 163, 184, 0.55)'
+            : t.bgStyle === 'tinted'
+              ? 'rgba(34, 211, 238, 0.45)'
+              : 'rgba(100, 116, 139, 0.45)';
+        ctx.lineWidth = Math.max(1, width / 1280);
+        ctx.beginPath();
+        ctx.roundRect(ix, iy, iw, ih, radius);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.rect(ix, iy, iw, ih);
+      ctx.clip();
+
+      const scale = width / 1280;
+      const scaledSize = Math.max(12, Math.round(t.fontSize * scale));
+      const pad = Math.round(8 * scale);
+      const maxLineW = Math.max(20, iw - pad * 2);
+      const lineHeight = scaledSize * 1.25;
+
+      ctx.font = `${t.italic ? 'italic ' : ''}${t.bold ? 'bold ' : ''}${scaledSize}px ${getTextFontStack(t.fontFamily)}`;
+      ctx.fillStyle = t.color;
+      ctx.textAlign = t.align;
+      ctx.textBaseline = 'top';
+
+      // Wrap lines cleanly by grapheme cluster so Thai combining marks never detach at line breaks
+      const segmenter =
+        typeof Intl !== 'undefined' && 'Segmenter' in Intl
+          ? new Intl.Segmenter('th', { granularity: 'grapheme' })
+          : null;
+      const wrappedLines: string[] = [];
+      for (const paragraph of t.text.split('\n')) {
+        if (!paragraph) {
+          wrappedLines.push('');
+          continue;
+        }
+        const graphemes = segmenter
+          ? Array.from(segmenter.segment(paragraph), (seg) => seg.segment)
+          : Array.from(paragraph);
+        let current = '';
+        for (const ch of graphemes) {
+          const candidate = current + ch;
+          if (current && ctx.measureText(candidate).width > maxLineW) {
+            wrappedLines.push(current);
+            current = ch;
+          } else {
+            current = candidate;
+          }
+        }
+        if (current) wrappedLines.push(current);
+      }
+
+      const tx =
+        t.align === 'center' ? ix + iw / 2 : t.align === 'right' ? ix + iw - pad : ix + pad;
+      for (let li = 0; li < wrappedLines.length; li += 1) {
+        const ly = iy + pad + li * lineHeight;
+        if (ly > iy + ih) break;
+        const line = wrappedLines[li];
+        ctx.fillText(line, tx, ly);
+        if (t.underline && line.length > 0) {
+          const lw = Math.min(maxLineW, ctx.measureText(line).width);
+          const uy = ly + scaledSize * 1.05;
+          const ux0 =
+            t.align === 'center' ? tx - lw / 2 : t.align === 'right' ? tx - lw : tx;
+          ctx.beginPath();
+          ctx.strokeStyle = t.color;
+          ctx.lineWidth = Math.max(1, scaledSize * 0.07);
+          ctx.moveTo(ux0, uy);
+          ctx.lineTo(ux0 + lw, uy);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
     } else {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.fillRect(ix, iy, iw, ih);

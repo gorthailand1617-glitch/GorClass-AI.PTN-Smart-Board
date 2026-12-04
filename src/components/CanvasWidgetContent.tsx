@@ -57,6 +57,7 @@ import type {
   TimerPayload,
 } from '../types';
 import { Dice3DCube } from './Dice3DCube';
+import { TextBoxWidget } from './TextBoxWidget';
 
 const DEFAULT_GROUP_ROLES = [
   'หัวหน้ากลุ่ม',
@@ -78,6 +79,7 @@ interface CanvasWidgetContentProps {
   nowMs: number;
   stageSoundMeter?: ReturnType<typeof useStageSoundMeter>;
   slideDecks?: Record<string, Array<{ title: string; dataUrl: string }>>;
+  autoFocusTextItemId?: string | null;
   onUpdateData: (itemId: string, nextData: CanvasItemData) => void;
   onSpinStudent?: (itemId: string) => void;
   onResetStudentPool?: (itemId: string) => void;
@@ -97,6 +99,7 @@ export function CanvasWidgetContent({
   nowMs,
   stageSoundMeter,
   slideDecks,
+  autoFocusTextItemId,
   onUpdateData,
   onSpinStudent,
   onResetStudentPool,
@@ -373,6 +376,18 @@ export function CanvasWidgetContent({
           </div>
         )}
       </div>
+    );
+  }
+
+  // 4.5 FREEFORM TEXT BOX
+  if (data.kind === 'text') {
+    return (
+      <TextBoxWidget
+        data={data.data}
+        interactive={interactive}
+        autoFocus={interactive && autoFocusTextItemId === item.id}
+        onChange={(nextText) => onUpdateData(item.id, { kind: 'text', data: nextText })}
+      />
     );
   }
 

@@ -23,9 +23,12 @@ interface CanvasItemFrameProps {
   interactive: boolean;
   passThroughPointer: boolean;
   autoHideChrome?: boolean;
+  frameless?: boolean;
+  selected?: boolean;
   boardRef: React.RefObject<HTMLDivElement | null>;
   onChangeGeometry: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
   onChangeViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
+  onSelect?: (id: string) => void;
   onBringToFront: (id: string) => void;
   onToggleLock: (id: string) => void;
   onDelete: (id: string) => void;
@@ -44,9 +47,12 @@ export function CanvasItemFrame({
   interactive,
   passThroughPointer,
   autoHideChrome = false,
+  frameless = false,
+  selected = false,
   boardRef,
   onChangeGeometry,
   onChangeViewport,
+  onSelect,
   onBringToFront,
   onToggleLock,
   onDelete,
@@ -85,6 +91,7 @@ export function CanvasItemFrame({
   const canPanContent =
     interactive &&
     !passThroughPointer &&
+    item.type !== 'text' &&
     Boolean(onChangeViewport) &&
     (zoom !== 1 || item.type === 'image' || item.type === 'pdf_slide');
 
@@ -135,8 +142,10 @@ export function CanvasItemFrame({
       const nextY = Math.max(0, Math.min(1 - state.origH, state.origY + dy));
       return { kind: 'geom' as const, geom: { x: nextX, y: nextY, w: state.origW, h: state.origH } };
     }
-    const nextW = Math.max(0.16, Math.min(1 - state.origX, state.origW + dx));
-    const nextH = Math.max(0.14, Math.min(1 - state.origY, state.origH + dy));
+    const minW = item.type === 'text' ? 0.1 : 0.16;
+    const minH = item.type === 'text' ? 0.07 : 0.14;
+    const nextW = Math.max(minW, Math.min(1 - state.origX, state.origW + dx));
+    const nextH = Math.max(minH, Math.min(1 - state.origY, state.origH + dy));
     return { kind: 'geom' as const, geom: { x: state.origX, y: state.origY, w: nextW, h: nextH } };
   };
 
@@ -197,17 +206,30 @@ export function CanvasItemFrame({
   };
 
   const handleWheelZoom = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if (!interactive || !(e.ctrlKey || e.metaKey) || !onChangeViewport) return;
+    if (!interactive || item.type === 'text' || !(e.ctrlKey || e.metaKey) || !onChangeViewport) return;
     e.preventDefault();
     e.stopPropagation();
     stepZoom(e.deltaY < 0 ? 0.15 : -0.15);
   };
+
+  const frameSurfaceCls = frameless
+    ? interactive
+      ? selected
+        ? 'border-cyan-400/75 border-dashed bg-transparent shadow-none'
+        : 'border-transparent hover:border-cyan-400/45 hover:border-dashed bg-transparent shadow-none'
+      : 'border-transparent bg-transparent shadow-none'
+    : autoHideChrome
+      ? 'border-transparent hover:border-cyan-400/35 bg-slate-900/55 hover:bg-slate-900/90 backdrop-blur-sm hover:backdrop-blur-md shadow-2xl'
+      : interactive
+        ? 'border-cyan-400/35 bg-slate-900/90 backdrop-blur-md shadow-2xl'
+        : 'border-slate-700/70 bg-slate-900/90 backdrop-blur-md shadow-2xl';
 
   return (
     <div
       ref={frameRef}
       onPointerDownCapture={() => {
         if (interactive && !passThroughPointer) {
+          onSelect?.(item.id);
           onBringToFront(item.id);
         }
       }}
@@ -219,15 +241,11 @@ export function CanvasItemFrame({
         height: `${activeGeom.h * 100}%`,
         zIndex: item.zIndex,
       }}
-      className={`group/frame absolute overflow-hidden rounded-2xl border shadow-2xl ${
+      className={`group/frame absolute ${
+        frameless && interactive ? 'overflow-visible' : 'overflow-hidden'
+      } rounded-2xl border ${
         previewGeom ? '' : 'transition-all duration-150'
-      } ${
-        autoHideChrome
-          ? 'border-transparent hover:border-cyan-400/35 bg-slate-900/55 hover:bg-slate-900/90 backdrop-blur-sm hover:backdrop-blur-md'
-          : interactive
-            ? 'border-cyan-400/35 bg-slate-900/90 backdrop-blur-md'
-            : 'border-slate-700/70 bg-slate-900/90 backdrop-blur-md'
-      } ${passThroughPointer ? 'pointer-events-none' : 'pointer-events-auto'}`}
+      } ${frameSurfaceCls} ${passThroughPointer ? 'pointer-events-none' : 'pointer-events-auto'}`}
     >
       {/* Floating Overlay Teacher Control Header Bar (keeps exact 1:1 Stage inner dimensions) */}
       {interactive && (
@@ -236,12 +254,22 @@ export function CanvasItemFrame({
           onPointerMove={movePointer}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          className={`absolute inset-x-0 top-0 z-30 flex items-center justify-between gap-1 border-b border-slate-800/90 bg-slate-950/85 px-2.5 py-1 text-[11px] text-slate-300 backdrop-blur-sm select-none transition-opacity duration-150 ${
+          className={`absolute z-30 flex items-center justify-between gap-1 bg-slate-950/90 px-2.5 py-1 text-[11px] text-slate-300 backdrop-blur-sm select-none transition-opacity duration-150 ${
+            frameless
+              ? `inset-x-0 ${
+                  activeGeom.y < 0.05
+                    ? '-bottom-6 rounded-b-xl border border-slate-700/80'
+                    : '-top-6 rounded-t-xl border border-slate-700/80'
+                }`
+              : 'inset-x-0 top-0 border-b border-slate-800/90'
+          } ${
             item.locked ? 'cursor-default' : 'cursor-grab active:cursor-grabbing touch-none'
           } ${
-            autoHideChrome
-              ? 'opacity-0 pointer-events-none group-hover/frame:opacity-100 group-hover/frame:pointer-events-auto'
-              : 'opacity-85 hover:opacity-100'
+            selected
+              ? 'opacity-95 pointer-events-auto'
+              : autoHideChrome
+                ? 'opacity-0 pointer-events-none group-hover/frame:opacity-100 group-hover/frame:pointer-events-auto'
+                : 'opacity-85 hover:opacity-100'
           }`}
         >
           <div className="flex items-center gap-1.5 truncate font-semibold text-cyan-300">
@@ -253,7 +281,7 @@ export function CanvasItemFrame({
             className="flex items-center gap-0.5"
             onPointerDown={(e) => e.stopPropagation()}
           >
-            {onChangeViewport && (
+            {onChangeViewport && item.type !== 'text' && (
               <div className="mr-1 flex items-center rounded bg-slate-900/90 px-0.5 text-[10px]">
                 <button
                   type="button"
@@ -335,7 +363,7 @@ export function CanvasItemFrame({
           }
         }}
         title={canPanContent ? 'กดค้างแล้วลากเพื่อเลื่อนดูภาพ/เอกสาร (ดับเบิลคลิกเพื่อรีเซ็ต)' : undefined}
-        className={`relative h-full w-full overflow-hidden p-2.5 ${
+        className={`relative h-full w-full overflow-hidden ${frameless ? 'rounded-2xl p-0' : 'p-2.5'} ${
           canPanContent ? 'cursor-grab active:cursor-grabbing touch-none' : ''
         }`}
       >
@@ -362,7 +390,11 @@ export function CanvasItemFrame({
           onPointerCancel={endPointer}
           title="ลากเพื่อปรับขนาด"
           className={`absolute bottom-0 right-0 z-20 flex h-5 w-5 cursor-nwse-resize items-end justify-end p-1 touch-none transition-opacity duration-150 ${
-            autoHideChrome ? 'opacity-0 group-hover/frame:opacity-100' : ''
+            selected
+              ? 'opacity-100'
+              : autoHideChrome
+                ? 'opacity-0 group-hover/frame:opacity-100'
+                : ''
           }`}
         >
           <span className="h-2.5 w-2.5 rounded-br border-b-2 border-r-2 border-cyan-400/80" />

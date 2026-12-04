@@ -9,10 +9,56 @@ import type {
   PresenterCommand,
   SharedResourcePush,
   StageState,
+  TextAlign,
+  TextBgStyle,
+  TextBoxData,
+  TextFontFamily,
   WhiteboardBackground,
   WhiteboardTool,
 } from '../types';
 import { TIMER_PRESETS, createInitialTimerPayload } from './timerEngine';
+
+export function getTextFontStack(family: TextFontFamily): string {
+  if (family === 'display') return '"Kanit", "Prompt", ui-sans-serif, system-ui, sans-serif';
+  if (family === 'serif') return '"Sarabun", Georgia, Cambria, "Times New Roman", serif';
+  if (family === 'mono') return '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+  return '"Prompt", "Noto Sans Thai", ui-sans-serif, system-ui, sans-serif';
+}
+
+export function sanitizeTextBoxData(raw: Partial<TextBoxData> | null | undefined): TextBoxData {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const rawFont = src.fontFamily;
+  const fontFamily: TextFontFamily =
+    rawFont === 'display' || rawFont === 'serif' || rawFont === 'mono' || rawFont === 'sans'
+      ? rawFont
+      : 'sans';
+  const rawAlign = src.align;
+  const align: TextAlign =
+    rawAlign === 'center' || rawAlign === 'right' || rawAlign === 'left' ? rawAlign : 'left';
+  const rawBg = src.bgStyle;
+  const bgStyle: TextBgStyle =
+    rawBg === 'dark' || rawBg === 'light' || rawBg === 'tinted' || rawBg === 'none'
+      ? rawBg
+      : 'none';
+  const rawColor = typeof src.color === 'string' ? src.color.trim() : '';
+  const color = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(rawColor) ? rawColor : '#ffffff';
+  const fontSize =
+    typeof src.fontSize === 'number' && Number.isFinite(src.fontSize)
+      ? Math.max(16, Math.min(96, Math.round(src.fontSize)))
+      : 32;
+
+  return {
+    text: typeof src.text === 'string' ? src.text.slice(0, 2000) : '',
+    fontSize,
+    fontFamily,
+    color,
+    bold: Boolean(src.bold),
+    italic: Boolean(src.italic),
+    underline: Boolean(src.underline),
+    align,
+    bgStyle,
+  };
+}
 
 export function createEmptyCanvasPage(
   index: number,
@@ -228,6 +274,23 @@ export function createCanvasItem(
           color: 'cyan',
           isRevealed: false,
         },
+      },
+      ...overrides,
+    };
+  }
+
+  if (type === 'text') {
+    return {
+      id,
+      type,
+      x: 0.28,
+      y: 0.3,
+      w: 0.34,
+      h: 0.16,
+      zIndex,
+      data: {
+        kind: 'text',
+        data: sanitizeTextBoxData({ color: '#ffffff' }),
       },
       ...overrides,
     };
@@ -545,6 +608,15 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
                       ts: w.ts,
                     })),
                   },
+                },
+              };
+            }
+            if (item.data.kind === 'text') {
+              return {
+                ...item,
+                data: {
+                  kind: 'text' as const,
+                  data: sanitizeTextBoxData(item.data.data),
                 },
               };
             }

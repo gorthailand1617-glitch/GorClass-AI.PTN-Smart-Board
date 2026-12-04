@@ -28,7 +28,7 @@ import { CanvasWidgetContent } from './CanvasWidgetContent';
 const VIRTUAL_BOARD_W = 1280;
 const VIRTUAL_BOARD_H = 720;
 
-export type BoardInteractionMode = 'select' | 'draw' | 'laser';
+export type BoardInteractionMode = 'select' | 'draw' | 'text' | 'laser';
 
 interface BoardCommentPopup {
   key: string;
@@ -55,6 +55,10 @@ interface SmartBoardCanvasProps {
   nowMs: number;
   stageSoundMeter?: ReturnType<typeof useStageSoundMeter>;
   slideDecks?: Record<string, Array<{ title: string; dataUrl: string }>>;
+  selectedItemId?: string | null;
+  autoFocusTextItemId?: string | null;
+  onSelectItem?: (id: string | null) => void;
+  onPlaceText?: (nx: number, ny: number) => void;
   onStrokesChange?: (next: WhiteboardStroke[]) => void;
   onLaserChange?: (laser: LaserPointerState) => void;
   onShadeChange?: (shade: ScreenShadeState) => void;
@@ -90,6 +94,10 @@ export function SmartBoardCanvas({
   nowMs,
   stageSoundMeter,
   slideDecks,
+  selectedItemId,
+  autoFocusTextItemId,
+  onSelectItem,
+  onPlaceText,
   onStrokesChange,
   onLaserChange,
   onShadeChange,
@@ -225,6 +233,13 @@ export function SmartBoardCanvas({
 
   const handleInkPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!interactive || !inkCanvasRef.current) return;
+    if (interactionMode === 'text') {
+      e.preventDefault();
+      const rect = inkCanvasRef.current.getBoundingClientRect();
+      const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+      onPlaceText?.(nx, ny);
+      return;
+    }
     if (interactionMode === 'laser') {
       e.preventDefault();
       inkCanvasRef.current.setPointerCapture(e.pointerId);
@@ -332,8 +347,9 @@ export function SmartBoardCanvas({
     onDropTool(rawType, nx, ny);
   };
 
-  const sortedItems = [...page.items].sort((a, b) => a.zIndex - b.zIndex);
-  const inkCaptureActive = interactive && (interactionMode === 'draw' || interactionMode === 'laser');
+  const inkCaptureActive =
+    interactive &&
+    (interactionMode === 'draw' || interactionMode === 'text' || interactionMode === 'laser');
   const showLaserDot = Boolean(laser?.active && Date.now() - laser.ts < 4000);
 
   return (
@@ -346,6 +362,11 @@ export function SmartBoardCanvas({
       {/* Unified 1280x720 Virtual Stage scaled identically across Controller Tablet & Stage TV */}
       <div
         ref={boardRef}
+        onPointerDown={(e) => {
+          if (interactive && interactionMode === 'select' && e.target === boardRef.current) {
+            onSelectItem?.(null);
+          }
+        }}
         style={{
           width: VIRTUAL_BOARD_W,
           height: VIRTUAL_BOARD_H,
@@ -364,12 +385,13 @@ export function SmartBoardCanvas({
           </div>
         )}
 
-        {/* Layer 2: Freeform Media & Interactive Classroom Widgets */}
+        {/* Layer 2: Freeform Media & Interactive Classroom Widgets (keep insertion order so zIndex changes never drop focus) */}
         <div className="absolute inset-0 z-10 pointer-events-none">
-          {sortedItems.map((item) => {
+          {page.items.map((item) => {
+            const isTextItem = item.type === 'text';
             const autoHideChrome =
-              item.data.kind === 'timer' &&
-              Boolean(item.data.data.isRunning);
+              isTextItem ||
+              (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
             return (
               <CanvasItemFrame
                 key={item.id}
@@ -377,9 +399,12 @@ export function SmartBoardCanvas({
                 interactive={interactive}
                 passThroughPointer={inkCaptureActive}
                 autoHideChrome={autoHideChrome}
+                frameless={isTextItem}
+                selected={selectedItemId === item.id}
                 boardRef={boardRef}
                 onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
                 onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
+                onSelect={(id) => onSelectItem?.(id)}
                 onBringToFront={(id) => onBringItemToFront?.(id)}
                 onToggleLock={(id) => onToggleItemLock?.(id)}
                 onDelete={(id) => onDeleteItem?.(id)}
@@ -396,6 +421,7 @@ export function SmartBoardCanvas({
               nowMs={nowMs}
               stageSoundMeter={stageSoundMeter}
               slideDecks={slideDecks}
+              autoFocusTextItemId={autoFocusTextItemId}
               onUpdateData={(id, nextData) => onUpdateItemData?.(id, nextData)}
               onSpinStudent={onSpinStudent}
               onResetStudentPool={onResetStudentPool}
@@ -435,7 +461,9 @@ export function SmartBoardCanvas({
         onPointerUp={handleInkPointerUp}
         onPointerCancel={handleInkPointerUp}
         className={`absolute inset-0 z-20 h-full w-full ${
-          inkCaptureActive ? 'pointer-events-auto cursor-crosshair touch-none' : 'pointer-events-none'
+          inkCaptureActive
+            ? `pointer-events-auto ${interactionMode === 'text' ? 'cursor-text' : 'cursor-crosshair'} touch-none`
+            : 'pointer-events-none'
         }`}
       />
 

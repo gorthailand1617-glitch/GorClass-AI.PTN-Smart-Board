@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowRight,
+  Bold,
   Camera,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +21,7 @@ import {
   FolderOpen,
   Highlighter,
   Image as ImageIcon,
+  Italic,
   Layers,
   Link2,
   Lock,
@@ -38,6 +43,8 @@ import {
   StickyNote,
   Timer,
   Trash2,
+  Type,
+  Underline,
   Undo2,
   Unlock,
   Users,
@@ -92,6 +99,10 @@ import type {
   SessionDoc,
   SharedResourcePush,
   TeacherSettings,
+  TextAlign,
+  TextBgStyle,
+  TextBoxData,
+  TextFontFamily,
   TrafficLightStats,
   TrafficLightVote,
   WhiteboardBackground,
@@ -182,6 +193,18 @@ export function ControllerPage() {
   const [activeTool, setActiveTool] = useState<WhiteboardTool>('pen');
   const [activeColor, setActiveColor] = useState<string>('#22d3ee');
   const [activeWidth, setActiveWidth] = useState<number>(4);
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [autoFocusTextItemId, setAutoFocusTextItemId] = useState<string | null>(null);
+  const [textDefaults, setTextDefaults] = useState<Omit<TextBoxData, 'text'>>({
+    fontSize: 32,
+    fontFamily: 'sans',
+    color: '#22d3ee',
+    bold: false,
+    italic: false,
+    underline: false,
+    align: 'left',
+    bgStyle: 'none',
+  });
 
   // Teacher Private states
   const [scores, setScores] = useState<Record<string, number>>({});
@@ -658,6 +681,60 @@ export function ControllerPage() {
 
   const activePage: CanvasPage =
     board.pages[board.activePageIndex] ?? board.pages[0] ?? createEmptyCanvasPage(0);
+
+  const selectedTextItem = activePage.items.find(
+    (it) => it.id === selectedItemId && it.data.kind === 'text',
+  );
+  const activeTextStyle: Omit<TextBoxData, 'text'> =
+    selectedTextItem && selectedTextItem.data.kind === 'text'
+      ? {
+          fontSize: selectedTextItem.data.data.fontSize,
+          fontFamily: selectedTextItem.data.data.fontFamily,
+          color: selectedTextItem.data.data.color,
+          bold: selectedTextItem.data.data.bold,
+          italic: selectedTextItem.data.data.italic,
+          underline: selectedTextItem.data.data.underline,
+          align: selectedTextItem.data.data.align,
+          bgStyle: selectedTextItem.data.data.bgStyle,
+        }
+      : { ...textDefaults, color: activeColor };
+
+  const updateActiveTextStyle = (patch: Partial<Omit<TextBoxData, 'text'>>) => {
+    setTextDefaults((prev) => ({ ...prev, ...patch }));
+    if (patch.color) setActiveColor(patch.color);
+    if (selectedTextItem && selectedTextItem.data.kind === 'text') {
+      const targetId = selectedTextItem.id;
+      updateActivePage((p) => ({
+        ...p,
+        items: p.items.map((it) =>
+          it.id === targetId && it.data.kind === 'text'
+            ? { ...it, data: { kind: 'text', data: { ...it.data.data, ...patch } } }
+            : it,
+        ),
+      }));
+    }
+  };
+
+  const handlePlaceText = (nx: number, ny: number) => {
+    const x = Math.max(0.02, Math.min(0.64, nx));
+    const y = Math.max(0.04, Math.min(0.8, ny));
+    const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const item = createCanvasItem('text', {
+      x,
+      y,
+      w: 0.34,
+      h: 0.16,
+      zIndex: maxZ + 1,
+      data: {
+        kind: 'text',
+        data: { text: '', ...textDefaults, color: activeColor },
+      },
+    });
+    updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มข้อความบนกระดาน');
+    setSelectedItemId(item.id);
+    setAutoFocusTextItemId(item.id);
+    setInteractionMode('select');
+  };
 
   const hasSoundWidgetOnPage = activePage.items.some((it) => it.data.kind === 'sound');
 
@@ -1608,7 +1685,16 @@ export function ControllerPage() {
                 nowMs={nowMs}
                 stageSoundMeter={tabletSoundMeter}
                 slideDecks={slideDecks}
+                selectedItemId={selectedItemId}
+                autoFocusTextItemId={autoFocusTextItemId}
                 canvasElementRef={inkCanvasRef}
+                onSelectItem={(id) => {
+                  setSelectedItemId(id);
+                  if (id !== autoFocusTextItemId) {
+                    setAutoFocusTextItemId(null);
+                  }
+                }}
+                onPlaceText={handlePlaceText}
                 onStrokesChange={(nextStrokes: WhiteboardStroke[]) =>
                   updateActivePage((p) => ({ ...p, strokes: nextStrokes }))
                 }
@@ -1656,12 +1742,16 @@ export function ControllerPage() {
                     ),
                   }))
                 }
-                onDeleteItem={(id) =>
+                onDeleteItem={(id) => {
+                  if (selectedItemId === id) {
+                    setSelectedItemId(null);
+                    setAutoFocusTextItemId(null);
+                  }
                   updateActivePage(
                     (p) => ({ ...p, items: p.items.filter((it) => it.id !== id) }),
                     'ลบวัตถุบนกระดาน',
-                  )
-                }
+                  );
+                }}
                 onUpdateItemData={(id, nextData: CanvasItemData) =>
                   updateActivePage((p) => ({
                     ...p,
@@ -1678,6 +1768,200 @@ export function ControllerPage() {
               />
             </div>
           </div>
+
+          {/* CONTEXTUAL TEXT FORMATTING TOOLBAR */}
+          {(interactionMode === 'text' || Boolean(selectedTextItem)) && (
+            <div className="mt-1.5 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-cyan-500/40 bg-slate-900/95 px-3 py-1.5 text-xs shadow-lg">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-lg bg-cyan-500/15 px-2 py-1 text-[11px] font-bold text-cyan-200">
+                  <Type className="h-3.5 w-3.5" />
+                  ตัวอักษร
+                </span>
+
+                {/* Font Size (- / select / +) */}
+                <div className="flex items-center rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveTextStyle({ fontSize: Math.max(16, activeTextStyle.fontSize - 4) })
+                    }
+                    title="ลดขนาดตัวอักษร"
+                    className="rounded px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800 hover:text-white"
+                  >
+                    -
+                  </button>
+                  <select
+                    value={activeTextStyle.fontSize}
+                    onChange={(e) =>
+                      updateActiveTextStyle({ fontSize: Number(e.target.value) || 32 })
+                    }
+                    aria-label="ขนาดตัวอักษร"
+                    className="bg-transparent px-1 py-0.5 font-mono text-[11px] font-bold text-cyan-200 outline-none"
+                  >
+                    {Array.from(
+                      new Set([16, 20, 24, 28, 32, 40, 48, 64, 80, 96, activeTextStyle.fontSize]),
+                    )
+                      .sort((a, b) => a - b)
+                      .map((sz) => (
+                        <option key={sz} value={sz} className="bg-slate-900 text-slate-100">
+                          {sz}px
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateActiveTextStyle({ fontSize: Math.min(96, activeTextStyle.fontSize + 4) })
+                    }
+                    title="เพิ่มขนาดตัวอักษร"
+                    className="rounded px-1.5 py-0.5 font-bold text-slate-300 hover:bg-slate-800 hover:text-white"
+                  >
+                    +
+                  </button>
+                </div>
+
+                {/* Font Family */}
+                <select
+                  value={activeTextStyle.fontFamily}
+                  onChange={(e) =>
+                    updateActiveTextStyle({ fontFamily: e.target.value as TextFontFamily })
+                  }
+                  aria-label="รูปแบบตัวอักษร"
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200 outline-none"
+                >
+                  <option value="sans">ปกติ (Sans)</option>
+                  <option value="display">หัวข้อ (Display)</option>
+                  <option value="serif">มีเชิง (Serif)</option>
+                  <option value="mono">โค้ด (Mono)</option>
+                </select>
+
+                {/* Style: Bold / Italic / Underline */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => updateActiveTextStyle({ bold: !activeTextStyle.bold })}
+                    title="ตัวหนา"
+                    className={`rounded p-1 ${
+                      activeTextStyle.bold
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Bold className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateActiveTextStyle({ italic: !activeTextStyle.italic })}
+                    title="ตัวเอียง"
+                    className={`rounded p-1 ${
+                      activeTextStyle.italic
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Italic className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateActiveTextStyle({ underline: !activeTextStyle.underline })}
+                    title="ขีดเส้นใต้"
+                    className={`rounded p-1 ${
+                      activeTextStyle.underline
+                        ? 'bg-cyan-500 text-slate-950'
+                        : 'text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Underline className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* Alignment */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                  {(
+                    [
+                      { value: 'left', label: 'ชิดซ้าย', icon: AlignLeft },
+                      { value: 'center', label: 'กึ่งกลาง', icon: AlignCenter },
+                      { value: 'right', label: 'ชิดขวา', icon: AlignRight },
+                    ] as const
+                  ).map(({ value, label, icon: Icon }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => updateActiveTextStyle({ align: value as TextAlign })}
+                      title={label}
+                      className={`rounded p-1 ${
+                        activeTextStyle.align === value
+                          ? 'bg-indigo-500 text-white'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  ))}
+                </div>
+
+                {/* Background Style */}
+                <div className="flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 p-0.5">
+                  {(
+                    [
+                      { value: 'none', label: 'โปร่งใส' },
+                      { value: 'dark', label: 'ทึบมืด' },
+                      { value: 'light', label: 'ทึบสว่าง' },
+                      { value: 'tinted', label: 'ไฮไลต์' },
+                    ] as const
+                  ).map(({ value, label }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => updateActiveTextStyle({ bgStyle: value as TextBgStyle })}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        activeTextStyle.bgStyle === value
+                          ? 'bg-cyan-500 text-slate-950'
+                          : 'text-slate-300 hover:bg-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Inline Color */}
+                <input
+                  type="color"
+                  value={activeTextStyle.color}
+                  onChange={(e) => updateActiveTextStyle({ color: e.target.value })}
+                  title="สีตัวอักษร"
+                  className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {interactionMode === 'text' ? (
+                  <>
+                    <span className="text-[11px] text-cyan-200">คลิกบนกระดานเพื่อวาง</span>
+                    <button
+                      type="button"
+                      onClick={() => handlePlaceText(0.33, 0.38)}
+                      className="rounded-lg bg-cyan-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-cyan-400"
+                    >
+                      วางกลางจอ
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedItemId(null);
+                      setAutoFocusTextItemId(null);
+                    }}
+                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-800"
+                  >
+                    เสร็จสิ้น
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* BOTTOM FLOATING INK & TEMPLATE BAR */}
           <div className="mt-2 flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs shadow-xl">
@@ -1696,7 +1980,11 @@ export function ControllerPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setInteractionMode('draw')}
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setAutoFocusTextItemId(null);
+                  setInteractionMode('draw');
+                }}
                 className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
                   interactionMode === 'draw'
                     ? 'bg-indigo-500 text-white'
@@ -1707,7 +1995,11 @@ export function ControllerPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setInteractionMode('laser')}
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setAutoFocusTextItemId(null);
+                  setInteractionMode('laser');
+                }}
                 className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-bold ${
                   interactionMode === 'laser'
                     ? 'bg-rose-500 text-white'
@@ -1718,7 +2010,7 @@ export function ControllerPage() {
               </button>
             </div>
 
-            {/* Drawing Tools, Shapes + Quick Undo & Clear Ink */}
+            {/* Drawing Tools, Shapes, T Text + Quick Undo & Clear Ink */}
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
@@ -1735,6 +2027,8 @@ export function ControllerPage() {
                   key={id}
                   type="button"
                   onClick={() => {
+                    setSelectedItemId(null);
+                    setAutoFocusTextItemId(null);
                     setActiveTool(id);
                     setInteractionMode('draw');
                   }}
@@ -1748,6 +2042,24 @@ export function ControllerPage() {
                   <Icon className="h-3.5 w-3.5" />
                 </button>
               ))}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setAutoFocusTextItemId(null);
+                  setInteractionMode('text');
+                }}
+                title="พิมพ์ตัวอักษร (T)"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold transition ${
+                  interactionMode === 'text' || Boolean(selectedTextItem)
+                    ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Type className="h-3.5 w-3.5" />
+                <span>T</span>
+              </button>
 
               <span className="mx-1 h-5 w-px bg-slate-700" />
 
@@ -1776,27 +2088,44 @@ export function ControllerPage() {
 
             {/* Colors & Width */}
             <div className="flex items-center gap-1.5">
-              {PEN_PRESET_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => {
-                    setActiveColor(c);
-                    if (activeTool === 'eraser') setActiveTool('pen');
-                    setInteractionMode('draw');
-                  }}
-                  className={`h-5 w-5 rounded-full border ${
-                    activeColor === c ? 'scale-110 border-white ring-2 ring-cyan-400/50' : 'border-slate-700'
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+              {PEN_PRESET_COLORS.map((c) => {
+                const isTextFocus = interactionMode === 'text' || Boolean(selectedTextItem);
+                const currentColor = isTextFocus ? activeTextStyle.color : activeColor;
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => {
+                      if (isTextFocus) {
+                        updateActiveTextStyle({ color: c });
+                      } else {
+                        setActiveColor(c);
+                        if (activeTool === 'eraser') setActiveTool('pen');
+                        setInteractionMode('draw');
+                      }
+                    }}
+                    className={`h-5 w-5 rounded-full border ${
+                      currentColor === c ? 'scale-110 border-white ring-2 ring-cyan-400/50' : 'border-slate-700'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                );
+              })}
               <input
                 type="color"
-                value={activeColor}
+                value={
+                  interactionMode === 'text' || Boolean(selectedTextItem)
+                    ? activeTextStyle.color
+                    : activeColor
+                }
                 onChange={(e) => {
-                  setActiveColor(e.target.value);
-                  setInteractionMode('draw');
+                  const val = e.target.value;
+                  if (interactionMode === 'text' || Boolean(selectedTextItem)) {
+                    updateActiveTextStyle({ color: val });
+                  } else {
+                    setActiveColor(val);
+                    setInteractionMode('draw');
+                  }
                 }}
                 title="เลือกสีอิสระ"
                 className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
