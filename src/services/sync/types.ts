@@ -64,6 +64,7 @@ export interface ControllerSyncClient {
  */
 export interface StageSyncClient {
   readonly mode: SyncMode;
+  closeConnection?: () => void;
   getSession(pin: string): Promise<SessionDoc | null>;
   subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn;
   subscribeAttendanceSummary(

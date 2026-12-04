@@ -23,7 +23,92 @@ const LAN_STUDENT_TOKEN_PREFIX = 'gorclass_lan_stu_token_v1_';
 export function isValidWsUrl(url: string): boolean {
   try {
     const parsed = new URL(url.trim());
+    if (parsed.username || parsed.password) return false;
     return (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Normalizes teacher-entered LAN server addresses (e.g. `192.168.1.50`,
+ * `192.168.1.50:4173`, `http://192.168.1.50:4173`, `ws://...`) into a safe
+ * WebSocket URL ending at `/ws` by default. Rejects dangerous schemes and credentials.
+ */
+export function normalizeLanWsInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Reject any explicit dangerous/unsupported scheme even with numeric payload (e.g. javascript:123)
+  if (/^(javascript|data|vbscript|file|blob|about|mailto|tel|ftp|ftps):/i.test(trimmed)) {
+    return null;
+  }
+  // Reject any other explicit scheme besides ws/wss/http/https (preserve host:port like localhost:4173)
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed)) {
+    if (!/^(ws|wss|http|https):\/\//i.test(trimmed)) return null;
+  } else if (/^[a-zA-Z][a-zA-Z\d+\-.]*:(?!\d)/.test(trimmed)) {
+    return null;
+  }
+
+  try {
+    let parsed: URL;
+    if (/^(ws|wss):\/\//i.test(trimmed)) {
+      parsed = new URL(trimmed);
+    } else if (/^(http|https):\/\//i.test(trimmed)) {
+      parsed = new URL(trimmed);
+      parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    } else {
+      parsed = new URL(`ws://${trimmed}`);
+      if (!parsed.port) {
+        parsed.port = '4173';
+      }
+    }
+
+    if (parsed.username || parsed.password) return null;
+    if (!parsed.pathname || parsed.pathname === '/') {
+      parsed.pathname = '/ws';
+    }
+
+    const normalized = parsed.toString();
+    return isValidWsUrl(normalized) ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Derives the HTTP/HTTPS origin (without path, query, hash, or credentials)
+ * corresponding to a valid `ws://` or `wss://` LAN server URL.
+ */
+export function deriveLanHttpOrigin(wsUrl: string): string | null {
+  if (!isValidWsUrl(wsUrl)) return null;
+  try {
+    const parsed = new URL(wsUrl.trim());
+    if (parsed.username || parsed.password || !parsed.hostname) return null;
+    const httpProto = parsed.protocol === 'wss:' ? 'https:' : 'http:';
+    return `${httpProto}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns true when an HTTPS page attempts to open an unencrypted non-loopback `ws://`
+ * LAN WebSocket connection, which browsers block under Mixed Content rules.
+ */
+export function isMixedContentLanBlocked(wsUrl: string, pageProtocol?: string): boolean {
+  const proto =
+    pageProtocol ?? (typeof window !== 'undefined' ? window.location.protocol : 'http:');
+  if (proto !== 'https:') return false;
+  if (!isValidWsUrl(wsUrl)) return false;
+  try {
+    const parsed = new URL(wsUrl.trim());
+    if (parsed.protocol !== 'ws:') return false;
+    return (
+      parsed.hostname !== 'localhost' &&
+      parsed.hostname !== '127.0.0.1' &&
+      parsed.hostname !== '[::1]'
+    );
   } catch {
     return false;
   }
@@ -267,7 +352,10 @@ class LanWsConnection {
       current.handlers.delete(handler);
       if (current.handlers.size === 0) {
         this.subs.delete(key);
-        void this.request('unsubscribe', { pin, channel }).catch(() => {});
+        // Never open a new socket just to unsubscribe if already disconnected or closed
+        if (!this.closedManually && this.ws && this.ws.readyState === 1) {
+          void this.request('unsubscribe', { pin, channel }).catch(() => {});
+        }
       }
     };
   }

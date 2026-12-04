@@ -1,12 +1,16 @@
 import { useState } from 'react';
-import { Bell, Router, Sliders, X } from 'lucide-react';
+import { AlertTriangle, Bell, ExternalLink, Router, Sliders, X } from 'lucide-react';
 import {
+  deriveLanHttpOrigin,
   getAvailableSyncModes,
+  getLanWsUrl,
   getSyncMode,
   getSyncModeOverride,
+  isMixedContentLanBlocked,
+  normalizeLanWsInput,
+  setLanWsUrl,
   setSyncModeOverride,
 } from '../services/sync';
-import { getLanWsUrl, isValidWsUrl, setLanWsUrl } from '../services/sync/lanWsSyncAdapter';
 import type { SyncMode } from '../services/sync/types';
 import type { TeacherSettings } from '../types';
 
@@ -37,14 +41,26 @@ export function BoardSettingsModal({
 
   const handleSaveLanUrl = () => {
     const trimmed = lanUrlInput.trim();
-    if (trimmed && !isValidWsUrl(trimmed)) {
-      setLanErr('URL ต้องขึ้นต้นด้วย ws:// หรือ wss://');
+    if (!trimmed) {
+      setLanErr(null);
+      setLanWsUrl(null);
+      setNeedReloadHint(true);
+      return;
+    }
+    const normalized = normalizeLanWsInput(trimmed);
+    if (!normalized) {
+      setLanErr('กรอก IP/พอร์ต เช่น 192.168.1.50:4173 หรือ ws://...');
       return;
     }
     setLanErr(null);
-    setLanWsUrl(trimmed || null);
+    setLanWsUrl(normalized);
+    setLanUrlInput(normalized);
     setNeedReloadHint(true);
   };
+
+  const effectiveWsUrl = normalizeLanWsInput(lanUrlInput) ?? getLanWsUrl();
+  const lanMixedBlocked = isMixedContentLanBlocked(effectiveWsUrl);
+  const lanHttpOrigin = deriveLanHttpOrigin(effectiveWsUrl);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
@@ -110,21 +126,47 @@ export function BoardSettingsModal({
             </div>
 
             {(modeOverride === 'lan' || activeMode === 'lan') && (
-              <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-500/30 bg-indigo-950/20 p-3">
-                <input
-                  type="text"
-                  value={lanUrlInput}
-                  onChange={(e) => setLanUrlInput(e.target.value)}
-                  className="min-w-[200px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-cyan-200"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveLanUrl}
-                  className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
-                >
-                  บันทึก WS URL
-                </button>
-                {lanErr && <div className="w-full text-xs text-rose-300">{lanErr}</div>}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-500/30 bg-indigo-950/20 p-3">
+                  <input
+                    type="text"
+                    value={lanUrlInput}
+                    onChange={(e) => setLanUrlInput(e.target.value)}
+                    placeholder="192.168.1.50:4173 หรือ ws://..."
+                    className="min-w-[200px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-cyan-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveLanUrl}
+                    className="rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white"
+                  >
+                    บันทึก WS URL
+                  </button>
+                  {lanErr && <div className="w-full text-xs text-rose-300">{lanErr}</div>}
+                </div>
+
+                {lanMixedBlocked && lanHttpOrigin && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-100">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                      <div>
+                        <div className="font-bold">เบราว์เซอร์บล็อก ws:// บนหน้า HTTPS (Mixed Content)</div>
+                        <div className="text-[11px] text-amber-200/80">
+                          เปิดกระดานครูผ่าน HTTP ของเครื่อง LAN โดยตรง: <code className="font-mono">{lanHttpOrigin}</code>
+                        </div>
+                      </div>
+                    </div>
+                    <a
+                      href={`${lanHttpOrigin}/controller?sync=lan`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-xl bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                    >
+                      เปิดผ่าน LAN ({lanHttpOrigin})
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 

@@ -9,9 +9,13 @@ import {
   createLanControllerSync,
   createLanStageSync,
   createLanStudentSync,
+  deriveLanHttpOrigin,
   getLanWsUrl,
   isLanWsConfigured,
+  isMixedContentLanBlocked,
   isValidWsUrl,
+  normalizeLanWsInput,
+  setLanWsUrl,
 } from './lanWsSyncAdapter';
 import {
   createLocalControllerSync,
@@ -115,19 +119,43 @@ export function getAvailableSyncModes(): Array<{
   ];
 }
 
+export {
+  deriveLanHttpOrigin,
+  getLanWsUrl,
+  isMixedContentLanBlocked,
+  isValidWsUrl,
+  normalizeLanWsInput,
+  setLanWsUrl,
+};
+
+export function buildStageUrl(pin?: string, origin?: string): string {
+  const baseOrigin =
+    origin ?? (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173');
+  const cleanPin = pin?.replace(/\D/g, '').slice(0, 4);
+  const path = cleanPin && /^\d{4}$/.test(cleanPin) ? `/stage/${cleanPin}` : '/stage';
+  const mode = getSyncMode();
+  const url = new URL(path, baseOrigin);
+  url.searchParams.set('sync', mode);
+  if (mode === 'lan') {
+    const wsUrl = getLanWsUrl();
+    const defaultSameOrigin = `${url.protocol === 'https:' ? 'wss:' : 'ws:'}//${url.host}/ws`;
+    if (wsUrl && wsUrl !== defaultSameOrigin && isValidWsUrl(wsUrl)) {
+      url.searchParams.set('ws', wsUrl);
+    }
+  }
+  return url.toString();
+}
+
 export function buildStudentJoinUrl(pin: string, origin?: string): string {
   const baseOrigin =
     origin ?? (typeof window !== 'undefined' ? window.location.origin : 'http://localhost:5173');
   const mode = getSyncMode();
   const url = new URL(`/join`, baseOrigin);
   url.searchParams.set('pin', pin);
+  url.searchParams.set('sync', mode);
   if (mode === 'lan') {
-    url.searchParams.set('sync', 'lan');
     const wsUrl = getLanWsUrl();
-    const defaultSameOrigin =
-      typeof window !== 'undefined'
-        ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
-        : '';
+    const defaultSameOrigin = `${url.protocol === 'https:' ? 'wss:' : 'ws:'}//${url.host}/ws`;
     if (wsUrl && wsUrl !== defaultSameOrigin && isValidWsUrl(wsUrl)) {
       url.searchParams.set('ws', wsUrl);
     }

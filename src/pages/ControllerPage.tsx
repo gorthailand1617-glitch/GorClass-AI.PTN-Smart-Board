@@ -76,7 +76,7 @@ import { renderPdfToSlides } from '../lib/pdfSlides';
 import { getTrafficVoteLabel, detectTrafficVoteChanges } from '../lib/trafficLightDiff';
 import { popUndo, pushUndo } from '../lib/undoStack';
 import { exportBoardPageToPng } from '../lib/whiteboardEngine';
-import { buildStudentJoinUrl, createControllerSync } from '../services/sync';
+import { buildStageUrl, buildStudentJoinUrl, createControllerSync } from '../services/sync';
 import type {
   AttendanceDoc,
   CanvasBoardPayload,
@@ -1132,6 +1132,9 @@ export function ControllerPage() {
   };
 
   const joinUrl = buildStudentJoinUrl(pin);
+  const stageUrl = buildStageUrl(pin);
+  const stageModeLabel =
+    syncMode === 'lan' ? 'LAN / Wi-Fi' : syncMode === 'supabase' ? 'Supabase Cloud' : syncMode;
   const stageConnected = presence.some(
     (p) => p.role === 'stage' && Date.now() - p.lastSeen < 45000,
   );
@@ -1233,9 +1236,10 @@ export function ControllerPage() {
           </button>
 
           <a
-            href={`/stage/${pin}${syncMode === 'lan' ? '?sync=lan' : ''}`}
+            href={stageUrl}
             target="_blank"
             rel="noreferrer"
+            title={`เปิดจอใหญ่ Stage (${stageModeLabel})`}
             className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
           >
             <Monitor className="h-3.5 w-3.5" />

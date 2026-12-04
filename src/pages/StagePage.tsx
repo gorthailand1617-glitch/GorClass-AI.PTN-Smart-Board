@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   EyeOff,
@@ -23,6 +23,7 @@ import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import { SmartBoardCanvas } from '../components/SmartBoardCanvas';
 import { StageMediaView } from '../components/StageMediaView';
+import { StageSyncSelector } from '../components/StageSyncSelector';
 import { WhiteboardCanvas } from '../components/WhiteboardCanvas';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useStageSoundMeter } from '../hooks/useStageSoundMeter';
@@ -38,7 +39,8 @@ import {
   speakThai,
   startTimerPayload,
 } from '../lib/timerEngine';
-import { buildStudentJoinUrl, createStageSync } from '../services/sync';
+import { buildStudentJoinUrl, createStageSync, setSyncModeOverride } from '../services/sync';
+import type { SyncMode } from '../services/sync/types';
 import type { PickedStudentRef, PublicAttendanceSummary, SessionDoc, TimerPayload } from '../types';
 
 const STAGE_DEVICE_KEY = 'gorclass_stage_device_id_v1';
@@ -57,14 +59,23 @@ function getStageDeviceId(): string {
  */
 export function StagePage() {
   const { pin: paramPin } = useParams<{ pin: string }>();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const sync = useMemo(() => createStageSync(), []);
+  const queryPinRaw = searchParams.get('pin')?.replace(/\D/g, '').slice(0, 4) ?? '';
+  const initialPin =
+    paramPin && /^\d{4}$/.test(paramPin)
+      ? paramPin
+      : /^\d{4}$/.test(queryPinRaw)
+        ? queryPinRaw
+        : null;
+
+  const [syncRevision, setSyncRevision] = useState(0);
+  const sync = useMemo(() => createStageSync(), [syncRevision, location.search]);
   const deviceId = useMemo(() => getStageDeviceId(), []);
 
-  const [pinInput, setPinInput] = useState(paramPin ?? '');
-  const [activePin, setActivePin] = useState<string | null>(() =>
-    paramPin && /^\d{4}$/.test(paramPin) ? paramPin : null,
-  );
+  const [pinInput, setPinInput] = useState(initialPin ?? '');
+  const [activePin, setActivePin] = useState<string | null>(initialPin);
   const [offlineStandby, setOfflineStandby] = useState(false);
   const [offlineTool, setOfflineTool] = useState<'timer' | 'picker' | 'sound' | 'blackout'>('timer');
 
@@ -102,12 +113,18 @@ export function StagePage() {
   const { isOnline, syncState, syncMode } = useNetworkStatus(sendBeat);
 
   useEffect(() => {
-    if (paramPin && /^\d{4}$/.test(paramPin)) {
-      setActivePin(paramPin);
-      setPinInput(paramPin);
+    const candidate =
+      paramPin && /^\d{4}$/.test(paramPin)
+        ? paramPin
+        : /^\d{4}$/.test(queryPinRaw)
+          ? queryPinRaw
+          : null;
+    if (candidate) {
+      setActivePin(candidate);
+      setPinInput(candidate);
       setOfflineStandby(false);
     }
-  }, [paramPin]);
+  }, [paramPin, queryPinRaw]);
 
   useEffect(() => {
     if (!activePin || offlineStandby) return;
@@ -120,6 +137,13 @@ export function StagePage() {
       unsubAtt();
     };
   }, [sync, activePin, offlineStandby]);
+
+  // Declared AFTER subscription effect so unsubscribes run before closing the socket
+  useEffect(() => {
+    return () => {
+      sync.closeConnection?.();
+    };
+  }, [sync]);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 200);
@@ -215,13 +239,59 @@ export function StagePage() {
     }
   };
 
+  const goToStagePinSelection = useCallback(() => {
+    setActivePin(null);
+    const nextParams = new URLSearchParams(location.search);
+    nextParams.delete('pin');
+    const searchStr = nextParams.toString();
+    navigate(
+      {
+        pathname: '/stage',
+        search: searchStr ? `?${searchStr}` : '',
+      },
+      { replace: true },
+    );
+  }, [location.search, navigate]);
+
+  const handleSyncConfigChanged = useCallback(
+    (nextMode: SyncMode | 'auto') => {
+      setSyncModeOverride(nextMode);
+      setSession(null);
+      const nextParams = new URLSearchParams(location.search);
+      if (nextParams.has('sync') || nextParams.has('ws') || nextParams.has('pin')) {
+        nextParams.delete('sync');
+        nextParams.delete('ws');
+        nextParams.delete('pin');
+        const searchStr = nextParams.toString();
+        navigate(
+          {
+            pathname: activePin ? `/stage/${activePin}` : '/stage',
+            search: searchStr ? `?${searchStr}` : '',
+          },
+          { replace: true },
+        );
+      }
+      setSyncRevision((r) => r + 1);
+    },
+    [activePin, location.search, navigate],
+  );
+
   const handlePairSubmit = (e: FormEvent) => {
     e.preventDefault();
     const cleaned = pinInput.replace(/\D/g, '').slice(0, 4);
     if (cleaned.length === 4) {
       setOfflineStandby(false);
       setActivePin(cleaned);
-      navigate(`/stage/${cleaned}`, { replace: true });
+      const nextParams = new URLSearchParams(location.search);
+      nextParams.delete('pin');
+      const searchStr = nextParams.toString();
+      navigate(
+        {
+          pathname: `/stage/${cleaned}`,
+          search: searchStr ? `?${searchStr}` : '',
+        },
+        { replace: true },
+      );
     }
   };
 
@@ -267,6 +337,11 @@ export function StagePage() {
                 เชื่อมต่อจอ Stage
               </button>
             </form>
+
+            <StageSyncSelector
+              pin={pinInput}
+              onSyncConfigChanged={handleSyncConfigChanged}
+            />
 
             <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
               <span className="h-px flex-1 bg-slate-800" />
@@ -451,15 +526,17 @@ export function StagePage() {
             กำลังรอสัญญาณจากห้อง PIN {activePin}...
           </h2>
           <p className="text-sm text-slate-400">
-            ตรวจสอบว่าแท็บ Teacher Controller เปิดใช้งาน PIN นี้แล้ว หรือสลับไปโหมดสำรองออฟไลน์ได้ทันที
+            ตรวจสอบว่าแท็บ Teacher Controller เปิดใช้งาน PIN นี้แล้ว หรือสลับช่องทางเชื่อมต่อ / โหมดออฟไลน์ด้านล่าง
           </p>
+          <StageSyncSelector
+            pin={activePin}
+            compact
+            onSyncConfigChanged={handleSyncConfigChanged}
+          />
           <div className="flex justify-center gap-3 pt-2">
             <button
               type="button"
-              onClick={() => {
-                setActivePin(null);
-                navigate('/stage', { replace: true });
-              }}
+              onClick={goToStagePinSelection}
               className="rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
             >
               เปลี่ยนรหัส PIN
@@ -526,10 +603,7 @@ export function StagePage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              setActivePin(null);
-              navigate('/stage', { replace: true });
-            }}
+            onClick={goToStagePinSelection}
             className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
           >
             เปลี่ยนห้อง

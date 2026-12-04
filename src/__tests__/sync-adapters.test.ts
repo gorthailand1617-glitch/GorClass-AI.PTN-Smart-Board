@@ -1,15 +1,24 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error Node ws module used only in Vitest integration test
 import WebSocket from 'ws';
 // @ts-expect-error ESM JS server module without d.ts
 import { createLanServer } from '../../server/lanServer.mjs';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { getSyncMode } from '../services/sync';
+import {
+  buildStageUrl,
+  buildStudentJoinUrl,
+  getSyncMode,
+  setSyncModeOverride,
+} from '../services/sync';
 import {
   createLanControllerSync,
   createLanStageSync,
   createLanStudentSync,
+  deriveLanHttpOrigin,
+  isMixedContentLanBlocked,
   isValidWsUrl,
+  normalizeLanWsInput,
+  setLanWsUrl,
   type WebSocketCtor,
 } from '../services/sync/lanWsSyncAdapter';
 import type { PublicAttendanceSummary, SessionDoc, TrafficLightStats } from '../types';
@@ -235,9 +244,85 @@ describe('LAN WebSocket Classroom Server & Sync Adapter', () => {
 
     expect(isValidWsUrl('ws://192.168.1.50:4173/ws')).toBe(true);
     expect(isValidWsUrl('wss://school.example.com/ws')).toBe(true);
+    expect(isValidWsUrl('ws://user:pass@192.168.1.50:4173/ws')).toBe(false);
     expect(isValidWsUrl('ws://foo bar')).toBe(false);
     expect(isValidWsUrl('http://bad')).toBe(false);
     expect(isSupabaseConfigured()).toBe(false);
     expect(getSyncMode()).toBe('local');
+  });
+
+  it('normalizes LAN server inputs safely, detects Mixed Content, and builds Stage/Student sync URLs', () => {
+    expect(normalizeLanWsInput('192.168.1.50')).toBe('ws://192.168.1.50:4173/ws');
+    expect(normalizeLanWsInput('192.168.1.50:4173')).toBe('ws://192.168.1.50:4173/ws');
+    expect(normalizeLanWsInput('http://192.168.1.50:4173')).toBe('ws://192.168.1.50:4173/ws');
+    expect(normalizeLanWsInput('https://board.school.ac.th/ws')).toBe(
+      'wss://board.school.ac.th/ws',
+    );
+    expect(normalizeLanWsInput('ws://192.168.1.50:4173/ws')).toBe('ws://192.168.1.50:4173/ws');
+    expect(normalizeLanWsInput('wss://board.school.ac.th')).toBe('wss://board.school.ac.th/ws');
+    expect(normalizeLanWsInput('javascript:alert(1)')).toBeNull();
+    expect(normalizeLanWsInput('javascript:123')).toBeNull();
+    expect(normalizeLanWsInput('ftp://192.168.1.50')).toBeNull();
+    expect(normalizeLanWsInput('ws://user:secret@192.168.1.50:4173/ws')).toBeNull();
+    expect(normalizeLanWsInput('')).toBeNull();
+
+    expect(deriveLanHttpOrigin('ws://192.168.1.50:4173/ws?foo=bar')).toBe(
+      'http://192.168.1.50:4173',
+    );
+    expect(deriveLanHttpOrigin('wss://board.school.ac.th:8443/ws')).toBe(
+      'https://board.school.ac.th:8443',
+    );
+    expect(deriveLanHttpOrigin('ws://user:pass@192.168.1.50:4173/ws')).toBeNull();
+    expect(deriveLanHttpOrigin('http://invalid')).toBeNull();
+
+    expect(isMixedContentLanBlocked('ws://192.168.1.50:4173/ws', 'https:')).toBe(true);
+    expect(isMixedContentLanBlocked('ws://127.0.0.1:4173/ws', 'https:')).toBe(false);
+    expect(isMixedContentLanBlocked('ws://localhost:4173/ws', 'https:')).toBe(false);
+    expect(isMixedContentLanBlocked('wss://board.school.ac.th/ws', 'https:')).toBe(false);
+    expect(isMixedContentLanBlocked('ws://192.168.1.50:4173/ws', 'http:')).toBe(false);
+
+    // Default local mode without window propagates ?sync=local
+    expect(buildStageUrl('1973', 'https://gor-class.vercel.app')).toBe(
+      'https://gor-class.vercel.app/stage/1973?sync=local',
+    );
+    expect(buildStudentJoinUrl('1973', 'https://gor-class.vercel.app')).toBe(
+      'https://gor-class.vercel.app/join?pin=1973&sync=local',
+    );
+
+    // LAN mode with custom WS propagates ?sync=lan&ws=...
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      location: {
+        protocol: 'http:',
+        host: '192.168.1.50:4173',
+        origin: 'http://192.168.1.50:4173',
+        search: '',
+      },
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+    try {
+      setSyncModeOverride('lan');
+      setLanWsUrl('ws://192.168.1.50:4173/ws');
+      expect(buildStageUrl('1973', 'https://gor-class.vercel.app')).toBe(
+        'https://gor-class.vercel.app/stage/1973?sync=lan&ws=ws%3A%2F%2F192.168.1.50%3A4173%2Fws',
+      );
+      expect(buildStudentJoinUrl('1973', 'https://gor-class.vercel.app')).toBe(
+        'https://gor-class.vercel.app/join?pin=1973&sync=lan&ws=ws%3A%2F%2F192.168.1.50%3A4173%2Fws',
+      );
+      // Same-origin HTTP LAN omits redundant ?ws=
+      expect(buildStageUrl('1973', 'http://192.168.1.50:4173')).toBe(
+        'http://192.168.1.50:4173/stage/1973?sync=lan',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
