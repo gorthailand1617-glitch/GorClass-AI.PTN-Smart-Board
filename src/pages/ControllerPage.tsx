@@ -2066,14 +2066,13 @@ export function ControllerPage() {
                   setInteractionMode('text');
                 }}
                 title="พิมพ์ตัวอักษร (T)"
-                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-extrabold transition ${
+                className={`rounded-lg p-1.5 transition ${
                   interactionMode === 'text' || Boolean(selectedTextItem)
                     ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
                 <Type className="h-3.5 w-3.5" />
-                <span>T</span>
               </button>
 
               <span className="mx-1 h-5 w-px bg-slate-700" />

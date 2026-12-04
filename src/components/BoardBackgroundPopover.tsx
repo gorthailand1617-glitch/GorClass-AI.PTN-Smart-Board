@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ImagePlus, Layers, Palette, Trash2, X } from 'lucide-react';
 import { sanitizeHexColor } from '../lib/canvasHelpers';
 import { isSafeMediaImageSrc } from '../lib/mediaParser';
@@ -56,13 +57,36 @@ export function BoardBackgroundPopover({
 }: BoardBackgroundPopoverProps) {
   const [open, setOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{
+    left: number;
+    bottom: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const updatePopoverPos = useCallback(() => {
+    const btn = triggerRef.current;
+    if (!btn || typeof window === 'undefined') return;
+    const rect = btn.getBoundingClientRect();
+    const width = Math.min(384, window.innerWidth - 24);
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const bottom = Math.max(12, window.innerHeight - rect.top + 8);
+    const maxHeight = Math.max(220, rect.top - 24);
+    setPopoverPos({ left, bottom, width, maxHeight });
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (containerRef.current && e.target instanceof Node && !containerRef.current.contains(e.target)) {
+    updatePopoverPos();
+    const handlePointerDown = (e: PointerEvent) => {
+      if (!(e.target instanceof Node)) return;
+      const inTrigger = containerRef.current?.contains(e.target) ?? false;
+      const inPopover = popoverRef.current?.contains(e.target) ?? false;
+      if (!inTrigger && !inPopover) {
         setOpen(false);
       }
     };
@@ -71,11 +95,15 @@ export function BoardBackgroundPopover({
     };
     document.addEventListener('pointerdown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', updatePopoverPos);
+    window.addEventListener('scroll', updatePopoverPos, true);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', updatePopoverPos);
+      window.removeEventListener('scroll', updatePopoverPos, true);
     };
-  }, [open]);
+  }, [open, updatePopoverPos]);
 
   const safeBgImg =
     backgroundImage && isSafeMediaImageSrc(backgroundImage) ? backgroundImage : undefined;
@@ -111,6 +139,7 @@ export function BoardBackgroundPopover({
       />
 
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
@@ -136,8 +165,20 @@ export function BoardBackgroundPopover({
         </span>
       </button>
 
-      {open && (
-        <div className="absolute bottom-12 right-0 z-40 w-80 rounded-2xl border border-slate-700 bg-slate-900/95 p-3.5 text-xs text-slate-100 shadow-2xl backdrop-blur-xl sm:w-96">
+      {open &&
+        popoverPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={{
+              left: popoverPos.left,
+              bottom: popoverPos.bottom,
+              width: popoverPos.width,
+              maxHeight: popoverPos.maxHeight,
+            }}
+            className="fixed z-50 overflow-y-auto rounded-2xl border border-slate-700 bg-slate-900/95 p-3.5 text-xs text-slate-100 shadow-2xl backdrop-blur-xl"
+          >
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <div className="flex items-center gap-1.5 font-bold text-cyan-200">
               <Palette className="h-4 w-4 text-cyan-400" />
@@ -337,7 +378,8 @@ export function BoardBackgroundPopover({
               </div>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
