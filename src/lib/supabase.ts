@@ -3,7 +3,10 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 function readSupabaseConfig(): { url: string; anonKey: string } {
   return {
     url: import.meta.env.VITE_SUPABASE_URL?.trim() ?? '',
-    anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '',
+    anonKey:
+      import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+      import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+      '',
   };
 }
 

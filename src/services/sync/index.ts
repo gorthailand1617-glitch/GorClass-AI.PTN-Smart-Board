@@ -90,7 +90,7 @@ export function getAvailableSyncModes(): Array<{
       available: isSupabaseConfigured(),
       note: isSupabaseConfigured()
         ? 'พร้อมใช้งาน — Realtime + Postgres + RLS'
-        : 'ตั้งค่า VITE_SUPABASE_URL และ VITE_SUPABASE_ANON_KEY ใน .env',
+        : 'ตั้งค่า VITE_SUPABASE_URL และ VITE_SUPABASE_PUBLISHABLE_KEY (หรือ ANON_KEY) ใน .env',
     },
     {
       mode: 'lan',
