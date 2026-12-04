@@ -15,7 +15,9 @@ import {
   encodePresenterCommand,
   extractActiveStudentActivities,
   hashStudentPresenter,
+  isDarkHexColor,
   parsePresenterCommand,
+  sanitizeHexColor,
   sanitizeStageForPublic,
   sanitizeTextBoxData,
 } from '../lib/canvasHelpers';
@@ -635,5 +637,58 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     const pubMal = sanitized.payload.data.pages[0].items[1].data;
     expect(pubMal.kind === 'text' && pubMal.data.color).toBe('#ffffff');
     expect(sanitizeTextBoxData({ fontSize: 4 }).fontSize).toBe(16);
+  });
+
+  it('validates and round-trips custom board backgroundColor, backgroundImage, and backgroundFit safely', () => {
+    expect(isDarkHexColor('#090D16')).toBe(true);
+    expect(isDarkHexColor('#14532d')).toBe(true);
+    expect(isDarkHexColor('#f8fafc')).toBe(false);
+    expect(isDarkHexColor('#fefce8')).toBe(false);
+
+    expect(sanitizeHexColor(' #fff ')).toBe('#fff');
+    expect(sanitizeHexColor('#14532d')).toBe('#14532d');
+    expect(sanitizeHexColor('red; background:url(javascript:alert(1))')).toBeUndefined();
+
+    const safeImg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+    const board = createDefaultCanvasBoard();
+    board.pages[0].background = 'grid';
+    board.pages[0].backgroundColor = '#14532d';
+    board.pages[0].backgroundImage = safeImg;
+    board.pages[0].backgroundFit = 'contain';
+
+    board.pages.push({
+      ...board.pages[0],
+      id: 'page-2-bad',
+      backgroundColor: 'expression(alert(1))',
+      backgroundImage: 'data:image/svg+xml;base64,PHN2Zy8+',
+      backgroundFit: 'contain',
+    });
+
+    const json = serializeBoardProject({ title: 'BG Test', board });
+    const parsed = parseBoardProject(json);
+    expect(parsed.board.pages[0].background).toBe('grid');
+    expect(parsed.board.pages[0].backgroundColor).toBe('#14532d');
+    expect(parsed.board.pages[0].backgroundImage).toBe(safeImg);
+    expect(parsed.board.pages[0].backgroundFit).toBe('contain');
+
+    expect(parsed.board.pages[1].backgroundColor).toBeUndefined();
+    expect(parsed.board.pages[1].backgroundImage).toBeUndefined();
+
+    // Unsafe SVG or JS data URL on page background is also stripped before public Stage sync
+    board.pages[1].backgroundImage = 'javascript:alert(1)';
+    const pub = sanitizeStageForPublic({
+      widget: 'canvas',
+      payload: { kind: 'canvas', data: board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: 0,
+    });
+    if (pub.payload.kind !== 'canvas') throw new Error('Expected canvas');
+    expect(pub.payload.data.pages[0].backgroundColor).toBe('#14532d');
+    expect(pub.payload.data.pages[0].backgroundImage).toBe(safeImg);
+    expect(pub.payload.data.pages[1].backgroundColor).toBeUndefined();
+    expect(pub.payload.data.pages[1].backgroundImage).toBeUndefined();
   });
 });

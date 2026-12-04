@@ -16,7 +16,32 @@ import type {
   WhiteboardBackground,
   WhiteboardTool,
 } from '../types';
+import { isSafeMediaImageSrc } from './mediaParser';
 import { TIMER_PRESETS, createInitialTimerPayload } from './timerEngine';
+
+export function sanitizeHexColor(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(trimmed) ? trimmed : undefined;
+}
+
+export function isDarkHexColor(hex: string): boolean {
+  const clean = sanitizeHexColor(hex);
+  if (!clean) return false;
+  const raw = clean.slice(1);
+  const full =
+    raw.length === 3
+      ? raw
+          .split('')
+          .map((ch) => ch + ch)
+          .join('')
+      : raw;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  return lum < 145;
+}
 
 export function getTextFontStack(family: TextFontFamily): string {
   if (family === 'display') return '"Kanit", "Prompt", ui-sans-serif, system-ui, sans-serif';
@@ -578,6 +603,12 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
         presenter: cleanPresenter,
         pages: board.pages.map((page) => ({
           ...page,
+          backgroundColor: sanitizeHexColor(page.backgroundColor),
+          backgroundImage:
+            typeof page.backgroundImage === 'string' && isSafeMediaImageSrc(page.backgroundImage)
+              ? page.backgroundImage
+              : undefined,
+          backgroundFit: page.backgroundFit === 'contain' ? 'contain' : 'cover',
           items: page.items.map((item) => {
             if (item.data.kind === 'note' && !item.data.data.isRevealed) {
               const { answerPreview: _omit, ...restNote } = item.data.data;

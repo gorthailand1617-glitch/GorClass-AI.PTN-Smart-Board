@@ -325,10 +325,15 @@ export interface SharedResourcePush {
   pushedAt: number;
 }
 
+export type BoardBgFit = 'cover' | 'contain';
+
 export interface CanvasPage {
   id: string;
   title: string;
   background: WhiteboardBackground;
+  backgroundColor?: string;
+  backgroundImage?: string;
+  backgroundFit?: BoardBgFit;
   items: CanvasItem[];
   strokes: WhiteboardStroke[];
   shade: ScreenShadeState;

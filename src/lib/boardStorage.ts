@@ -8,7 +8,7 @@ import type {
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
-import { sanitizeTextBoxData } from './canvasHelpers';
+import { sanitizeHexColor, sanitizeTextBoxData } from './canvasHelpers';
 import { isSafeExternalResourceUrl, isSafeMediaImageSrc, parseMediaUrl } from './mediaParser';
 
 const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
@@ -421,6 +421,12 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
       id: typeof p.id === 'string' ? p.id.slice(0, 64) : `page-${idx + 1}`,
       title: typeof p.title === 'string' ? p.title.slice(0, 60) : `หน้า ${idx + 1}`,
       background: ALLOWED_BACKGROUNDS.has(p.background) ? p.background : 'dark',
+      backgroundColor: sanitizeHexColor(p.backgroundColor),
+      backgroundImage:
+        typeof p.backgroundImage === 'string' && isSafeMediaImageSrc(p.backgroundImage)
+          ? p.backgroundImage
+          : undefined,
+      backgroundFit: p.backgroundFit === 'contain' ? 'contain' : 'cover',
       items: Array.isArray(p.items)
         ? p.items
             .slice(0, 40)

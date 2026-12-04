@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { Eye, MessageSquare } from 'lucide-react';
 import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
+import { isSafeMediaImageSrc } from '../lib/mediaParser';
 import {
   appendPointIfFarEnough,
   normalizePoint,
@@ -197,7 +198,7 @@ export function SmartBoardCanvas({
     if (bgCtx) {
       bgCtx.save();
       bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      renderWhiteboardCanvas(bgCtx, width, height, [], page.background, false);
+      renderWhiteboardCanvas(bgCtx, width, height, [], page.background, false, page.backgroundColor);
       bgCtx.restore();
     }
 
@@ -211,7 +212,7 @@ export function SmartBoardCanvas({
       renderWhiteboardCanvas(inkCtx, width, height, combined, page.background, true);
       inkCtx.restore();
     }
-  }, [page.background, page.strokes, canvasElementRef]);
+  }, [page.background, page.backgroundColor, page.strokes, canvasElementRef]);
 
   useEffect(() => {
     paintLayers();
@@ -377,6 +378,16 @@ export function SmartBoardCanvas({
       >
         {/* Layer 1: Background & Educational Templates */}
         <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
+        {page.backgroundImage && isSafeMediaImageSrc(page.backgroundImage) && (
+          <img
+            src={page.backgroundImage}
+            alt=""
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 z-[1] h-full w-full ${
+              page.backgroundFit === 'contain' ? 'object-contain' : 'object-cover'
+            }`}
+          />
+        )}
 
         {/* Active Student Presenter Pill on Mirror */}
         {presenter && (

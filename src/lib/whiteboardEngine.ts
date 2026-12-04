@@ -1,5 +1,5 @@
 import type { CanvasPage, WhiteboardBackground, WhiteboardStroke } from '../types';
-import { getTextFontStack } from './canvasHelpers';
+import { getTextFontStack, isDarkHexColor, sanitizeHexColor } from './canvasHelpers';
 import { isSafeMediaImageSrc } from './mediaParser';
 
 export function clamp01(val: number): number {
@@ -50,16 +50,20 @@ function drawBackgroundTemplate(
   width: number,
   height: number,
   background: WhiteboardBackground,
+  customColor?: string,
 ): void {
-  const isDark = background === 'dark';
-  ctx.fillStyle = isDark ? '#090D16' : '#f8fafc';
+  const safeColor = sanitizeHexColor(customColor);
+  const isDark = safeColor ? isDarkHexColor(safeColor) : background === 'dark';
+  ctx.fillStyle = safeColor ?? (background === 'dark' ? '#090D16' : '#f8fafc');
   ctx.fillRect(0, 0, width, height);
 
   if (background === 'dark' || background === 'light') return;
 
   ctx.save();
-  const lineCol = 'rgba(100, 116, 139, 0.28)';
-  const accentCol = 'rgba(14, 165, 233, 0.45)';
+  const lineCol = isDark ? 'rgba(226, 232, 240, 0.22)' : 'rgba(100, 116, 139, 0.28)';
+  const dotCol = isDark ? 'rgba(226, 232, 240, 0.34)' : 'rgba(100, 116, 139, 0.45)';
+  const accentCol = isDark ? 'rgba(56, 189, 248, 0.65)' : 'rgba(14, 165, 233, 0.45)';
+  const labelCol = isDark ? '#e2e8f0' : '#1e293b';
 
   if (background === 'grid') {
     ctx.strokeStyle = lineCol;
@@ -87,13 +91,13 @@ function drawBackgroundTemplate(
       ctx.lineTo(width, y);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.35)';
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
     ctx.beginPath();
     ctx.moveTo(width * 0.08, 0);
     ctx.lineTo(width * 0.08, height);
     ctx.stroke();
   } else if (background === 'dots') {
-    ctx.fillStyle = 'rgba(100, 116, 139, 0.45)';
+    ctx.fillStyle = dotCol;
     const step = Math.max(24, Math.round(width / 28));
     for (let x = step; x < width; x += step) {
       for (let y = step; y < height; y += step) {
@@ -105,21 +109,21 @@ function drawBackgroundTemplate(
   } else if (background === 'venn') {
     const r = Math.min(width, height) * 0.34;
     ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(14, 165, 233, 0.65)';
-    ctx.fillStyle = 'rgba(14, 165, 233, 0.08)';
+    ctx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.78)' : 'rgba(14, 165, 233, 0.65)';
+    ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.14)' : 'rgba(14, 165, 233, 0.08)';
     ctx.beginPath();
     ctx.arc(width * 0.38, height * 0.52, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(99, 102, 241, 0.65)';
-    ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
+    ctx.strokeStyle = isDark ? 'rgba(129, 140, 248, 0.78)' : 'rgba(99, 102, 241, 0.65)';
+    ctx.fillStyle = isDark ? 'rgba(129, 140, 248, 0.14)' : 'rgba(99, 102, 241, 0.08)';
     ctx.beginPath();
     ctx.arc(width * 0.62, height * 0.52, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = labelCol;
     ctx.font = `bold ${Math.max(14, Math.round(width * 0.02))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('หัวข้อ A', width * 0.28, height * 0.14);
@@ -135,7 +139,7 @@ function drawBackgroundTemplate(
     ctx.lineTo(width * 0.5, height * 0.94);
     ctx.stroke();
 
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = labelCol;
     ctx.font = `bold ${Math.max(15, Math.round(width * 0.022))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('ด้านที่ 1 / ข้อดี', width * 0.28, height * 0.12);
@@ -152,7 +156,7 @@ function drawBackgroundTemplate(
     ctx.lineTo(width * 0.66, height * 0.94);
     ctx.stroke();
 
-    ctx.fillStyle = '#1e293b';
+    ctx.fillStyle = labelCol;
     ctx.font = `bold ${Math.max(14, Math.round(width * 0.019))}px sans-serif`;
     ctx.textAlign = 'center';
     ctx.fillText('K — รู้อะไรแล้วบ้าง', width * 0.19, height * 0.12);
@@ -170,11 +174,12 @@ export function renderWhiteboardCanvas(
   strokes: WhiteboardStroke[],
   background: WhiteboardBackground,
   transparentOverlay = false,
+  customBgColor?: string,
 ): void {
   ctx.clearRect(0, 0, width, height);
 
   if (!transparentOverlay) {
-    drawBackgroundTemplate(ctx, width, height, background);
+    drawBackgroundTemplate(ctx, width, height, background, customBgColor);
   }
 
   for (const stroke of strokes) {
@@ -281,7 +286,30 @@ export async function exportBoardPageToPng(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('ไม่สามารถสร้าง Canvas สำหรับส่งออกภาพได้');
 
-  drawBackgroundTemplate(ctx, width, height, page.background);
+  drawBackgroundTemplate(ctx, width, height, page.background, page.backgroundColor);
+
+  if (page.backgroundImage && isSafeMediaImageSrc(page.backgroundImage)) {
+    try {
+      const bgImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('bg load fail'));
+        el.src = page.backgroundImage!;
+      });
+      const iw = Math.max(1, bgImg.width);
+      const ih = Math.max(1, bgImg.height);
+      const fit = page.backgroundFit === 'contain' ? 'contain' : 'cover';
+      const scale = fit === 'contain' ? Math.min(width / iw, height / ih) : Math.max(width / iw, height / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      const dx = (width - dw) / 2;
+      const dy = (height - dh) / 2;
+      ctx.drawImage(bgImg, dx, dy, dw, dh);
+    } catch {
+      // Fall back silently to base template/color if image fails to load
+    }
+  }
 
   const sortedItems = [...page.items].sort((a, b) => a.zIndex - b.zIndex);
   for (const item of sortedItems) {

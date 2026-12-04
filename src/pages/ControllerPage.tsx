@@ -54,6 +54,7 @@ import {
   Youtube,
   Zap,
 } from 'lucide-react';
+import { BoardBackgroundPopover } from '../components/BoardBackgroundPopover';
 import { BoardSettingsModal } from '../components/BoardSettingsModal';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
@@ -105,7 +106,6 @@ import type {
   TextFontFamily,
   TrafficLightStats,
   TrafficLightVote,
-  WhiteboardBackground,
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
@@ -127,17 +127,6 @@ const DEFAULT_SETTINGS: TeacherSettings = {
 };
 
 const PEN_PRESET_COLORS = ['#22d3ee', '#facc15', '#f43f5e', '#34d399', '#ffffff', '#0f172a'];
-
-const BG_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
-  { id: 'dark', label: 'กระดานดำ' },
-  { id: 'light', label: 'กระดานขาว' },
-  { id: 'grid', label: 'ตารางกราฟ' },
-  { id: 'lined', label: 'เส้นบรรทัด' },
-  { id: 'dots', label: 'จุด Dot' },
-  { id: 'venn', label: 'Venn Diagram' },
-  { id: 'tchart', label: 'T-Chart' },
-  { id: 'kwl', label: 'K-W-L Chart' },
-];
 
 function generatePin(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
@@ -1208,6 +1197,29 @@ export function ControllerPage() {
     }));
   };
 
+  const handleUploadBackgroundImage = async (file: File) => {
+    try {
+      setStatusBanner('กำลังปรับขนาดรูปพื้นหลัง...');
+      let dataUrl = await compressImageFileToDataUrl(file, 1280, 0.72);
+      if (dataUrl.length > 300_000) {
+        dataUrl = await compressImageFileToDataUrl(file, 960, 0.58);
+      }
+      updateActivePage(
+        (p) => ({
+          ...p,
+          backgroundImage: dataUrl,
+          backgroundFit: p.backgroundFit ?? 'cover',
+        }),
+        'เปลี่ยนรูปพื้นหลังกระดาน',
+      );
+      setStatusBanner('อัปโหลดพื้นหลังสำเร็จ');
+    } catch {
+      setStatusBanner('ไม่สามารถอัปโหลดรูปพื้นหลังนี้ได้');
+    } finally {
+      window.setTimeout(() => setStatusBanner(null), 2000);
+    }
+  };
+
   const joinUrl = buildStudentJoinUrl(pin);
   const stageUrl = buildStageUrl(pin);
   const stageModeLabel =
@@ -1365,6 +1377,9 @@ export function ControllerPage() {
             onClick={() => {
               const curr = boardRef.current;
               const newPage = createEmptyCanvasPage(curr.pages.length, activePage.background);
+              if (activePage.backgroundColor) {
+                newPage.backgroundColor = activePage.backgroundColor;
+              }
               const nextPages = [...curr.pages, newPage];
               void commitBoard(
                 { ...curr, pages: nextPages, activePageIndex: nextPages.length - 1 },
@@ -2169,22 +2184,49 @@ export function ControllerPage() {
                 <Eye className="h-3.5 w-3.5" /> ม่านบัง
               </button>
 
-              <select
-                value={activePage.background}
-                onChange={(e) =>
+              <BoardBackgroundPopover
+                background={activePage.background}
+                backgroundColor={activePage.backgroundColor}
+                backgroundImage={activePage.backgroundImage}
+                backgroundFit={activePage.backgroundFit}
+                pageCount={board.pages.length}
+                onChangeBackground={(patch) =>
                   updateActivePage(
-                    (p) => ({ ...p, background: e.target.value as WhiteboardBackground }),
+                    (p) => ({
+                      ...p,
+                      ...(patch.background !== undefined ? { background: patch.background } : {}),
+                      ...('backgroundColor' in patch
+                        ? { backgroundColor: patch.backgroundColor }
+                        : {}),
+                      ...('backgroundImage' in patch
+                        ? { backgroundImage: patch.backgroundImage }
+                        : {}),
+                      ...(patch.backgroundFit !== undefined
+                        ? { backgroundFit: patch.backgroundFit }
+                        : {}),
+                    }),
                     'เปลี่ยนพื้นหลังกระดาน',
                   )
                 }
-                className="rounded-xl border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-200"
-              >
-                {BG_OPTIONS.map((bg) => (
-                  <option key={bg.id} value={bg.id}>
-                    {bg.label}
-                  </option>
-                ))}
-              </select>
+                onUploadImageFile={handleUploadBackgroundImage}
+                onApplyToAllPages={() => {
+                  const curr = boardRef.current;
+                  const src = curr.pages[curr.activePageIndex] ?? activePage;
+                  void commitBoard(
+                    {
+                      ...curr,
+                      pages: curr.pages.map((pg) => ({
+                        ...pg,
+                        background: src.background,
+                        backgroundColor: src.backgroundColor,
+                        backgroundImage: src.backgroundImage,
+                        backgroundFit: src.backgroundFit,
+                      })),
+                    },
+                    'ใช้พื้นหลังกับทุกหน้า',
+                  );
+                }}
+              />
             </div>
           </div>
         </main>
