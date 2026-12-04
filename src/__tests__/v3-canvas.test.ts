@@ -34,6 +34,13 @@ import {
 } from '../lib/lassoEngine';
 import { isSafeExternalResourceUrl, parseMediaUrl } from '../lib/mediaParser';
 import {
+  dehydrateStageForBroadcast,
+  extractMediaBlobs,
+  hashMediaDataUrl,
+  hydrateStageFromCache,
+  isMediaRef,
+} from '../lib/stageMediaCodec';
+import {
   computeTimerDisplay,
   createCustomTimerPayload,
   pauseTimerPayload,
@@ -825,5 +832,91 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     );
     expect(deleted.strokes.map((s) => s.id)).toEqual(['st-out']);
     expect(deleted.items.map((it) => it.id)).toEqual([lockedIn.id]);
+  });
+
+  it('deduplicates large base64 images via mref hashes for fast Broadcast frames and re-hydrates safely on Stage', () => {
+    const bigImgA = `data:image/jpeg;base64,${'A'.repeat(4096)}`;
+    const bigImgB = `data:image/png;base64,${'B'.repeat(4096)}`;
+    const refA = hashMediaDataUrl(bigImgA);
+    const refB = hashMediaDataUrl(bigImgB);
+    expect(isMediaRef(refA)).toBe(true);
+    expect(refA).not.toBe(refB);
+    expect(hashMediaDataUrl(bigImgA)).toBe(refA);
+
+    const board = createDefaultCanvasBoard();
+    board.pages[0].backgroundImage = bigImgB;
+    const imgItem = createCanvasItem('image', {
+      x: 0.1,
+      y: 0.1,
+      w: 0.4,
+      h: 0.5,
+      zoom: 1.68,
+      panX: 0.12,
+      panY: -0.05,
+      data: {
+        kind: 'image',
+        mediaType: 'image',
+        title: 'Photo',
+        url: bigImgA,
+        annotations: [],
+      },
+    });
+    board.pages[0].items.push(imgItem);
+
+    const stage = {
+      widget: 'canvas' as const,
+      payload: { kind: 'canvas' as const, data: board },
+      isRevealed: false,
+      isBlackout: false,
+      blackoutMessage: '',
+      trafficResetNonce: 0,
+      updatedAt: 1000,
+    };
+
+    const knownRefs = new Set<string>();
+    const { compactStage, newBlobs } = dehydrateStageForBroadcast(stage, knownRefs);
+    expect(newBlobs).toHaveLength(2);
+    expect(compactStage.payload.kind === 'canvas' && compactStage.payload.data.pages[0].backgroundImage).toBe(refB);
+    expect(
+      compactStage.payload.kind === 'canvas' &&
+        compactStage.payload.data.pages[0].items[0].data.kind === 'image' &&
+        compactStage.payload.data.pages[0].items[0].data.url,
+    ).toBe(refA);
+    // Original stage remains completely intact for Postgres durability
+    expect(
+      stage.payload.kind === 'canvas' &&
+        stage.payload.data.pages[0].items[0].data.kind === 'image' &&
+        stage.payload.data.pages[0].items[0].data.url,
+    ).toBe(bigImgA);
+
+    // Subsequent resize frames emit 0 duplicate media blobs
+    knownRefs.add(refA);
+    knownRefs.add(refB);
+    const frame2 = dehydrateStageForBroadcast(stage, knownRefs);
+    expect(frame2.newBlobs).toHaveLength(0);
+    expect(JSON.stringify(frame2.compactStage).length).toBeLessThan(1200);
+
+    // Empty Stage cache reports missingRefs and strips raw mref: strings cleanly
+    const emptyCache = new Map<string, string>();
+    const missingRes = hydrateStageFromCache(compactStage, emptyCache, null);
+    expect(missingRes.missingRefs).toHaveLength(2);
+    expect(
+      missingRes.hydratedStage.payload.kind === 'canvas' &&
+        missingRes.hydratedStage.payload.data.pages[0].items[0].data.kind === 'image' &&
+        missingRes.hydratedStage.payload.data.pages[0].items[0].data.url,
+    ).toBe('');
+
+    // Extracting DB blobs or receiving media_blob populates Stage cache and restores full images + zoom/geometry
+    const stageCache = new Map<string, string>();
+    extractMediaBlobs(stage, stageCache);
+    const hydrated = hydrateStageFromCache(compactStage, stageCache, null);
+    expect(hydrated.missingRefs).toHaveLength(0);
+    if (hydrated.hydratedStage.payload.kind !== 'canvas') throw new Error('Expected canvas');
+    expect(hydrated.hydratedStage.payload.data.pages[0].backgroundImage).toBe(bigImgB);
+    expect(
+      hydrated.hydratedStage.payload.data.pages[0].items[0].data.kind === 'image' &&
+        hydrated.hydratedStage.payload.data.pages[0].items[0].data.url,
+    ).toBe(bigImgA);
+    expect(hydrated.hydratedStage.payload.data.pages[0].items[0].zoom).toBe(1.68);
   });
 });

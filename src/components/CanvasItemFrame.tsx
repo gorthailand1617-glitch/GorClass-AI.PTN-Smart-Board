@@ -257,9 +257,9 @@ export function CanvasItemFrame({
       }}
       className={`group/frame absolute ${
         frameless && interactive ? 'overflow-visible' : 'overflow-hidden'
-      } rounded-2xl border ${
-        previewGeom ? '' : 'transition-all duration-150'
-      } ${frameSurfaceCls} ${passThroughPointer ? 'pointer-events-none' : 'pointer-events-auto'}`}
+      } rounded-2xl border ${frameSurfaceCls} ${
+        passThroughPointer ? 'pointer-events-none' : 'pointer-events-auto'
+      }`}
     >
       {/* Floating Overlay Teacher Control Header Bar (keeps exact 1:1 Stage inner dimensions) */}
       {interactive && (
@@ -400,7 +400,7 @@ export function CanvasItemFrame({
                 : `translate(${activePanX * 100}%, ${activePanY * 100}%) scale(${zoom})`,
             transformOrigin: 'center center',
           }}
-          className={`h-full w-full ${previewPan ? '' : 'transition-transform duration-100'}`}
+          className={`h-full w-full ${interactive && !previewPan ? 'transition-transform duration-75' : ''}`}
         >
           {children}
         </div>

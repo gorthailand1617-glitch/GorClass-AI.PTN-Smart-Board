@@ -5,6 +5,13 @@ import {
   type BroadcastSigner,
 } from '../../lib/broadcastAuth';
 import { sanitizeStageForPublic } from '../../lib/canvasHelpers';
+import { isSafeMediaImageSrc } from '../../lib/mediaParser';
+import {
+  dehydrateStageForBroadcast,
+  extractMediaBlobs,
+  hashMediaDataUrl,
+  hydrateStageFromCache,
+} from '../../lib/stageMediaCodec';
 import { ensureSupabaseAnonymousAuth, getSupabaseClient } from '../../lib/supabase';
 import type {
   AttendanceDoc,
@@ -163,6 +170,24 @@ function attachSessionBroadcastAndDb(
   let lastVerifiedSeq = 0;
   let trustedPubKey: Record<string, unknown> | undefined;
   let trustedKeyJson = '';
+  const mediaCache = new Map<string, string>();
+  let pendingCompactStage: StageState | null = null;
+  let missingFetchTimer: number | null = null;
+  let verifyChain: Promise<void> = Promise.resolve();
+
+  const enqueueVerify = (task: () => Promise<void>) => {
+    verifyChain = verifyChain.then(task, task);
+  };
+
+  const scheduleFallbackFetch = () => {
+    if (missingFetchTimer !== null) return;
+    missingFetchTimer = window.setTimeout(() => {
+      missingFetchTimer = null;
+      if (active) {
+        void initialFetch(emitDbSession);
+      }
+    }, 250);
+  };
 
   const emitDbSession = (next: SessionDoc | null) => {
     if (!active) return;
@@ -170,6 +195,7 @@ function attachSessionBroadcastAndDb(
       latestSession = null;
       trustedPubKey = undefined;
       trustedKeyJson = '';
+      pendingCompactStage = null;
       onChange(null);
       return;
     }
@@ -181,6 +207,25 @@ function attachSessionBroadcastAndDb(
         lastVerifiedSeq = 0;
       }
     }
+
+    // Always index inline media blobs from Postgres snapshots even if geometry is older than live Broadcast
+    extractMediaBlobs(next.stage, mediaCache);
+
+    if (pendingCompactStage && pendingCompactStage.updatedAt >= next.stage.updatedAt) {
+      const { hydratedStage, missingRefs } = hydrateStageFromCache(
+        pendingCompactStage,
+        mediaCache,
+        next.stage,
+      );
+      if (missingRefs.length === 0) {
+        pendingCompactStage = null;
+      }
+      lastStageUpdatedAt = Math.max(lastStageUpdatedAt, hydratedStage.updatedAt);
+      latestSession = { ...next, stage: hydratedStage };
+      onChange(latestSession);
+      return;
+    }
+
     if (latestSession && next.stage.updatedAt < lastStageUpdatedAt) {
       latestSession = { ...next, stage: latestSession.stage };
     } else {
@@ -212,33 +257,89 @@ function attachSessionBroadcastAndDb(
     .channel(`live-stage-${pin}`, {
       config: { broadcast: { self: false, ack: false } },
     })
+    .on('broadcast', { event: 'media_blob' }, (msg) => {
+      enqueueVerify(async () => {
+        if (!active || !latestSession || !trustedPubKey) return;
+        const verified = await verifySignedBroadcast<{ ref?: unknown; dataUrl?: unknown }>(
+          msg?.payload,
+          trustedPubKey,
+          lastVerifiedSeq,
+        );
+        if (!active || !latestSession || !verified || verified.seq <= lastVerifiedSeq) return;
+        const { ref, dataUrl } = verified.data ?? {};
+        if (
+          typeof ref !== 'string' ||
+          typeof dataUrl !== 'string' ||
+          !isSafeMediaImageSrc(dataUrl) ||
+          hashMediaDataUrl(dataUrl) !== ref
+        ) {
+          return;
+        }
+        lastVerifiedSeq = verified.seq;
+        if (mediaCache.has(ref)) mediaCache.delete(ref);
+        mediaCache.set(ref, dataUrl);
+        while (mediaCache.size > 60) {
+          const oldest = mediaCache.keys().next().value;
+          if (!oldest) break;
+          mediaCache.delete(oldest);
+        }
+
+        if (pendingCompactStage) {
+          const { hydratedStage, missingRefs } = hydrateStageFromCache(
+            pendingCompactStage,
+            mediaCache,
+            latestSession.stage,
+          );
+          if (missingRefs.length === 0) {
+            pendingCompactStage = null;
+          }
+          lastStageUpdatedAt = Math.max(lastStageUpdatedAt, hydratedStage.updatedAt);
+          latestSession = { ...latestSession, stage: hydratedStage };
+          onChange(latestSession);
+        }
+      });
+    })
     .on('broadcast', { event: 'stage_live' }, (msg) => {
-      void (async () => {
+      enqueueVerify(async () => {
         if (!active || !latestSession || !trustedPubKey) return;
         const verified = await verifySignedBroadcast<{ stage?: unknown }>(
           msg?.payload,
           trustedPubKey,
           lastVerifiedSeq,
         );
-        if (!active || !latestSession || !verified) return;
+        if (!active || !latestSession || !verified || verified.seq <= lastVerifiedSeq) return;
         const incoming = verified.data?.stage;
         if (!isValidBroadcastStage(incoming)) return;
         if (incoming.updatedAt < lastStageUpdatedAt) return;
         lastVerifiedSeq = verified.seq;
-        lastStageUpdatedAt = incoming.updatedAt;
-        latestSession = { ...latestSession, stage: incoming };
+
+        extractMediaBlobs(incoming, mediaCache);
+        const { hydratedStage, missingRefs } = hydrateStageFromCache(
+          incoming,
+          mediaCache,
+          latestSession.stage,
+        );
+        if (missingRefs.length > 0) {
+          pendingCompactStage = incoming;
+          scheduleFallbackFetch();
+        } else {
+          pendingCompactStage = null;
+        }
+
+        lastStageUpdatedAt = hydratedStage.updatedAt;
+        latestSession = { ...latestSession, stage: hydratedStage };
         onChange(latestSession);
-      })();
+      });
     })
     .on('broadcast', { event: 'session_meta' }, (msg) => {
-      void (async () => {
+      enqueueVerify(async () => {
         if (!active || !latestSession || !trustedPubKey) return;
         const verified = await verifySignedBroadcast<{
           isLocked?: boolean;
           status?: 'active' | 'ended';
           stage?: unknown;
         }>(msg?.payload, trustedPubKey, lastVerifiedSeq);
-        if (!active || !latestSession || !verified) return;
+        if (!active || !latestSession || !verified || verified.seq <= lastVerifiedSeq) return;
         const meta = verified.data;
         if (!meta) return;
         lastVerifiedSeq = verified.seq;
@@ -246,8 +347,20 @@ function attachSessionBroadcastAndDb(
         if (meta.stage !== undefined) {
           if (!isValidBroadcastStage(meta.stage)) return;
           if (meta.stage.updatedAt >= lastStageUpdatedAt) {
-            lastStageUpdatedAt = meta.stage.updatedAt;
-            nextStage = meta.stage;
+            extractMediaBlobs(meta.stage, mediaCache);
+            const { hydratedStage, missingRefs } = hydrateStageFromCache(
+              meta.stage,
+              mediaCache,
+              latestSession.stage,
+            );
+            if (missingRefs.length > 0) {
+              pendingCompactStage = meta.stage;
+              scheduleFallbackFetch();
+            } else {
+              pendingCompactStage = null;
+            }
+            lastStageUpdatedAt = hydratedStage.updatedAt;
+            nextStage = hydratedStage;
           }
         }
         latestSession = {
@@ -257,12 +370,16 @@ function attachSessionBroadcastAndDb(
           stage: nextStage,
         };
         onChange(latestSession);
-      })();
+      });
     })
     .subscribe();
 
   return () => {
     active = false;
+    if (missingFetchTimer !== null) {
+      window.clearTimeout(missingFetchTimer);
+      missingFetchTimer = null;
+    }
     void sb.removeChannel(dbChannel);
     void sb.removeChannel(liveChannel);
   };
@@ -279,6 +396,8 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     string,
     { channel: RealtimeChannelLike; joined: boolean }
   >();
+  const broadcastQueues = new Map<string, Promise<void>>();
+  const knownMediaRefsByPin = new Map<string, Set<string>>();
   const pendingStageWrites = new Map<
     string,
     {
@@ -286,13 +405,29 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       latestStage: StageState | null;
       lastCommittedStage: StageState | null;
       inFlight: boolean;
+      inFlightPromise: Promise<void> | null;
     }
   >();
+
+  const getKnownMediaRefs = (pin: string): Set<string> => {
+    let refs = knownMediaRefsByPin.get(pin);
+    if (!refs) {
+      refs = new Set<string>();
+      knownMediaRefsByPin.set(pin, refs);
+    }
+    return refs;
+  };
 
   const getWriteEntry = (pin: string) => {
     let q = pendingStageWrites.get(pin);
     if (!q) {
-      q = { timer: null, latestStage: null, lastCommittedStage: null, inFlight: false };
+      q = {
+        timer: null,
+        latestStage: null,
+        lastCommittedStage: null,
+        inFlight: false,
+        inFlightPromise: null,
+      };
       pendingStageWrites.set(pin, q);
     }
     return q;
@@ -322,33 +457,75 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
   const emitSignedBroadcast = async (
     sb: ReturnType<typeof requireClient>,
     pin: string,
-    event: 'stage_live' | 'session_meta',
+    event: 'stage_live' | 'session_meta' | 'media_blob',
     payload: Record<string, unknown>,
-  ) => {
+  ): Promise<boolean> => {
     const entry = getBroadcastChannel(sb, pin);
     const signer = resolvedSigner ?? (await signerPromise);
-    if (!entry.joined || !signer) return;
+    if (!entry.joined || !signer) return false;
     const signed = await signer.sign(payload);
-    if (!signed) return;
+    if (!signed || signed.raw.length > 220_000) return false;
     void entry.channel.send({ type: 'broadcast', event, payload: signed });
+    return true;
   };
 
-  const flushStageDb = async (sb: ReturnType<typeof requireClient>, pin: string) => {
+  const queueBroadcast = (pin: string, fn: () => Promise<void>): Promise<void> => {
+    const prev = broadcastQueues.get(pin) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    broadcastQueues.set(pin, next);
+    return next;
+  };
+
+  const queueCompactStageBroadcast = (
+    sb: ReturnType<typeof requireClient>,
+    pin: string,
+    event: 'stage_live' | 'session_meta',
+    sanitizedStage: StageState,
+  ) => {
+    const refs = getKnownMediaRefs(pin);
+    const { compactStage, newBlobs } = dehydrateStageForBroadcast(sanitizedStage, refs);
+    void queueBroadcast(pin, async () => {
+      for (const blob of newBlobs) {
+        if (blob.dataUrl.length <= 150_000) {
+          const sent = await emitSignedBroadcast(sb, pin, 'media_blob', {
+            ref: blob.ref,
+            dataUrl: blob.dataUrl,
+          });
+          if (sent) {
+            refs.add(blob.ref);
+          }
+        }
+      }
+      await emitSignedBroadcast(sb, pin, event, { stage: compactStage });
+    });
+    return newBlobs;
+  };
+
+  const flushStageDb = async (sb: ReturnType<typeof requireClient>, pin: string): Promise<void> => {
     const q = pendingStageWrites.get(pin);
     if (!q || q.inFlight || !q.latestStage) return;
     const toWrite = await withPubKey(q.latestStage);
     q.latestStage = null;
     q.inFlight = true;
-    try {
-      await ensureSupabaseAnonymousAuth();
-      await sb.from('sessions').update({ stage: toWrite }).eq('pin', pin);
-      q.lastCommittedStage = toWrite;
-    } finally {
-      q.inFlight = false;
-      if (q.latestStage) {
-        void flushStageDb(sb, pin);
+    const run = (async () => {
+      try {
+        await ensureSupabaseAnonymousAuth();
+        const { error } = await sb.from('sessions').update({ stage: toWrite }).eq('pin', pin);
+        if (!error) {
+          q.lastCommittedStage = toWrite;
+          const refs = getKnownMediaRefs(pin);
+          extractMediaBlobs(toWrite, new Map()).forEach((r) => refs.add(r));
+        }
+      } finally {
+        q.inFlight = false;
+        q.inFlightPromise = null;
+        if (q.latestStage) {
+          void flushStageDb(sb, pin);
+        }
       }
-    }
+    })();
+    q.inFlightPromise = run;
+    await run;
   };
 
   return {
@@ -378,9 +555,21 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
         existingData.status === 'active' &&
         toMs(existingData.expires_at) > Date.now()
       ) {
+        getBroadcastChannel(sb, input.pin);
+        const refs = getKnownMediaRefs(input.pin);
+        extractMediaBlobs(existingData.stage, new Map()).forEach((r) => refs.add(r));
+        const stampedStage = await withPubKey(existingData.stage);
+        if (
+          JSON.stringify(stampedStage.teacherPubKey) !==
+          JSON.stringify(existingData.stage.teacherPubKey)
+        ) {
+          await sb.from('sessions').update({ stage: stampedStage }).eq('pin', input.pin);
+          return { ...mapSessionRow(existingData), stage: stampedStage };
+        }
         return mapSessionRow(existingData);
       }
 
+      getBroadcastChannel(sb, input.pin);
       const now = Date.now();
       const expiresAtMs = now + (input.durationHours ?? 4) * 60 * 60 * 1000;
       const stage = await withPubKey(defaultStageState(now));
@@ -441,19 +630,23 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async updateStage(pin: string, stage: StageState): Promise<void> {
       const sb = requireClient();
       const sanitized = await withPubKey(sanitizeStageForPublic(stage));
-      // 1. Signed WebSocket Broadcast (~20-50ms livestream feel to Stage)
-      void emitSignedBroadcast(sb, pin, 'stage_live', { stage: sanitized });
+      const newBlobs = queueCompactStageBroadcast(sb, pin, 'stage_live', sanitized);
 
-      // 2. Trailing debounced PostgreSQL persistence for durability
+      // Persist FULL hydrated stage to PostgreSQL (immediately for new media; debounced for live transforms)
       const q = getWriteEntry(pin);
       q.latestStage = sanitized;
       if (q.timer !== null) {
         window.clearTimeout(q.timer);
-      }
-      q.timer = window.setTimeout(() => {
         q.timer = null;
+      }
+      if (newBlobs.length > 0) {
         void flushStageDb(sb, pin);
-      }, 220);
+      } else {
+        q.timer = window.setTimeout(() => {
+          q.timer = null;
+          void flushStageDb(sb, pin);
+        }, 350);
+      }
     },
 
     async setBlackout(pin: string, isBlackout: boolean, blackoutMessage?: string): Promise<void> {
@@ -463,6 +656,9 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       if (q.timer !== null) {
         window.clearTimeout(q.timer);
         q.timer = null;
+      }
+      while (q.inFlightPromise) {
+        await q.inFlightPromise.catch(() => {});
       }
       let baseStage = q.latestStage ?? q.lastCommittedStage;
       if (!baseStage) {
@@ -484,7 +680,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       );
       q.latestStage = null;
       q.lastCommittedStage = nextStage;
-      void emitSignedBroadcast(sb, pin, 'session_meta', { stage: nextStage });
+      queueCompactStageBroadcast(sb, pin, 'session_meta', nextStage);
       const { error } = await sb.from('sessions').update({ stage: nextStage }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถสลับสถานะ Blackout ได้');
     },
@@ -496,6 +692,9 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       if (q.timer !== null) {
         window.clearTimeout(q.timer);
         q.timer = null;
+      }
+      while (q.inFlightPromise) {
+        await q.inFlightPromise.catch(() => {});
       }
       let baseStage = q.latestStage ?? q.lastCommittedStage;
       if (!baseStage) {
@@ -528,7 +727,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       );
       q.latestStage = null;
       q.lastCommittedStage = nextStage;
-      void emitSignedBroadcast(sb, pin, 'session_meta', { stage: nextStage });
+      queueCompactStageBroadcast(sb, pin, 'session_meta', nextStage);
       const { error } = await sb.from('sessions').update({ stage: nextStage }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถสลับสถานะเฉลยได้');
     },
@@ -536,7 +735,9 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async setLocked(pin: string, isLocked: boolean): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
-      void emitSignedBroadcast(sb, pin, 'session_meta', { isLocked });
+      void queueBroadcast(pin, async () => {
+        await emitSignedBroadcast(sb, pin, 'session_meta', { isLocked });
+      });
       const { error } = await sb.from('sessions').update({ is_locked: isLocked }).eq('pin', pin);
       if (error) throw new Error('ไม่สามารถล็อก/ปลดล็อกคำตอบได้');
     },
@@ -548,9 +749,16 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       if (q?.timer !== null && q?.timer !== undefined) {
         window.clearTimeout(q.timer);
       }
+      if (q?.inFlightPromise) {
+        await q.inFlightPromise.catch(() => {});
+      }
       pendingStageWrites.delete(pin);
+      knownMediaRefsByPin.delete(pin);
 
-      await emitSignedBroadcast(sb, pin, 'session_meta', { status: 'ended' });
+      await queueBroadcast(pin, async () => {
+        await emitSignedBroadcast(sb, pin, 'session_meta', { status: 'ended' });
+      });
+      broadcastQueues.delete(pin);
       const chEntry = broadcastChannels.get(pin);
       if (chEntry) {
         void sb.removeChannel(chEntry.channel);

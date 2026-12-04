@@ -1277,7 +1277,10 @@ export function ControllerPage() {
     setStatusBanner('กำลังย่อขนาดภาพเพื่อวางบนกระดาน...');
     try {
       const file = files[0];
-      const dataUrl = await compressImageFileToDataUrl(file);
+      let dataUrl = await compressImageFileToDataUrl(file, 1080, 0.72);
+      if (dataUrl.length > 140_000) {
+        dataUrl = await compressImageFileToDataUrl(file, 840, 0.58);
+      }
       const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
       const item = createCanvasItem('image', {
         zIndex: maxZ + 1,
