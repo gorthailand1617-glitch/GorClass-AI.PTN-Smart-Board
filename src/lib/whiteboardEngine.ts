@@ -434,6 +434,19 @@ export async function exportBoardPageToPng(
         }
       }
       ctx.restore();
+    } else if (item.data.kind === 'browser') {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      ctx.fillRect(ix, iy, iw, ih);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ix, iy, iw, ih);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 20px sans-serif';
+      const maxBrowserTextW = Math.max(10, iw - 36);
+      ctx.fillText(`🌐 ${item.data.data.title ?? ''}`, ix + 18, iy + 36, maxBrowserTextW);
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '15px monospace';
+      ctx.fillText(item.data.data.url ?? '', ix + 18, iy + 68, maxBrowserTextW);
     } else {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.fillRect(ix, iy, iw, ih);

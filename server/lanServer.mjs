@@ -19,6 +19,50 @@ const DEFAULT_DIST_DIR = path.resolve(__dirname, '../dist');
 
 const MAX_SESSIONS = 500;
 const MAX_STUDENTS_PER_SESSION = 200;
+const DEFAULT_PUBLIC_BROWSER_URL =
+  'https://th.wikipedia.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81';
+
+function isSafeServerBrowserUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return null;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.home.arpa') ||
+      host === '0.0.0.0' ||
+      host === '::' ||
+      host === '::1' ||
+      /^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|64:ff9b:|2002:|::)/i.test(host)
+    ) {
+      return null;
+    }
+    if (!host.includes(':')) {
+      if (
+        /^127\./.test(host) ||
+        /^10\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^0\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
+        !host.includes('.')
+      ) {
+        return null;
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -176,6 +220,32 @@ function sanitizeStage(stage) {
                               ...(c?.pinned ? { pinned: true } : {}),
                             }))
                           : [],
+                      },
+                    },
+                  };
+                }
+                if (item.data.kind === 'browser' && item.data.data && typeof item.data.data === 'object') {
+                  const cleanUrl = isSafeServerBrowserUrl(item.data.data.url) || DEFAULT_PUBLIC_BROWSER_URL;
+                  const cleanTitle =
+                    typeof item.data.data.title === 'string' && item.data.data.title.trim()
+                      ? item.data.data.title.trim().slice(0, 120)
+                      : 'Wikipedia ไทย';
+                  const cleanReloadNonce =
+                    typeof item.data.data.reloadNonce === 'number' &&
+                    Number.isInteger(item.data.data.reloadNonce) &&
+                    item.data.data.reloadNonce >= 0
+                      ? Math.min(1_000_000, item.data.data.reloadNonce)
+                      : 0;
+                  return {
+                    ...item,
+                    data: {
+                      kind: 'browser',
+                      data: {
+                        url: cleanUrl,
+                        title: cleanTitle,
+                        history: [cleanUrl],
+                        historyIndex: 0,
+                        reloadNonce: cleanReloadNonce,
                       },
                     },
                   };

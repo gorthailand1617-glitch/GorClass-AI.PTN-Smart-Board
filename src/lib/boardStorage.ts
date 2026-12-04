@@ -8,7 +8,13 @@ import type {
   WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
-import { clampItemPan, clampItemZoom, sanitizeHexColor, sanitizeTextBoxData } from './canvasHelpers';
+import {
+  clampItemPan,
+  clampItemZoom,
+  sanitizeHexColor,
+  sanitizeTextBoxData,
+  sanitizeWebBrowserData,
+} from './canvasHelpers';
 import { isSafeExternalResourceUrl, isSafeMediaImageSrc, parseMediaUrl } from './mediaParser';
 
 const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
@@ -16,6 +22,7 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'pdf_slide',
   'youtube',
   'embed',
+  'browser',
   'note',
   'text',
   'timer',
@@ -207,6 +214,11 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     nextItem.data = {
       kind: 'text',
       data: sanitizeTextBoxData(itemData.data),
+    };
+  } else if (itemData.kind === 'browser') {
+    nextItem.data = {
+      kind: 'browser',
+      data: sanitizeWebBrowserData(itemData.data),
     };
   } else if (itemData.kind === 'poll') {
     const p = itemData.data;

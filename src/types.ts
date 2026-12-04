@@ -175,6 +175,7 @@ export type CanvasItemType =
   | 'pdf_slide'
   | 'youtube'
   | 'embed'
+  | 'browser'
   | 'note'
   | 'text'
   | 'timer'
@@ -279,8 +280,17 @@ export interface TextBoxData {
   bgStyle: TextBgStyle;
 }
 
+export interface WebBrowserData {
+  url: string;
+  title: string;
+  history: string[];
+  historyIndex: number;
+  reloadNonce?: number;
+}
+
 export type CanvasItemData =
   | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
+  | { kind: 'browser'; data: WebBrowserData }
   | { kind: 'note'; data: NoteData }
   | { kind: 'text'; data: TextBoxData }
   | { kind: 'timer'; data: TimerPayload }

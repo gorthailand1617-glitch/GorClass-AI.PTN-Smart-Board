@@ -7,6 +7,7 @@ import type {
   StageState,
   TrafficLightVote,
 } from '../../types';
+import { sanitizeStageForPublic } from '../../lib/canvasHelpers';
 import type {
   ControllerSyncClient,
   CreateSessionInput,
@@ -456,7 +457,7 @@ export function createLanControllerSync(
         pin,
         tid: getOrCreateLanTeacherId(),
         teacherToken: getToken(pin),
-        stage,
+        stage: sanitizeStageForPublic(stage),
       });
     },
 

@@ -222,6 +222,210 @@ export function parseMediaUrl(rawUrl: string): ParsedMediaResult {
   };
 }
 
+export const DEFAULT_BROWSER_URL =
+  'https://th.wikipedia.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81';
+
+export const BROWSER_QUICK_BOOKMARKS: ReadonlyArray<{
+  label: string;
+  url: string;
+  hint: string;
+}> = [
+  {
+    label: 'Wikipedia ไทย',
+    url: DEFAULT_BROWSER_URL,
+    hint: 'สารานุกรมเสรีภาษาไทย',
+  },
+  {
+    label: 'PhET วิทย์/คณิต',
+    url: 'https://phet.colorado.edu/th/simulations/filter?type=html',
+    hint: 'สื่อจำลองวิทย์-คณิตโต้ตอบได้',
+  },
+  {
+    label: 'GeoGebra',
+    url: 'https://www.geogebra.org/calculator',
+    hint: 'เครื่องคิดเลขกราฟและเรขาคณิต',
+  },
+  {
+    label: 'Desmos กราฟ',
+    url: 'https://www.desmos.com/calculator',
+    hint: 'วาดกราฟสมการคณิตศาสตร์',
+  },
+  {
+    label: 'พจนานุกรม',
+    url: 'https://th.wiktionary.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81',
+    hint: 'วิกิพจนานุกรมภาษาไทย',
+  },
+  {
+    label: 'แผนที่โลก',
+    url: 'https://www.openstreetmap.org/export/embed.html?bbox=97.3,5.6,105.7,20.5&layer=mapnik',
+    hint: 'แผนที่ภูมิศาสตร์ประเทศไทย',
+  },
+];
+
+const UNSAFE_SCHEME_RE = /^(javascript|data|vbscript|file|blob|about):/i;
+export const MAX_BROWSER_URL_LENGTH = 2048;
+
+export function isPrivateOrLocalHost(hostname: string): boolean {
+  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!clean) return true;
+  if (
+    clean === 'localhost' ||
+    clean.endsWith('.localhost') ||
+    clean.endsWith('.local') ||
+    clean.endsWith('.internal') ||
+    clean.endsWith('.home.arpa') ||
+    clean === '0.0.0.0' ||
+    clean === '::' ||
+    clean === '::1'
+  ) {
+    return true;
+  }
+  if (/^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|64:ff9b:|2002:|::)/i.test(clean)) {
+    return true;
+  }
+  if (clean.includes(':')) {
+    return false;
+  }
+  if (
+    /^127\./.test(clean) ||
+    /^10\./.test(clean) ||
+    /^192\.168\./.test(clean) ||
+    /^169\.254\./.test(clean) ||
+    /^0\./.test(clean) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(clean) ||
+    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(clean)
+  ) {
+    return true;
+  }
+  return !clean.includes('.');
+}
+
+const LIKELY_FRAME_BLOCKED_HOSTS = new Set([
+  'www.google.com',
+  'google.com',
+  'www.google.co.th',
+  'google.co.th',
+  'drive.google.com',
+  'facebook.com',
+  'www.facebook.com',
+  'm.facebook.com',
+  'line.me',
+  'www.tiktok.com',
+  'tiktok.com',
+  'github.com',
+  'www.github.com',
+  'chatgpt.com',
+  'chat.openai.com',
+  'claude.ai',
+  'gemini.google.com',
+  'www.notion.so',
+  'notion.so',
+  'x.com',
+  'twitter.com',
+  'www.instagram.com',
+  'instagram.com',
+]);
+
+export function isLikelyFrameBlockedHost(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'docs.google.com' && !parsed.pathname.includes('/embed')) {
+      return true;
+    }
+    return LIKELY_FRAME_BLOCKED_HOSTS.has(host);
+  } catch {
+    return false;
+  }
+}
+
+export type ParsedBrowserUrlResult =
+  | {
+      ok: true;
+      url: string;
+      title: string;
+      upgradedFromEmbed?: boolean;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export function parseBrowserUrl(rawInput: string): ParsedBrowserUrlResult {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'กรุณากรอก URL หรือคำค้นหา' };
+  }
+  if (trimmed.length > MAX_BROWSER_URL_LENGTH) {
+    return { ok: false, error: 'URL ยาวเกินกำหนด (สูงสุด 2,048 ตัวอักษร)' };
+  }
+  if (UNSAFE_SCHEME_RE.test(trimmed) || /^http:/i.test(trimmed)) {
+    return { ok: false, error: 'รองรับเฉพาะลิงก์ https:// เพื่อความปลอดภัย' };
+  }
+
+  let candidate = trimmed;
+  let searchTitle: string | null = null;
+  if (!candidate.includes('://')) {
+    const hostPart = candidate.split(/[/?#]/, 1)[0].split(':', 1)[0];
+    const looksLikeDomain =
+      !/\s/.test(candidate) &&
+      hostPart.includes('.') &&
+      !hostPart.startsWith('.') &&
+      !hostPart.endsWith('.') &&
+      /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(hostPart);
+    if (looksLikeDomain) {
+      candidate = `https://${candidate}`;
+    } else {
+      candidate = `https://th.wikipedia.org/w/index.php?search=${encodeURIComponent(trimmed)}`;
+      searchTitle = `ค้นหา: ${trimmed.slice(0, 60)}`;
+    }
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return { ok: false, error: 'รูปแบบ URL ไม่ถูกต้อง' };
+  }
+
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    return { ok: false, error: 'รองรับเฉพาะลิงก์ https:// เพื่อความปลอดภัย' };
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.origin &&
+    window.location.origin !== 'null' &&
+    parsed.origin === window.location.origin
+  ) {
+    return { ok: false, error: 'ไม่สามารถเปิดหน้าเว็บของระบบนี้ซ้อนในกรอบเบราว์เซอร์ได้' };
+  }
+
+  if (isPrivateOrLocalHost(parsed.hostname)) {
+    return { ok: false, error: 'ไม่อนุญาตให้เปิดที่อยู่ภายในเครือข่าย (Localhost / Private IP)' };
+  }
+
+  const normalizedUrl = parsed.toString();
+  if (normalizedUrl.length > MAX_BROWSER_URL_LENGTH) {
+    return { ok: false, error: 'URL ยาวเกินกำหนด (สูงสุด 2,048 ตัวอักษร)' };
+  }
+  const mediaMatch = parseMediaUrl(normalizedUrl);
+  if (mediaMatch.ok && (mediaMatch.mediaType === 'youtube' || mediaMatch.mediaType === 'embed')) {
+    return {
+      ok: true,
+      url: mediaMatch.embedUrl,
+      title: mediaMatch.title,
+      upgradedFromEmbed: true,
+    };
+  }
+
+  return {
+    ok: true,
+    url: normalizedUrl,
+    title: searchTitle ?? parsed.hostname.replace(/^www\./, ''),
+  };
+}
+
 export async function compressImageFileToDataUrl(
   file: File,
   maxDim = 1280,

@@ -15,6 +15,7 @@ import {
   FileText,
   FileUp,
   FolderOpen,
+  Globe,
   Highlighter,
   Image as ImageIcon,
   Lasso,
@@ -1968,6 +1969,7 @@ export function ControllerPage() {
               { type: 'pdf_slide', label: 'PDF/PPT', icon: FileText, cls: 'text-indigo-300' },
               { type: 'youtube', label: 'YouTube', icon: Youtube, cls: 'text-rose-400' },
               { type: 'embed', label: 'ลิงก์สื่อ', icon: Link2, cls: 'text-emerald-300' },
+              { type: 'browser', label: 'เบราว์เซอร์', icon: Globe, cls: 'text-sky-400' },
               { type: 'note', label: 'โน้ต/โจทย์', icon: StickyNote, cls: 'text-amber-300' },
             ] as const
           ).map(({ type, label, icon: Icon, cls }) => (

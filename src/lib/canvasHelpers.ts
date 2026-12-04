@@ -13,10 +13,11 @@ import type {
   TextBgStyle,
   TextBoxData,
   TextFontFamily,
+  WebBrowserData,
   WhiteboardBackground,
   WhiteboardTool,
 } from '../types';
-import { isSafeMediaImageSrc } from './mediaParser';
+import { DEFAULT_BROWSER_URL, isSafeMediaImageSrc, parseBrowserUrl } from './mediaParser';
 import { TIMER_PRESETS, createInitialTimerPayload } from './timerEngine';
 
 export function sanitizeHexColor(raw: unknown): string | undefined {
@@ -82,6 +83,54 @@ export function sanitizeTextBoxData(raw: Partial<TextBoxData> | null | undefined
     underline: Boolean(src.underline),
     align,
     bgStyle,
+  };
+}
+
+export function sanitizeWebBrowserData(
+  raw: Partial<WebBrowserData> | null | undefined,
+): WebBrowserData {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const parsedUrl =
+    typeof src.url === 'string' && src.url.length <= 2048 ? parseBrowserUrl(src.url) : null;
+  const url = parsedUrl?.ok ? parsedUrl.url : DEFAULT_BROWSER_URL;
+  const fallbackTitle = parsedUrl?.ok ? parsedUrl.title : 'Wikipedia ไทย';
+  const rawTitle = typeof src.title === 'string' ? src.title.trim().slice(0, 120) : '';
+  const title = rawTitle || fallbackTitle;
+
+  const validHistory: string[] = [];
+  if (Array.isArray(src.history)) {
+    for (const entry of src.history.slice(0, 20)) {
+      if (typeof entry !== 'string' || entry.length > 2048) continue;
+      const p = parseBrowserUrl(entry);
+      if (p.ok) validHistory.push(p.url);
+    }
+  }
+  if (!validHistory.includes(url)) {
+    validHistory.push(url);
+  }
+
+  const historyIndex =
+    typeof src.historyIndex === 'number' &&
+    Number.isInteger(src.historyIndex) &&
+    src.historyIndex >= 0 &&
+    src.historyIndex < validHistory.length &&
+    validHistory[src.historyIndex] === url
+      ? src.historyIndex
+      : validHistory.lastIndexOf(url);
+
+  const reloadNonce =
+    typeof src.reloadNonce === 'number' &&
+    Number.isInteger(src.reloadNonce) &&
+    src.reloadNonce >= 0
+      ? Math.min(1_000_000, src.reloadNonce)
+      : 0;
+
+  return {
+    url,
+    title,
+    history: validHistory,
+    historyIndex,
+    reloadNonce,
   };
 }
 
@@ -298,6 +347,29 @@ export function createCanvasItem(
           text: 'พิมพ์ข้อความหรือสรุปประเด็นที่ต้องการเน้นบนกระดาน...',
           color: 'cyan',
           isRevealed: false,
+        },
+      },
+      ...overrides,
+    };
+  }
+
+  if (type === 'browser') {
+    return {
+      id,
+      type,
+      x: 0.08,
+      y: 0.08,
+      w: 0.68,
+      h: 0.72,
+      zIndex,
+      data: {
+        kind: 'browser',
+        data: {
+          url: DEFAULT_BROWSER_URL,
+          title: 'Wikipedia ไทย',
+          history: [DEFAULT_BROWSER_URL],
+          historyIndex: 0,
+          reloadNonce: 0,
         },
       },
       ...overrides,
@@ -654,6 +726,20 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
                 data: {
                   kind: 'text' as const,
                   data: sanitizeTextBoxData(item.data.data),
+                },
+              };
+            }
+            if (item.data.kind === 'browser') {
+              const clean = sanitizeWebBrowserData(item.data.data);
+              return {
+                ...item,
+                data: {
+                  kind: 'browser' as const,
+                  data: {
+                    ...clean,
+                    history: [clean.url],
+                    historyIndex: 0,
+                  },
                 },
               };
             }

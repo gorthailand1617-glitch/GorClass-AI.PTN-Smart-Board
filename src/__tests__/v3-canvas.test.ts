@@ -25,6 +25,7 @@ import {
   sanitizeHexColor,
   sanitizeStageForPublic,
   sanitizeTextBoxData,
+  sanitizeWebBrowserData,
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
 import {
@@ -37,7 +38,13 @@ import {
   resizeSelection,
   translateSelection,
 } from '../lib/lassoEngine';
-import { isSafeExternalResourceUrl, parseMediaUrl } from '../lib/mediaParser';
+import {
+  DEFAULT_BROWSER_URL,
+  isLikelyFrameBlockedHost,
+  isSafeExternalResourceUrl,
+  parseBrowserUrl,
+  parseMediaUrl,
+} from '../lib/mediaParser';
 import {
   dehydrateStageForBroadcast,
   extractMediaBlobs,
@@ -1129,5 +1136,187 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(pinchClamped.zoom).toBe(4);
     expect(pinchClamped.panX).toBe(1.5);
     expect(pinchClamped.panY).toBe(1.5);
+  });
+
+  it('validates browser URLs, blocks unsafe/SSRF hosts, auto-embeds media, and strips browser history on Stage', () => {
+    // 1. Valid HTTPS, domain shorthand, and Thai search query
+    const direct = parseBrowserUrl('https://www.desmos.com/calculator');
+    expect(direct.ok).toBe(true);
+    if (direct.ok) {
+      expect(direct.url).toBe('https://www.desmos.com/calculator');
+      expect(direct.title).toBe('desmos.com');
+    }
+
+    const domainOnly = parseBrowserUrl('desmos.com/calculator');
+    expect(domainOnly.ok).toBe(true);
+    if (domainOnly.ok) {
+      expect(domainOnly.url).toBe('https://desmos.com/calculator');
+    }
+
+    const thaiQuery = parseBrowserUrl('กฎของนิวตัน ฟิสิกส์');
+    expect(thaiQuery.ok).toBe(true);
+    if (thaiQuery.ok) {
+      expect(thaiQuery.url).toContain('https://th.wikipedia.org/w/index.php?search=');
+      expect(thaiQuery.title).toContain('ค้นหา:');
+    }
+
+    const numericQuery = parseBrowserUrl('3.14');
+    expect(numericQuery.ok).toBe(true);
+    if (numericQuery.ok) {
+      expect(numericQuery.url).toContain('https://th.wikipedia.org/w/index.php?search=3.14');
+    }
+
+    // 2. Auto-upgrade YouTube / Google Slides / Canva into embeddable URLs
+    const yt = parseBrowserUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(yt.ok).toBe(true);
+    if (yt.ok) {
+      expect(yt.url).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+      expect(yt.upgradedFromEmbed).toBe(true);
+    }
+
+    const slides = parseBrowserUrl('https://docs.google.com/presentation/d/abcDEF12345/edit');
+    expect(slides.ok).toBe(true);
+    if (slides.ok) {
+      expect(slides.url).toContain('https://docs.google.com/presentation/d/abcDEF12345/embed');
+      expect(slides.upgradedFromEmbed).toBe(true);
+    }
+
+    // 3. Reject dangerous schemes, credentials, localhost, private/link-local IPs, and .local hostnames
+    const unsafeInputs = [
+      '',
+      'javascript:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'http://example.com',
+      'https://user:pass@example.com',
+      'https://localhost:3000',
+      'https://localhost..',
+      'https://127.0.0.1/admin',
+      'https://192.168.1.1/router',
+      'https://10.0.0.5',
+      'https://172.16.0.1',
+      'https://100.64.0.1',
+      'https://[::1]/test',
+      'https://[::127.0.0.1]/test',
+      'https://[fe90::1]/test',
+      'https://[64:ff9b::7f00:1]/test',
+      'https://[2002:7f00:1::]/test',
+      'https://printer.local',
+      'https://intranet',
+      `https://example.com/${'a'.repeat(2050)}`,
+    ];
+    for (const bad of unsafeInputs) {
+      expect(parseBrowserUrl(bad).ok).toBe(false);
+    }
+
+    // 4. Frame-blocked detection
+    expect(isLikelyFrameBlockedHost('https://www.google.com/search?q=science')).toBe(true);
+    expect(isLikelyFrameBlockedHost('https://github.com/openai')).toBe(true);
+    expect(isLikelyFrameBlockedHost('https://th.wikipedia.org/wiki/หน้าหลัก')).toBe(false);
+    expect(isLikelyFrameBlockedHost('https://www.desmos.com/calculator')).toBe(false);
+
+    // 5. sanitizeWebBrowserData & Stage isolation + .gorclass.json storage round-trip
+    const clean = sanitizeWebBrowserData({
+      url: 'https://www.desmos.com/calculator',
+      title: 'Desmos Graph',
+      history: [
+        'https://th.wikipedia.org/wiki/หน้าหลัก',
+        'javascript:alert(1)',
+        'https://www.desmos.com/calculator',
+      ],
+      historyIndex: 1,
+      reloadNonce: 3,
+    });
+    expect(clean.url).toBe('https://www.desmos.com/calculator');
+    expect(clean.history).toEqual([
+      'https://th.wikipedia.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81',
+      'https://www.desmos.com/calculator',
+    ]);
+    expect(clean.historyIndex).toBe(1);
+    expect(clean.reloadNonce).toBe(3);
+
+    const fallbackClean = sanitizeWebBrowserData({
+      url: 'javascript:alert(1)',
+      title: '',
+      history: ['http://192.168.1.1'],
+      historyIndex: 99,
+      reloadNonce: -5,
+    });
+    expect(fallbackClean.url).toBe(DEFAULT_BROWSER_URL);
+    expect(fallbackClean.history).toEqual([DEFAULT_BROWSER_URL]);
+    expect(fallbackClean.historyIndex).toBe(0);
+    expect(fallbackClean.reloadNonce).toBe(0);
+
+    const board = createDefaultCanvasBoard();
+    const browserItem = createCanvasItem('browser', {
+      data: {
+        kind: 'browser',
+        data: clean,
+      },
+    });
+    board.pages[0].items.push(browserItem);
+
+    // Stage sanitization strips teacher browsing history down to active URL only
+    const publicStage = sanitizeStageForPublic({
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: false,
+      trafficResetNonce: 0,
+      updatedAt: 1,
+      payload: { kind: 'canvas', data: board },
+    });
+    const stageBrowser =
+      publicStage.payload.kind === 'canvas' && publicStage.payload.data.pages[0].items[0];
+    expect(stageBrowser && stageBrowser.data.kind === 'browser').toBe(true);
+    if (stageBrowser && stageBrowser.data.kind === 'browser') {
+      expect(stageBrowser.data.data.url).toBe('https://www.desmos.com/calculator');
+      expect(stageBrowser.data.data.history).toEqual(['https://www.desmos.com/calculator']);
+      expect(stageBrowser.data.data.historyIndex).toBe(0);
+      expect(stageBrowser.data.data.reloadNonce).toBe(3);
+    }
+
+    // Storage round-trip preserves valid browser widget and sanitizes malicious payload on import
+    const saved = serializeBoardProject({ title: 'วิชาคณิตศาสตร์', board });
+    const loaded = parseBoardProject(saved);
+    const loadedItem = loaded.board.pages[0].items[0];
+    expect(loadedItem.data.kind).toBe('browser');
+    if (loadedItem.data.kind === 'browser') {
+      expect(loadedItem.data.data.url).toBe('https://www.desmos.com/calculator');
+    }
+
+    const maliciousJson = JSON.stringify({
+      schemaVersion: 3,
+      appName: 'GorClass AI • PTN Smart Board',
+      savedAt: Date.now(),
+      title: 'XSS Test',
+      board: {
+        ...board,
+        pages: [
+          {
+            ...board.pages[0],
+            items: [
+              {
+                ...browserItem,
+                data: {
+                  kind: 'browser',
+                  data: {
+                    url: 'javascript:alert(1)',
+                    title: 'Bad',
+                    history: ['http://localhost:3000'],
+                    historyIndex: 0,
+                  },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const loadedMalicious = parseBoardProject(maliciousJson);
+    const sanitizedItem = loadedMalicious.board.pages[0].items[0];
+    expect(sanitizedItem.data.kind).toBe('browser');
+    if (sanitizedItem.data.kind === 'browser') {
+      expect(sanitizedItem.data.data.url).toBe(DEFAULT_BROWSER_URL);
+    }
   });
 });

@@ -28,6 +28,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
+import { WebBrowserWidget } from './WebBrowserWidget';
 import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import { makePublicCommentId } from '../lib/canvasHelpers';
 import { isSafeMediaImageSrc, isValidYouTubeId, parseMediaUrl } from '../lib/mediaParser';
@@ -300,6 +301,21 @@ export function CanvasWidgetContent({
           className="h-full w-full border-0"
         />
       </div>
+    );
+  }
+
+  // 3b. WEB BROWSER (In-Board Live Website Viewer)
+  if (data.kind === 'browser') {
+    return (
+      <WebBrowserWidget
+        data={data.data}
+        interactive={interactive}
+        onUpdate={
+          interactive
+            ? (next) => onUpdateData(item.id, { kind: 'browser', data: next })
+            : undefined
+        }
+      />
     );
   }
 
