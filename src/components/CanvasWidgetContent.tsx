@@ -946,28 +946,42 @@ export function CanvasWidgetContent({
       });
     };
     return (
-      <div className="flex h-full flex-col items-center justify-between gap-2 text-center">
+      <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 overflow-hidden text-center">
         <div
-          className={`flex items-center gap-1.5 text-xs font-bold ${
+          className={`flex shrink-0 items-center gap-1.5 text-xs font-bold ${
             isLightBoard ? 'text-sky-700' : 'text-cyan-300 drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
           }`}
         >
           <Dices className="h-4 w-4" />
           ทอยลูกเต๋า 3D (รวม {sum})
         </div>
-        <div className="flex flex-1 flex-wrap items-center justify-center gap-5 py-2">
-          {d.values.map((val, i) => (
-            <Dice3DCube
-              key={i}
-              value={val}
-              rollNonce={d.rollNonce}
-              index={i}
-              onClick={interactive ? () => rollDice() : undefined}
-            />
-          ))}
+        <div
+          className="flex min-h-0 shrink items-center justify-center overflow-visible"
+          style={{
+            paddingBlock: 'calc(max(0px, (var(--item-zoom, 1) - 1) * 32px) + 4px)',
+          }}
+        >
+          <div
+            className="flex flex-wrap items-center justify-center gap-5"
+            style={{
+              transform:
+                'translate(var(--item-pan-x, 0%), var(--item-pan-y, 0%)) scale(var(--item-zoom, 1))',
+              transformOrigin: 'center center',
+            }}
+          >
+            {d.values.map((val, i) => (
+              <Dice3DCube
+                key={i}
+                value={val}
+                rollNonce={d.rollNonce}
+                index={i}
+                onClick={interactive ? () => rollDice() : undefined}
+              />
+            ))}
+          </div>
         </div>
         {interactive && (
-          <div className="flex items-center gap-1.5">
+          <div className="relative z-20 flex shrink-0 items-center gap-1.5 rounded-xl bg-slate-950/55 px-2 py-1 backdrop-blur-sm">
             {([1, 2, 3] as const).map((cnt) => (
               <button
                 key={cnt}

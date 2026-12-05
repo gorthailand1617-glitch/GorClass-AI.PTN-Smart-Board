@@ -790,13 +790,21 @@ export function CanvasItemFrame({
         }`}
       >
         <div
-          style={{
-            transform:
-              activeZoom === 1 && activePanX === 0 && activePanY === 0
-                ? undefined
-                : `translate(${activePanX * 100}%, ${activePanY * 100}%) scale(${activeZoom})`,
-            transformOrigin: 'center center',
-          }}
+          style={
+            item.type === 'dice'
+              ? ({
+                  '--item-zoom': activeZoom,
+                  '--item-pan-x': `${activePanX * 100}%`,
+                  '--item-pan-y': `${activePanY * 100}%`,
+                } as React.CSSProperties)
+              : {
+                  transform:
+                    activeZoom === 1 && activePanX === 0 && activePanY === 0
+                      ? undefined
+                      : `translate(${activePanX * 100}%, ${activePanY * 100}%) scale(${activeZoom})`,
+                  transformOrigin: 'center center',
+                }
+          }
           className={`h-full w-full ${
             interactive && !previewPan && previewZoom === null ? 'transition-transform duration-75' : ''
           }`}
