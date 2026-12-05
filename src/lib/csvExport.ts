@@ -17,11 +17,20 @@ export function sanitizeCsvCell(raw: string): string {
 
 export function buildAttendanceCsv(
   attendance: AttendanceDoc[],
-  meta: { pin: string; title?: string; scores?: Record<string, number> },
+  meta: {
+    pin: string;
+    title?: string;
+    scores?: Record<string, number>;
+    participationBonus?: Record<string, number>;
+  },
 ): string {
-  const header = ['เลขที่', 'ชื่อเล่น', 'สถานะ', 'เวลาเข้าเรียน', 'คะแนนสะสม', 'รหัสห้อง', 'กิจกรรม']
-    .map(sanitizeCsvCell)
-    .join(',');
+  const includeBonus = Boolean(meta.participationBonus);
+  const headerCols = ['เลขที่', 'ชื่อเล่น', 'สถานะ', 'เวลาเข้าเรียน', 'คะแนนสะสม'];
+  if (includeBonus) {
+    headerCols.push('คะแนนมีส่วนร่วม', 'รวมคะแนน ปถ.05');
+  }
+  headerCols.push('รหัสห้อง', 'กิจกรรม');
+  const header = headerCols.map(sanitizeCsvCell).join(',');
 
   const sorted = [...attendance].sort((a, b) => {
     const numA = Number.parseInt(a.no, 10);
@@ -38,17 +47,13 @@ export function buildAttendanceCsv(
     });
     const statusLabel = item.status === 'present' ? 'มาเรียน' : 'มาสาย';
     const score = meta.scores?.[item.sid] ?? 0;
-    return [
-      item.no,
-      item.nickname,
-      statusLabel,
-      timeLabel,
-      String(score),
-      meta.pin,
-      meta.title ?? 'GorClass AI',
-    ]
-      .map(sanitizeCsvCell)
-      .join(',');
+    const cols = [item.no, item.nickname, statusLabel, timeLabel, String(score)];
+    if (includeBonus) {
+      const bonus = meta.participationBonus?.[item.sid] ?? 0;
+      cols.push(String(bonus), String(score + bonus));
+    }
+    cols.push(meta.pin, meta.title ?? 'GorClass AI');
+    return cols.map(sanitizeCsvCell).join(',');
   });
 
   // UTF-8 BOM ensures Excel opens Thai characters cleanly without mojibake
@@ -57,7 +62,12 @@ export function buildAttendanceCsv(
 
 export function downloadAttendanceCsv(
   attendance: AttendanceDoc[],
-  meta: { pin: string; title?: string; scores?: Record<string, number> },
+  meta: {
+    pin: string;
+    title?: string;
+    scores?: Record<string, number>;
+    participationBonus?: Record<string, number>;
+  },
 ): void {
   const csv = buildAttendanceCsv(attendance, meta);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

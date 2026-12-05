@@ -8,6 +8,7 @@ import {
   CopyPlus,
   Eraser,
   Eye,
+  GitBranch,
   Image as ImageIcon,
   Lasso,
   Layers,
@@ -41,6 +42,7 @@ interface BoardContextMenuProps {
   onBringToFront: (id: string) => void;
   onSendToBack: (id: string) => void;
   onToggleLock: (id: string) => void;
+  onAddConnectedChild?: (id: string) => void;
   onDeleteItem: (id: string) => void;
   // Lasso actions
   onCopyLasso: () => void;
@@ -110,6 +112,7 @@ export function BoardContextMenu({
   onBringToFront,
   onSendToBack,
   onToggleLock,
+  onAddConnectedChild,
   onDeleteItem,
   onCopyLasso,
   onDuplicateLasso,
@@ -209,6 +212,13 @@ export function BoardContextMenu({
             shortcut="Ctrl+D"
             onClick={() => run(() => onDuplicateItem(item.id))}
           />
+          {onAddConnectedChild && (
+            <MenuItemRow
+              icon={GitBranch}
+              label="เพิ่มโหนดลูก + โยงเส้น (Mind Map)"
+              onClick={() => run(() => onAddConnectedChild(item.id))}
+            />
+          )}
           <MenuItemRow
             icon={ArrowUpToLine}
             label="นำมาด้านหน้าสุด"

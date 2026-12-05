@@ -36,6 +36,20 @@ import {
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
 import {
+  computeConnectorGeometry,
+  computeFrameCameraTransform,
+  sanitizeCoBoardConfig,
+  sanitizeConnectors,
+  sanitizePresentationFrames,
+  sanitizeStemElementData,
+} from '../lib/connectorEngine';
+import {
+  buildBrainstormReportHtml,
+  computeParticipationSummary,
+  escapeHtml,
+} from '../lib/reportExport';
+import { computeVelocityWidthFactor } from '../lib/whiteboardEngine';
+import {
   computeSelectionBounds,
   deleteSelection,
   duplicateSelection,
@@ -1786,5 +1800,223 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
       );
       expect(roundTripped.board.pages[0].strokes.map((s) => s.tool)).toEqual(['brush', 'fill']);
     }
+  });
+
+  it('supports Phase 3 STEM elements, Smart Connectors, and storage round-trip cleanly', () => {
+    const elItem = createCanvasItem('element', {
+      id: 'el-1',
+      x: 0.1,
+      y: 0.2,
+      w: 0.2,
+      h: 0.25,
+      data: { kind: 'element', data: sanitizeStemElementData({ elementId: 'microscope', label: 'เซลล์พืช' }) },
+    });
+    const noteItem = createCanvasItem('sticky', {
+      id: 'st-2',
+      x: 0.55,
+      y: 0.2,
+      w: 0.2,
+      h: 0.25,
+    });
+    expect(elItem.data.kind).toBe('element');
+
+    const geom = computeConnectorGeometry(elItem, noteItem, 1280, 720);
+    expect(geom.sx).toBeCloseTo((0.1 + 0.2) * 1280, 1);
+    expect(geom.ex).toBeCloseTo(0.55 * 1280, 1);
+    expect(geom.pathD.startsWith('M ')).toBe(true);
+
+    const cleanedConns = sanitizeConnectors(
+      [
+        { id: 'c1', fromId: 'el-1', toId: 'st-2', color: '#38bdf8', style: 'dashed', arrow: 'both', label: 'เชื่อม' },
+        { id: 'orphan', fromId: 'el-1', toId: 'missing', color: '#fff', style: 'solid', arrow: 'end' },
+        { id: 'self', fromId: 'el-1', toId: 'el-1', color: '#fff', style: 'solid', arrow: 'end' },
+      ],
+      new Set(['el-1', 'st-2']),
+    );
+    expect(cleanedConns).toHaveLength(1);
+    expect(cleanedConns[0]).toMatchObject({ id: 'c1', style: 'dashed', arrow: 'both', label: 'เชื่อม' });
+
+    const board = createDefaultCanvasBoard();
+    board.pages[0] = {
+      ...board.pages[0],
+      items: [elItem, noteItem],
+      connectors: cleanedConns,
+      strokes: [
+        {
+          id: 'vel-1',
+          tool: 'pen',
+          color: '#22d3ee',
+          width: 4,
+          points: [
+            [0.1, 0.1],
+            [0.2, 0.2],
+          ],
+          widths: [1, 0.72],
+        },
+      ],
+      frames: sanitizePresentationFrames([
+        { id: 'f1', title: 'บทนำ', x: 0.05, y: 0.1, w: 0.45, h: 0.45, order: 0 },
+      ]),
+      activeFrameId: 'f1',
+    };
+    const parsed = parseBoardProject(serializeBoardProject({ title: 'Phase 3-5', board }));
+    expect(parsed.board.pages[0].items[0].data.kind).toBe('element');
+    expect(parsed.board.pages[0].connectors).toHaveLength(1);
+    expect(parsed.board.pages[0].frames).toHaveLength(1);
+    expect(parsed.board.pages[0].activeFrameId).toBe('f1');
+    expect(parsed.board.pages[0].strokes[0].widths).toEqual([1, 0.72]);
+  });
+
+  it('computes Phase 4 velocity width & sanitizes Co-Board configs and enforces server LAN permissions', async () => {
+    const slowFactor = computeVelocityWidthFactor(0.002, 40, 1.0);
+    const fastFactor = computeVelocityWidthFactor(0.12, 12, 1.0);
+    expect(slowFactor).toBeGreaterThan(fastFactor);
+    expect(slowFactor).toBeLessThanOrEqual(1.65);
+    expect(fastFactor).toBeGreaterThanOrEqual(0.45);
+
+    const cleanCo = sanitizeCoBoardConfig({
+      mode: 'selected',
+      frozen: false,
+      allowedHashes: ['prs-abc123-def', 'invalid-sid-hack', 'prs-xyz999'],
+      grantedAt: 1000,
+    });
+    expect(cleanCo?.allowedHashes).toEqual(['prs-abc123-def', 'prs-xyz999']);
+
+    const server = createLanServer({ port: 0, host: '127.0.0.1' });
+    const port = await server.listen();
+    const serverUrl = `ws://127.0.0.1:${port}/ws`;
+    const ctrl = createLanControllerSync(serverUrl, WsCtor);
+    const stu1 = createLanStudentSync(serverUrl, WsCtor);
+    const stu2 = createLanStudentSync(serverUrl, WsCtor);
+    try {
+      const created = await ctrl.createOrResumeSession({ pin: '8842', title: 'CoBoard LAN' });
+      const board = createDefaultCanvasBoard();
+      const s1Hash = hashStudentPresenter('8842', 's1');
+      board.coBoard = {
+        mode: 'view_only',
+        frozen: false,
+        allowedHashes: [],
+        grantedAt: Date.now(),
+      };
+      await ctrl.updateStage('8842', {
+        widget: 'canvas',
+        isBlackout: false,
+        blackoutMessage: '',
+        isRevealed: false,
+        trafficResetNonce: 0,
+        updatedAt: Date.now(),
+        payload: { kind: 'canvas', data: board },
+      });
+
+      await stu1.joinSession('8842', { sid: 's1', no: '1', nickname: 'ต้นกล้า' });
+      await stu2.joinSession('8842', { sid: 's2', no: '2', nickname: 'มะลิ' });
+
+      const sampleStroke = encodePresenterCommand({
+        kind: 'stroke',
+        stroke: {
+          id: 'st-co',
+          tool: 'pen',
+          color: '#22d3ee',
+          width: 4,
+          points: [
+            [0.2, 0.2],
+            [0.4, 0.4],
+          ],
+        },
+        nonce: 1,
+      });
+
+      // view_only -> reject
+      await expect(
+        stu1.submitActivityResponse('8842', 'coboard_stroke', 's1', sampleStroke, 0),
+      ).rejects.toThrow();
+
+      // selected mode allowing only s1
+      board.coBoard = {
+        mode: 'selected',
+        frozen: false,
+        allowedHashes: [s1Hash],
+        grantedAt: Date.now(),
+      };
+      await ctrl.updateStage('8842', {
+        widget: 'canvas',
+        isBlackout: false,
+        blackoutMessage: '',
+        isRevealed: false,
+        trafficResetNonce: 0,
+        updatedAt: Date.now(),
+        payload: { kind: 'canvas', data: board },
+      });
+      await expect(
+        stu1.submitActivityResponse('8842', 'coboard_stroke', 's1', sampleStroke, 0),
+      ).resolves.toBeUndefined();
+      await expect(
+        stu2.submitActivityResponse('8842', 'coboard_stroke', 's2', sampleStroke, 0),
+      ).rejects.toThrow();
+
+      // freeze emergency -> reject everyone
+      board.coBoard = { ...board.coBoard, frozen: true };
+      await ctrl.updateStage('8842', {
+        widget: 'canvas',
+        isBlackout: false,
+        blackoutMessage: '',
+        isRevealed: false,
+        trafficResetNonce: 0,
+        updatedAt: Date.now(),
+        payload: { kind: 'canvas', data: board },
+      });
+      await expect(
+        stu1.submitActivityResponse('8842', 'coboard_stroke', 's1', sampleStroke, 0),
+      ).rejects.toThrow();
+      expect(created.pin).toBe('8842');
+    } finally {
+      ctrl.closeConnection();
+      stu1.closeConnection();
+      stu2.closeConnection();
+      await server.close();
+    }
+  });
+
+  it('computes Phase 5 frame camera transforms, safe HTML report export (XSS defense), and ปถ.05 CSV columns', () => {
+    const cam = computeFrameCameraTransform({ x: 0.5, y: 0.5, w: 0.5, h: 0.5 }, 1280, 720);
+    expect(cam.scale).toBeCloseTo(1.88, 2);
+    expect(cam.tx).toBeLessThan(0);
+    expect(cam.ty).toBeLessThan(0);
+
+    const board = createDefaultCanvasBoard();
+    board.pages[0].items.push(
+      createCanvasItem('sticky', {
+        data: { kind: 'sticky', data: { text: '<script>alert(1)</script> ไอเดียดี', color: 'yellow', votes: 3 } },
+      }),
+    );
+    const attendance = [{ sid: 's1', no: '1', nickname: '<img src=x onerror=alert(1)>', status: 'present' as const, joinedAt: 1000 }];
+    const responses: ResponseDoc[] = [
+      { sid: 's1', actId: 'poll:p1', answer: 'A', isApproved: true, resetNonce: 0, ts: 2000 },
+      { sid: 's1', actId: 'hand_raise', answer: 'raised', isApproved: true, resetNonce: 0, ts: 2500 },
+    ];
+    const summary = computeParticipationSummary(board, attendance, responses);
+    expect(summary.totalResponses).toBe(1);
+    expect(summary.bonusBySid['s1']).toBe(1);
+
+    const html = buildBrainstormReportHtml({
+      pin: '1234',
+      title: '<b>Lesson</b>',
+      board,
+      attendance,
+      scores: { s1: 5 },
+      participationBonus: summary.bonusBySid,
+    });
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(escapeHtml('<img src=x>')).toBe('&lt;img src=x&gt;');
+
+    const csvWithBonus = buildAttendanceCsv(attendance, {
+      pin: '1234',
+      title: 'Test',
+      scores: { s1: 5 },
+      participationBonus: { s1: 2 },
+    });
+    expect(csvWithBonus).toContain('คะแนนมีส่วนร่วม,รวมคะแนน ปถ.05');
+    expect(csvWithBonus).toContain(',5,2,7,1234,Test');
   });
 });

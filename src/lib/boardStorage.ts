@@ -17,6 +17,12 @@ import {
   sanitizeTextBoxData,
   sanitizeWebBrowserData,
 } from './canvasHelpers';
+import {
+  sanitizeCoBoardConfig,
+  sanitizeConnectors,
+  sanitizePresentationFrames,
+  sanitizeStemElementData,
+} from './connectorEngine';
 import { isSafeExternalResourceUrl, isSafeMediaImageSrc, parseMediaUrl } from './mediaParser';
 
 const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
@@ -27,6 +33,7 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'browser',
   'note',
   'sticky',
+  'element',
   'text',
   'timer',
   'sound',
@@ -88,6 +95,14 @@ function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
       }
     }
     if (pts.length === 0) continue;
+    const widths =
+      Array.isArray(stroke.widths) && stroke.widths.length === pts.length
+        ? stroke.widths.map((wf) =>
+            typeof wf === 'number' && Number.isFinite(wf)
+              ? Math.max(0.3, Math.min(2.0, Math.round(wf * 100) / 100))
+              : 1,
+          )
+        : undefined;
     result.push({
       id: typeof stroke.id === 'string' ? stroke.id.slice(0, 64) : `st-${result.length}`,
       tool: stroke.tool as WhiteboardTool,
@@ -97,6 +112,7 @@ function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
           ? Math.max(1, Math.min(40, stroke.width))
           : 4,
       points: pts,
+      ...(widths ? { widths } : {}),
     });
   }
   return result;
@@ -236,6 +252,11 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     nextItem.data = {
       kind: 'sticky',
       data: sanitizeStickyNoteData(itemData.data),
+    };
+  } else if (itemData.kind === 'element') {
+    nextItem.data = {
+      kind: 'element',
+      data: sanitizeStemElementData(itemData.data),
     };
   } else if (itemData.kind === 'poll') {
     const p = itemData.data;
@@ -446,34 +467,46 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
   const pages: CanvasPage[] = obj.board.pages
     .filter((p): p is CanvasPage => Boolean(p && typeof p === 'object' && !Array.isArray(p)))
     .slice(0, 20)
-    .map((p, idx) => ({
-      id: typeof p.id === 'string' ? p.id.slice(0, 64) : `page-${idx + 1}`,
-      title: typeof p.title === 'string' ? p.title.slice(0, 60) : `หน้า ${idx + 1}`,
-      background: ALLOWED_BACKGROUNDS.has(p.background) ? p.background : 'dark',
-      backgroundColor: sanitizeHexColor(p.backgroundColor),
-      backgroundImage:
-        typeof p.backgroundImage === 'string' && isSafeMediaImageSrc(p.backgroundImage)
-          ? p.backgroundImage
-          : undefined,
-      backgroundFit: p.backgroundFit === 'contain' ? 'contain' : 'cover',
-      items: Array.isArray(p.items)
+    .map((p, idx) => {
+      const cleanItems = Array.isArray(p.items)
         ? p.items
             .slice(0, 40)
             .map(sanitizeCanvasItemOnImport)
             .filter((x): x is CanvasItem => x !== null)
-        : [],
-      strokes: sanitizeStrokes(p.strokes),
-      shade:
-        p.shade && typeof p.shade.enabled === 'boolean'
-          ? {
-              enabled: p.shade.enabled,
-              heightRatio: Number.isFinite(p.shade.heightRatio)
-                ? Math.max(0.1, Math.min(1, p.shade.heightRatio))
-                : 0.5,
-            }
-          : { enabled: false, heightRatio: 0.5 },
-      brainstorm: sanitizeBrainstormConfig(p.brainstorm),
-    }));
+        : [];
+      const validIds = new Set(cleanItems.map((it) => it.id));
+      const cleanFrames = sanitizePresentationFrames(p.frames);
+      const cleanActiveFrameId =
+        typeof p.activeFrameId === 'string' && cleanFrames.some((f) => f.id === p.activeFrameId)
+          ? p.activeFrameId
+          : null;
+      return {
+        id: typeof p.id === 'string' ? p.id.slice(0, 64) : `page-${idx + 1}`,
+        title: typeof p.title === 'string' ? p.title.slice(0, 60) : `หน้า ${idx + 1}`,
+        background: ALLOWED_BACKGROUNDS.has(p.background) ? p.background : 'dark',
+        backgroundColor: sanitizeHexColor(p.backgroundColor),
+        backgroundImage:
+          typeof p.backgroundImage === 'string' && isSafeMediaImageSrc(p.backgroundImage)
+            ? p.backgroundImage
+            : undefined,
+        backgroundFit: p.backgroundFit === 'contain' ? 'contain' : 'cover',
+        items: cleanItems,
+        strokes: sanitizeStrokes(p.strokes),
+        connectors: sanitizeConnectors(p.connectors, validIds),
+        frames: cleanFrames,
+        activeFrameId: cleanActiveFrameId,
+        shade:
+          p.shade && typeof p.shade.enabled === 'boolean'
+            ? {
+                enabled: p.shade.enabled,
+                heightRatio: Number.isFinite(p.shade.heightRatio)
+                  ? Math.max(0.1, Math.min(1, p.shade.heightRatio))
+                  : 0.5,
+              }
+            : { enabled: false, heightRatio: 0.5 },
+        brainstorm: sanitizeBrainstormConfig(p.brainstorm),
+      };
+    });
 
   if (pages.length === 0) {
     throw new Error('ไม่พบหน้ากระดานในไฟล์ที่นำเข้า');
@@ -535,6 +568,7 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
       activePageIndex,
       sharedResource,
       presenter: null,
+      coBoard: sanitizeCoBoardConfig(obj.board.coBoard),
     },
     notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 5000) : '',
     answerKey: typeof obj.answerKey === 'string' ? obj.answerKey.slice(0, 2000) : '',

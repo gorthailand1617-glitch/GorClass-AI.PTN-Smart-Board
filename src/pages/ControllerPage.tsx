@@ -13,9 +13,11 @@ import {
   Eraser,
   ExternalLink,
   Eye,
+  Feather,
   FileText,
   FileUp,
   FolderOpen,
+  GitBranch,
   Globe,
   Highlighter,
   Image as ImageIcon,
@@ -37,7 +39,9 @@ import {
   RefreshCw,
   Save,
   Settings,
+  Shapes,
   Shuffle,
+  Snowflake,
   Sparkles,
   Square,
   StickyNote,
@@ -58,9 +62,12 @@ import { BoardContextMenu, type BoardContextMenuTarget } from '../components/Boa
 import { BoardSettingsModal } from '../components/BoardSettingsModal';
 import { BrainstormControlBar } from '../components/BrainstormControlBar';
 import { BrandFooter } from '../components/BrandFooter';
+import { CoBoardControlPopover } from '../components/CoBoardControlPopover';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { FrameNavigatorBar } from '../components/FrameNavigatorBar';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
+import { StemElementPicker } from '../components/StemElementPicker';
 import { TextFormatFloatingBar } from '../components/TextFormatFloatingBar';
 import { TeacherEdgeDrawers, type DrawerTab } from '../components/TeacherEdgeDrawers';
 import {
@@ -96,6 +103,7 @@ import {
   sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
 import { downloadAttendanceCsv } from '../lib/csvExport';
+import { STEM_ELEMENT_CATALOG, sanitizeConnectors } from '../lib/connectorEngine';
 import {
   compressImageFileToDataUrl,
   isInteractiveAppBrowserUrl,
@@ -104,6 +112,7 @@ import {
 } from '../lib/mediaParser';
 import { loadTeacherRoster, pickNextStudent, saveTeacherRoster } from '../lib/namePicker';
 import { renderPdfToSlides } from '../lib/pdfSlides';
+import { computeParticipationSummary, printBrainstormReportPdf } from '../lib/reportExport';
 import { getTrafficVoteLabel, detectTrafficVoteChanges } from '../lib/trafficLightDiff';
 import { popUndo, pushUndo } from '../lib/undoStack';
 import { exportBoardPageToPng } from '../lib/whiteboardEngine';
@@ -112,12 +121,16 @@ import type {
   AttendanceDoc,
   BrainstormPageConfig,
   CanvasBoardPayload,
+  CanvasConnector,
   CanvasItem,
   CanvasItemData,
   CanvasItemType,
   CanvasPage,
+  CoBoardConfig,
   ControllerUndoSnapshot,
   PickedStudentRef,
+  PresentationFrame,
+  StemElementId,
   PresenceDoc,
   ResponseDoc,
   ScreenShadeState,
@@ -258,6 +271,27 @@ export function ControllerPage() {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [toasts, setToasts] = useState<TeacherToastItem[]>([]);
   const [activePresenterSid, setActivePresenterSid] = useState<string | null>(null);
+  const [velocityInk, setVelocityInk] = useState(true);
+  const [showStemPicker, setShowStemPicker] = useState(false);
+  const [showCoBoardMenu, setShowCoBoardMenu] = useState(false);
+  const [previewFrameZoom, setPreviewFrameZoom] = useState(false);
+  const [syncedBonusBySid, setSyncedBonusBySid] = useState<Record<string, number>>(() => {
+    try {
+      const raw = window.localStorage.getItem(`gorclass_synced_bonus_v1:${pin}`);
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(`gorclass_synced_bonus_v1:${pin}`);
+      setSyncedBonusBySid(raw ? (JSON.parse(raw) as Record<string, number>) : {});
+    } catch {
+      setSyncedBonusBySid({});
+    }
+  }, [pin]);
 
   const notesHydratedRef = useRef(false);
   const boardRef = useRef<CanvasBoardPayload>(board);
@@ -270,6 +304,7 @@ export function ControllerPage() {
   slideDecksRef.current = slideDecks;
   const preDragUndoStageRef = useRef<ControllerUndoSnapshot | null>(null);
   const processedPresenterCmdRef = useRef<string>('');
+  const processedCoBoardKeysRef = useRef<Set<string>>(new Set());
   const lastSoundStreamRef = useRef<number>(0);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1065,7 +1100,13 @@ export function ControllerPage() {
     const itemIds = new Set(lassoSelection.itemIds);
     updateActivePage((p) => {
       const next = deleteSelection(p.strokes, p.items, strokeIds, itemIds);
-      return { ...p, strokes: next.strokes, items: next.items };
+      const validIds = new Set(next.items.map((it) => it.id));
+      return {
+        ...p,
+        strokes: next.strokes,
+        items: next.items,
+        connectors: sanitizeConnectors(p.connectors, validIds),
+      };
     }, 'ลบพื้นที่ที่เลือก');
     setLassoSelection(null);
     if (selectedItemId && itemIds.has(selectedItemId)) {
@@ -1336,6 +1377,55 @@ export function ControllerPage() {
       void commitBoard({ ...curr, pages: nextPages });
     }
   }, [activityResponses, commitBoard]);
+
+  // Phase 4 Co-Board multi-student stroke ingestion (filtered by frozen/mode/allowedHashes & grantedAt)
+  useEffect(() => {
+    if (!sessionRef.current || sessionRef.current.isLocked) return;
+    const curr = boardRef.current;
+    const co = curr.coBoard;
+    if (!co || co.frozen || co.mode === 'view_only') return;
+
+    const coRows = activityResponses.filter(
+      (r) => r.actId === 'coboard_stroke' && r.ts >= co.grantedAt,
+    );
+    if (coRows.length === 0) return;
+
+    const incomingStrokes: WhiteboardStroke[] = [];
+    for (const row of coRows) {
+      if (co.mode === 'selected') {
+        const h = hashStudentPresenter(pin, row.sid);
+        if (!co.allowedHashes.includes(h)) continue;
+      }
+      const dedupKey = `${row.sid}:${row.ts}:${row.answer}`;
+      if (processedCoBoardKeysRef.current.has(dedupKey)) continue;
+      processedCoBoardKeysRef.current.add(dedupKey);
+      const parsed = parsePresenterCommand(row.answer);
+      if (parsed && parsed.kind === 'stroke') {
+        const stuTag = hashStudentPresenter(pin, row.sid).slice(4, 12);
+        incomingStrokes.push({
+          ...parsed.stroke,
+          id: `co-${stuTag}-${row.ts}-${parsed.nonce}`,
+        });
+      }
+    }
+    if (incomingStrokes.length === 0) return;
+    if (processedCoBoardKeysRef.current.size > 800) {
+      processedCoBoardKeysRef.current = new Set(
+        coRows.map((row) => `${row.sid}:${row.ts}:${row.answer}`),
+      );
+    }
+
+    const pageIdx = curr.activePageIndex;
+    const nextPages = curr.pages.map((p, idx) =>
+      idx !== pageIdx
+        ? p
+        : {
+            ...p,
+            strokes: [...p.strokes, ...incomingStrokes].slice(-300),
+          },
+    );
+    void commitBoard({ ...curr, pages: nextPages });
+  }, [activityResponses, commitBoard, pin]);
 
   const handleTogglePresenter = async (student: AttendanceDoc | null) => {
     const nextSid = student ? student.sid : null;
@@ -1853,6 +1943,13 @@ export function ControllerPage() {
     setScores({});
     setActivePresenterSid(null);
     processedPresenterCmdRef.current = '';
+    processedCoBoardKeysRef.current.clear();
+    setSyncedBonusBySid({});
+    try {
+      window.localStorage.removeItem(`gorclass_synced_bonus_v1:${session?.pin ?? pin}`);
+    } catch {
+      // Ignore storage failures
+    }
     setPin(nextPin);
   };
 
@@ -1868,6 +1965,191 @@ export function ControllerPage() {
       }
       return next;
     });
+  };
+
+  const participationSummary = useMemo(
+    () => computeParticipationSummary(board, attendance, activityResponses),
+    [board, attendance, activityResponses],
+  );
+
+  const unsyncedParticipationBonus = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const [sid, totalBonus] of Object.entries(participationSummary.bonusBySid)) {
+      const pending = Math.max(0, totalBonus - (syncedBonusBySid[sid] ?? 0));
+      if (pending > 0) {
+        out[sid] = pending;
+      }
+    }
+    return out;
+  }, [participationSummary.bonusBySid, syncedBonusBySid]);
+
+  const handleSyncParticipationScores = () => {
+    const deltas: Record<string, number> = {};
+    let updatedCount = 0;
+    for (const [sid, pending] of Object.entries(unsyncedParticipationBonus)) {
+      if (pending > 0) {
+        deltas[sid] = pending;
+        updatedCount += 1;
+      }
+    }
+    if (updatedCount > 0) {
+      setScores((prev) => {
+        const next = { ...prev };
+        for (const [sid, delta] of Object.entries(deltas)) {
+          next[sid] = (next[sid] ?? 0) + delta;
+        }
+        return next;
+      });
+      const nextSynced = { ...syncedBonusBySid };
+      for (const [sid, totalBonus] of Object.entries(participationSummary.bonusBySid)) {
+        nextSynced[sid] = Math.max(nextSynced[sid] ?? 0, totalBonus);
+      }
+      setSyncedBonusBySid(nextSynced);
+      try {
+        window.localStorage.setItem(`gorclass_synced_bonus_v1:${pin}`, JSON.stringify(nextSynced));
+      } catch {
+        // Ignore storage failures
+      }
+    }
+    pushToast({
+      id: `sync-score-${Date.now()}`,
+      kind: 'attendance',
+      title: 'อัปเดตคะแนนมีส่วนร่วมลง ปถ.05 แล้ว',
+      subtitle:
+        updatedCount > 0
+          ? `เพิ่มคะแนนให้นักเรียน ${updatedCount} คนเรียบร้อย`
+          : 'คะแนนมีส่วนร่วมเป็นปัจจุบันแล้ว',
+      badgeCls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+    });
+  };
+
+  const handlePrintReportPdf = () => {
+    printBrainstormReportPdf({
+      pin,
+      title: session?.title ?? 'GorClass AI Smart Canvas',
+      board: boardRef.current,
+      attendance,
+      scores,
+      participationBonus: unsyncedParticipationBonus,
+    });
+  };
+
+  const handleCreateConnector = (fromId: string, toId: string) => {
+    if (!fromId || !toId || fromId === toId) return;
+    const newConn: CanvasConnector = {
+      id: `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      fromId,
+      toId,
+      color: activeColor || '#38bdf8',
+      style: 'solid',
+      arrow: 'end',
+    };
+    updateActivePage(
+      (p) => ({
+        ...p,
+        connectors: [...(p.connectors ?? []), newConn].slice(-120),
+      }),
+      'เชื่อมเส้น Mind Map',
+    );
+  };
+
+  const handleUpdateConnector = (id: string, patch: Partial<CanvasConnector>) => {
+    updateActivePage((p) => ({
+      ...p,
+      connectors: (p.connectors ?? []).map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    }));
+  };
+
+  const handleDeleteConnector = (id: string) => {
+    updateActivePage(
+      (p) => ({
+        ...p,
+        connectors: (p.connectors ?? []).filter((c) => c.id !== id),
+      }),
+      'ลบเส้นเชื่อม',
+    );
+  };
+
+  const handleAddStemElement = (elementId: StemElementId) => {
+    const meta = STEM_ELEMENT_CATALOG.find((m) => m.id === elementId);
+    const created = addItemToBoard('element', undefined, undefined, {
+      w: meta?.defaultW ?? 0.28,
+      h: meta?.defaultH ?? 0.32,
+      data: {
+        kind: 'element',
+        data: {
+          elementId,
+          accentColor: meta?.defaultAccent ?? '#22d3ee',
+        },
+      },
+    });
+    setSelectedItemId(created.id);
+  };
+
+  const handleAddConnectedChild = (parentId: string) => {
+    const currPage = boardRef.current.pages[boardRef.current.activePageIndex] ?? activePage;
+    const parent = currPage.items.find((it) => it.id === parentId);
+    if (!parent) return;
+    const childW = 0.2;
+    const childH = 0.22;
+    const goRight = parent.x + parent.w + 0.08 + childW <= 0.98;
+    const childX = goRight
+      ? parent.x + parent.w + 0.08
+      : Math.max(0.02, parent.x - childW - 0.08);
+    const childY = Math.max(0.05, Math.min(0.95 - childH, parent.y));
+    const maxZ = currPage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+    const child = createCanvasItem('sticky', {
+      x: Math.round(childX * 1000) / 1000,
+      y: Math.round(childY * 1000) / 1000,
+      w: childW,
+      h: childH,
+      zIndex: maxZ + 1,
+      data: {
+        kind: 'sticky',
+        data: { text: 'หัวข้อย่อย...', color: 'sky', votes: 0 },
+      },
+    });
+    const newConn: CanvasConnector = {
+      id: `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      fromId: parent.id,
+      toId: child.id,
+      color: '#38bdf8',
+      style: 'solid',
+      arrow: 'end',
+    };
+    updateActivePage(
+      (p) => ({
+        ...p,
+        items: [...p.items, child],
+        connectors: [...(p.connectors ?? []), newConn].slice(-120),
+      }),
+      'เพิ่มโหนดลูก Mind Map',
+    );
+    setSelectedItemId(child.id);
+    setInteractionMode('select');
+  };
+
+  const handleAddPresentationFrame = () => {
+    const existing = activePage.frames ?? [];
+    const idx = existing.length;
+    const newFrame: PresentationFrame = {
+      id: `frm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title: `เฟรม ${idx + 1}`,
+      x: Math.min(0.5, 0.05 + (idx % 3) * 0.14),
+      y: Math.min(0.45, 0.08 + Math.floor(idx / 3) * 0.14),
+      w: 0.44,
+      h: 0.44,
+      order: idx,
+    };
+    setPreviewFrameZoom(false);
+    updateActivePage(
+      (p) => ({
+        ...p,
+        frames: [...(p.frames ?? []), newFrame].slice(0, 20),
+        activeFrameId: newFrame.id,
+      }),
+      'เพิ่มเฟรมนำเสนอ',
+    );
   };
 
   const handleSpinStudent = (itemId: string) => {
@@ -1960,7 +2242,14 @@ export function ControllerPage() {
         setSelectedItemId(null);
         setAutoFocusTextItemId(null);
         updateActivePage(
-          (p) => ({ ...p, items: p.items.filter((it) => it.id !== selectedItemId) }),
+          (p) => {
+            const nextItems = p.items.filter((it) => it.id !== selectedItemId);
+            return {
+              ...p,
+              items: nextItems,
+              connectors: sanitizeConnectors(p.connectors, new Set(nextItems.map((it) => it.id))),
+            };
+          },
           'ลบวัตถุบนกระดาน',
         );
       }
@@ -2326,6 +2615,7 @@ export function ControllerPage() {
                         pin,
                         title: session?.title,
                         scores,
+                        participationBonus: unsyncedParticipationBonus,
                       });
                     }}
                     className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-emerald-200 hover:bg-slate-800"
@@ -2337,6 +2627,47 @@ export function ControllerPage() {
               )}
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowSaveMenu(false);
+              setShowCoBoardMenu((v) => !v);
+            }}
+            title="ตั้งค่าสิทธิ์ร่วมเขียนบนกระดาน (Co-Board) และปุ่มแช่แข็ง"
+            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+              board.coBoard?.frozen
+                ? 'bg-rose-600 text-white'
+                : board.coBoard && board.coBoard.mode !== 'view_only'
+                  ? 'bg-emerald-600 text-white'
+                  : 'border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            {board.coBoard?.frozen ? (
+              <Snowflake className="h-3.5 w-3.5" />
+            ) : (
+              <Users className="h-3.5 w-3.5 text-cyan-300" />
+            )}
+            <span className="hidden lg:inline">
+              {board.coBoard?.frozen
+                ? 'แช่แข็ง'
+                : board.coBoard?.mode === 'all'
+                  ? 'ร่วมเขียน (ทั้งห้อง)'
+                  : board.coBoard?.mode === 'selected'
+                    ? `ร่วมเขียน (${board.coBoard.allowedHashes.length})`
+                    : 'ร่วมเขียน'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintReportPdf}
+            title="พิมพ์/บันทึกสรุปผล Brainstorm + ปถ.05 เป็น PDF"
+            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-slate-800 sm:inline-flex"
+          >
+            <FileText className="h-3.5 w-3.5 text-indigo-300" />
+            <span className="hidden xl:inline">สรุป PDF</span>
+          </button>
 
           <button
             type="button"
@@ -2437,6 +2768,20 @@ export function ControllerPage() {
             <span className="truncate">กล้องถ่าย</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowStemPicker((v) => !v)}
+            className={`flex w-full flex-col items-center gap-0.5 rounded-xl border px-1 py-2 text-[10px] font-semibold transition ${
+              showStemPicker
+                ? 'border-cyan-400 bg-cyan-500/20 text-white'
+                : 'border-slate-800/80 bg-slate-900/75 text-slate-200 hover:border-cyan-400/50 hover:bg-slate-800'
+            }`}
+            title="คลังสื่อ STEM / คณิต / วิทย์ / ผังงาน / ตราประทับ"
+          >
+            <Shapes className="h-4 w-4 text-emerald-300" />
+            <span className="truncate">สื่อ STEM</span>
+          </button>
+
           <div className="mt-1 border-t border-slate-800 pt-1.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
             เครื่องมือ
           </div>
@@ -2531,6 +2876,18 @@ export function ControllerPage() {
             );
           })()}
 
+          {/* Phase 5 Presentation Frame Navigator */}
+          <FrameNavigatorBar
+            frames={activePage.frames ?? []}
+            activeFrameId={activePage.activeFrameId ?? null}
+            previewZoom={previewFrameZoom}
+            onSelectFrame={(id) =>
+              updateActivePage((p) => ({ ...p, activeFrameId: id }))
+            }
+            onAddFrame={handleAddPresentationFrame}
+            onTogglePreviewZoom={() => setPreviewFrameZoom((v) => !v)}
+          />
+
           {/* 16:9 Canvas Container */}
           <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
             <div className="w-full max-w-[min(100%,calc((100vh-9rem)*16/9),64rem)]">
@@ -2543,6 +2900,8 @@ export function ControllerPage() {
                 activeTool={activeTool}
                 activeColor={activeColor}
                 activeWidth={activeWidth}
+                velocityInk={velocityInk}
+                previewFrameZoom={previewFrameZoom}
                 pin={pin}
                 joinUrl={joinUrl}
                 roster={roster}
@@ -2565,6 +2924,15 @@ export function ControllerPage() {
                 }}
                 onPlaceText={handlePlaceText}
                 onDuplicateItem={handleDuplicateItem}
+                onCreateConnector={handleCreateConnector}
+                onUpdateConnector={handleUpdateConnector}
+                onDeleteConnector={handleDeleteConnector}
+                onUpdateFrames={(nextFrames) =>
+                  updateActivePage((p) => ({ ...p, frames: nextFrames }))
+                }
+                onSelectActiveFrame={(frameId) =>
+                  updateActivePage((p) => ({ ...p, activeFrameId: frameId }))
+                }
                 lassoSelection={lassoSelection}
                 onLassoSelectionChange={setLassoSelection}
                 onTransformLassoSelection={handleTransformLassoSelection}
@@ -2607,7 +2975,17 @@ export function ControllerPage() {
                     setAutoFocusTextItemId(null);
                   }
                   updateActivePage(
-                    (p) => ({ ...p, items: p.items.filter((it) => it.id !== id) }),
+                    (p) => {
+                      const nextItems = p.items.filter((it) => it.id !== id);
+                      return {
+                        ...p,
+                        items: nextItems,
+                        connectors: sanitizeConnectors(
+                          p.connectors,
+                          new Set(nextItems.map((it) => it.id)),
+                        ),
+                      };
+                    },
                     'ลบวัตถุบนกระดาน',
                   );
                 }}
@@ -2700,6 +3078,24 @@ export function ControllerPage() {
                   setSelectedItemId(null);
                   setAutoFocusTextItemId(null);
                   setLassoSelection(null);
+                  setInteractionMode('connect');
+                }}
+                title="โยงเส้น Mind Map ระหว่างวัตถุ"
+                aria-label="โยงเส้น Mind Map"
+                className={`rounded-xl p-2 transition ${
+                  interactionMode === 'connect'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <GitBranch className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setAutoFocusTextItemId(null);
+                  setLassoSelection(null);
                   setInteractionMode('laser');
                 }}
                 title="เลเซอร์ชี้จุด"
@@ -2752,6 +3148,24 @@ export function ControllerPage() {
                   <Icon className="h-3.5 w-3.5" />
                 </button>
               ))}
+
+              <button
+                type="button"
+                onClick={() => setVelocityInk((v) => !v)}
+                title={
+                  velocityInk
+                    ? 'ปิดหมึกพู่กันแปรผันตามความเร็ว'
+                    : 'เปิดหมึกพู่กันแปรผันตามความเร็ว (Limnu-style Velocity Ink)'
+                }
+                aria-label="หมึกพู่กันแปรผันตามความเร็ว"
+                className={`rounded-lg p-1.5 transition ${
+                  velocityInk
+                    ? 'bg-indigo-500/25 text-indigo-200 ring-1 ring-indigo-400/50'
+                    : 'text-slate-500 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Feather className="h-3.5 w-3.5" />
+              </button>
 
               <button
                 type="button"
@@ -2973,7 +3387,15 @@ export function ControllerPage() {
           }
           onAwardPoint={handleAwardPoint}
           onAwardClassPoint={handleAwardClassPoint}
-          onResetScores={() => setScores({})}
+          onResetScores={() => {
+            setScores({});
+            setSyncedBonusBySid({});
+            try {
+              window.localStorage.removeItem(`gorclass_synced_bonus_v1:${pin}`);
+            } catch {
+              // Ignore storage failures
+            }
+          }}
           onNotesChange={setNotesDraft}
           onAnswerKeyChange={setAnswerKeyDraft}
           onSaveRoster={(nextRoster) => {
@@ -2984,8 +3406,30 @@ export function ControllerPage() {
           onPushResource={(res: SharedResourcePush | null) => {
             void commitBoard({ ...boardRef.current, sharedResource: res }, 'แชร์ลิงก์ให้นักเรียน');
           }}
+          participationBonus={unsyncedParticipationBonus}
+          onSyncParticipationScores={handleSyncParticipationScores}
+          onPrintReportPdf={handlePrintReportPdf}
         />
       </div>
+
+      <StemElementPicker
+        open={showStemPicker}
+        onClose={() => setShowStemPicker(false)}
+        onSelectElement={handleAddStemElement}
+      />
+
+      <CoBoardControlPopover
+        open={showCoBoardMenu}
+        pin={pin}
+        config={
+          board.coBoard ?? { mode: 'view_only', frozen: false, allowedHashes: [], grantedAt: 0 }
+        }
+        attendance={attendance}
+        onClose={() => setShowCoBoardMenu(false)}
+        onChange={(nextCo: CoBoardConfig) => {
+          void commitBoard({ ...boardRef.current, coBoard: nextCo }, 'ปรับสิทธิ์ร่วมเขียน');
+        }}
+      />
 
       <TeacherNotificationToasts toasts={toasts} />
       <BrandFooter compact />
@@ -3101,13 +3545,24 @@ export function ControllerPage() {
             items: p.items.map((it) => (it.id === id ? { ...it, locked: !it.locked } : it)),
           }))
         }
+        onAddConnectedChild={handleAddConnectedChild}
         onDeleteItem={(id) => {
           if (selectedItemId === id) {
             setSelectedItemId(null);
             setAutoFocusTextItemId(null);
           }
           updateActivePage(
-            (p) => ({ ...p, items: p.items.filter((it) => it.id !== id) }),
+            (p) => {
+              const nextItems = p.items.filter((it) => it.id !== id);
+              return {
+                ...p,
+                items: nextItems,
+                connectors: sanitizeConnectors(
+                  p.connectors,
+                  new Set(nextItems.map((it) => it.id)),
+                ),
+              };
+            },
             'ลบวัตถุบนกระดาน',
           );
         }}

@@ -1,0 +1,367 @@
+import type {
+  CanvasConnector,
+  CanvasItem,
+  CoBoardConfig,
+  CoBoardMode,
+  ConnectorArrow,
+  ConnectorStyle,
+  PresentationFrame,
+  StemElementData,
+  StemElementId,
+} from '../types';
+
+export const STEM_ELEMENT_IDS: ReadonlyArray<StemElementId> = [
+  'coord_xy',
+  'number_line',
+  'triangle_right',
+  'circle_geometry',
+  'beaker_lab',
+  'microscope',
+  'periodic_mini',
+  'flowchart_decision',
+  'stamp_excellent',
+  'stamp_checked',
+];
+
+const STEM_ELEMENT_ID_SET = new Set<string>(STEM_ELEMENT_IDS);
+
+export interface StemElementMeta {
+  id: StemElementId;
+  label: string;
+  category: 'math' | 'science' | 'flowchart' | 'stamp';
+  defaultW: number;
+  defaultH: number;
+  defaultAccent: string;
+}
+
+export const STEM_ELEMENT_CATALOG: ReadonlyArray<StemElementMeta> = [
+  {
+    id: 'coord_xy',
+    label: 'แกนพิกัด X-Y',
+    category: 'math',
+    defaultW: 0.28,
+    defaultH: 0.34,
+    defaultAccent: '#22d3ee',
+  },
+  {
+    id: 'number_line',
+    label: 'เส้นจำนวน',
+    category: 'math',
+    defaultW: 0.36,
+    defaultH: 0.16,
+    defaultAccent: '#38bdf8',
+  },
+  {
+    id: 'triangle_right',
+    label: 'สามเหลี่ยมมุมฉาก',
+    category: 'math',
+    defaultW: 0.24,
+    defaultH: 0.26,
+    defaultAccent: '#facc15',
+  },
+  {
+    id: 'circle_geometry',
+    label: 'วงกลม & รัศมี',
+    category: 'math',
+    defaultW: 0.24,
+    defaultH: 0.28,
+    defaultAccent: '#a78bfa',
+  },
+  {
+    id: 'beaker_lab',
+    label: 'บีกเกอร์ทดลอง',
+    category: 'science',
+    defaultW: 0.22,
+    defaultH: 0.3,
+    defaultAccent: '#34d399',
+  },
+  {
+    id: 'microscope',
+    label: 'กล้องจุลทรรศน์',
+    category: 'science',
+    defaultW: 0.22,
+    defaultH: 0.32,
+    defaultAccent: '#38bdf8',
+  },
+  {
+    id: 'periodic_mini',
+    label: 'การ์ดธาตุเคมี',
+    category: 'science',
+    defaultW: 0.2,
+    defaultH: 0.24,
+    defaultAccent: '#f59e0b',
+  },
+  {
+    id: 'flowchart_decision',
+    label: 'เงื่อนไขผังงาน',
+    category: 'flowchart',
+    defaultW: 0.25,
+    defaultH: 0.24,
+    defaultAccent: '#ec4899',
+  },
+  {
+    id: 'stamp_excellent',
+    label: 'ตราดีมาก',
+    category: 'stamp',
+    defaultW: 0.18,
+    defaultH: 0.18,
+    defaultAccent: '#10b981',
+  },
+  {
+    id: 'stamp_checked',
+    label: 'ตราตรวจแล้ว',
+    category: 'stamp',
+    defaultW: 0.18,
+    defaultH: 0.16,
+    defaultAccent: '#22d3ee',
+  },
+];
+
+function cleanHex(raw: unknown, fallback = '#22d3ee'): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) || /^#[0-9a-fA-F]{3}$/.test(trimmed)
+    ? trimmed
+    : fallback;
+}
+
+export function sanitizeStemElementData(raw: unknown): StemElementData {
+  const src =
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? (raw as Partial<StemElementData>)
+      : {};
+  const elementId: StemElementId =
+    typeof src.elementId === 'string' && STEM_ELEMENT_ID_SET.has(src.elementId)
+      ? (src.elementId as StemElementId)
+      : 'coord_xy';
+  const meta = STEM_ELEMENT_CATALOG.find((m) => m.id === elementId);
+  const label =
+    typeof src.label === 'string' && src.label.trim() ? src.label.trim().slice(0, 60) : undefined;
+  const accentColor = cleanHex(src.accentColor, meta?.defaultAccent ?? '#22d3ee');
+  return {
+    elementId,
+    ...(label ? { label } : {}),
+    accentColor,
+  };
+}
+
+export function sanitizeConnectors(
+  raw: unknown,
+  validItemIds: ReadonlySet<string>,
+): CanvasConnector[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CanvasConnector[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of raw.slice(0, 120)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const c = entry as Partial<CanvasConnector>;
+    const fromId = typeof c.fromId === 'string' ? c.fromId.trim().slice(0, 64) : '';
+    const toId = typeof c.toId === 'string' ? c.toId.trim().slice(0, 64) : '';
+    if (!fromId || !toId || fromId === toId) continue;
+    if (!validItemIds.has(fromId) || !validItemIds.has(toId)) continue;
+
+    const rawId =
+      typeof c.id === 'string' && c.id.trim() ? c.id.trim().slice(0, 64) : `conn-${out.length}`;
+    if (seenIds.has(rawId)) continue;
+    seenIds.add(rawId);
+
+    const style: ConnectorStyle = c.style === 'dashed' ? 'dashed' : 'solid';
+    const arrow: ConnectorArrow =
+      c.arrow === 'both' || c.arrow === 'none' || c.arrow === 'end' ? c.arrow : 'end';
+    const label =
+      typeof c.label === 'string' && c.label.trim() ? c.label.trim().slice(0, 60) : undefined;
+
+    out.push({
+      id: rawId,
+      fromId,
+      toId,
+      color: cleanHex(c.color, '#38bdf8'),
+      style,
+      arrow,
+      ...(label ? { label } : {}),
+    });
+  }
+  return out;
+}
+
+export interface ConnectorGeometry {
+  sx: number;
+  sy: number;
+  ex: number;
+  ey: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  mx: number;
+  my: number;
+  pathD: string;
+  startAngleRad: number;
+  endAngleRad: number;
+}
+
+export function computeConnectorGeometry(
+  fromBox: Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>,
+  toBox: Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>,
+  boardW = 1280,
+  boardH = 720,
+): ConnectorGeometry {
+  const fcx = (fromBox.x + fromBox.w / 2) * boardW;
+  const fcy = (fromBox.y + fromBox.h / 2) * boardH;
+  const tcx = (toBox.x + toBox.w / 2) * boardW;
+  const tcy = (toBox.y + toBox.h / 2) * boardH;
+
+  const dx = tcx - fcx;
+  const dy = tcy - fcy;
+
+  let sx = fcx;
+  let sy = fcy;
+  let ex = tcx;
+  let ey = tcy;
+  let c1x = fcx;
+  let c1y = fcy;
+  let c2x = tcx;
+  let c2y = tcy;
+
+  const horizontalDominant = Math.abs(dx) >= Math.abs(dy);
+  if (horizontalDominant) {
+    const dir = dx >= 0 ? 1 : -1;
+    sx = fcx + (dir * fromBox.w * boardW) / 2;
+    sy = fcy;
+    ex = tcx - (dir * toBox.w * boardW) / 2;
+    ey = tcy;
+    const offset = Math.max(48, Math.abs(ex - sx) * 0.45);
+    c1x = sx + dir * offset;
+    c1y = sy;
+    c2x = ex - dir * offset;
+    c2y = ey;
+  } else {
+    const dir = dy >= 0 ? 1 : -1;
+    sx = fcx;
+    sy = fcy + (dir * fromBox.h * boardH) / 2;
+    ex = tcx;
+    ey = tcy - (dir * toBox.h * boardH) / 2;
+    const offset = Math.max(40, Math.abs(ey - sy) * 0.45);
+    c1x = sx;
+    c1y = sy + dir * offset;
+    c2x = ex;
+    c2y = ey - dir * offset;
+  }
+
+  // Cubic Bezier midpoint at t = 0.5
+  const mx = 0.125 * sx + 0.375 * c1x + 0.375 * c2x + 0.125 * ex;
+  const my = 0.125 * sy + 0.375 * c1y + 0.375 * c2y + 0.125 * ey;
+  const startAngleRad = Math.atan2(c1y - sy, c1x - sx);
+  const endAngleRad = Math.atan2(ey - c2y, ex - c2x);
+
+  return {
+    sx,
+    sy,
+    ex,
+    ey,
+    c1x,
+    c1y,
+    c2x,
+    c2y,
+    mx,
+    my,
+    pathD: `M ${sx.toFixed(1)} ${sy.toFixed(1)} C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${ex.toFixed(1)} ${ey.toFixed(1)}`,
+    startAngleRad,
+    endAngleRad,
+  };
+}
+
+export function sanitizePresentationFrames(raw: unknown): PresentationFrame[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PresentationFrame[] = [];
+  const seenIds = new Set<string>();
+
+  for (const entry of raw.slice(0, 20)) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const f = entry as Partial<PresentationFrame>;
+    const id =
+      typeof f.id === 'string' && f.id.trim() ? f.id.trim().slice(0, 64) : `frm-${out.length}`;
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const w =
+      typeof f.w === 'number' && Number.isFinite(f.w)
+        ? Math.max(0.15, Math.min(1, Math.round(f.w * 1000) / 1000))
+        : 0.45;
+    const h =
+      typeof f.h === 'number' && Number.isFinite(f.h)
+        ? Math.max(0.15, Math.min(1, Math.round(f.h * 1000) / 1000))
+        : 0.45;
+    const x =
+      typeof f.x === 'number' && Number.isFinite(f.x)
+        ? Math.max(0, Math.min(1 - w, Math.round(f.x * 1000) / 1000))
+        : 0.05;
+    const y =
+      typeof f.y === 'number' && Number.isFinite(f.y)
+        ? Math.max(0, Math.min(1 - h, Math.round(f.y * 1000) / 1000))
+        : 0.08;
+    const title =
+      typeof f.title === 'string'
+        ? f.title.slice(0, 60)
+        : `เฟรม ${out.length + 1}`;
+    const order =
+      typeof f.order === 'number' && Number.isFinite(f.order) ? Math.round(f.order) : out.length;
+
+    out.push({ id, title, x, y, w, h, order });
+  }
+
+  out.sort((a, b) => a.order - b.order);
+  return out.map((f, idx) => ({ ...f, order: idx }));
+}
+
+export interface CameraTransform {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+export function computeFrameCameraTransform(
+  frame: Pick<PresentationFrame, 'x' | 'y' | 'w' | 'h'> | null | undefined,
+  boardW = 1280,
+  boardH = 720,
+): CameraTransform {
+  if (!frame) return { scale: 1, tx: 0, ty: 0 };
+  const safeW = Math.max(0.15, Math.min(1, frame.w));
+  const safeH = Math.max(0.15, Math.min(1, frame.h));
+  const scale = Math.max(1, Math.min(4.5, Math.min(0.94 / safeW, 0.94 / safeH)));
+  const centerX = (frame.x + safeW / 2) * boardW;
+  const centerY = (frame.y + safeH / 2) * boardH;
+  const tx = Math.round((boardW / 2 - centerX * scale) * 10) / 10;
+  const ty = Math.round((boardH / 2 - centerY * scale) * 10) / 10;
+  return { scale: Math.round(scale * 1000) / 1000, tx, ty };
+}
+
+export function sanitizeCoBoardConfig(raw: unknown): CoBoardConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const src = raw as Partial<CoBoardConfig>;
+  const mode: CoBoardMode =
+    src.mode === 'all' || src.mode === 'selected' || src.mode === 'view_only'
+      ? src.mode
+      : 'view_only';
+  const allowedHashes = Array.isArray(src.allowedHashes)
+    ? Array.from(
+        new Set(
+          src.allowedHashes
+            .filter((h): h is string => typeof h === 'string' && /^prs-[a-z0-9-]+$/i.test(h.trim()))
+            .map((h) => h.trim().slice(0, 32)),
+        ),
+      ).slice(0, 60)
+    : [];
+  const grantedAt =
+    typeof src.grantedAt === 'number' && Number.isFinite(src.grantedAt) && src.grantedAt > 0
+      ? src.grantedAt
+      : 0;
+
+  return {
+    mode,
+    frozen: Boolean(src.frozen),
+    allowedHashes,
+    grantedAt,
+  };
+}

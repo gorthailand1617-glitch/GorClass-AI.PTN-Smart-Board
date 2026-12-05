@@ -1,5 +1,10 @@
 import type { CanvasPage, WhiteboardBackground, WhiteboardStroke } from '../types';
 import { getTextFontStack, isDarkHexColor, sanitizeHexColor } from './canvasHelpers';
+import {
+  STEM_ELEMENT_CATALOG,
+  computeConnectorGeometry,
+  sanitizeConnectors,
+} from './connectorEngine';
 import { isSafeMediaImageSrc } from './mediaParser';
 
 function wrapCanvasTextLines(
@@ -76,6 +81,23 @@ export function upsertStroke(
   const copy = strokes.slice();
   copy[idx] = next;
   return copy;
+}
+
+/**
+ * Computes a smoothed pen width multiplier [0.45..1.65] inversely proportional to pointer speed.
+ */
+export function computeVelocityWidthFactor(
+  distNorm: number,
+  dtMs: number,
+  prevFactor = 1,
+): number {
+  const safeDt = Math.max(4, Math.min(250, Number.isFinite(dtMs) ? dtMs : 16));
+  const safeDist = Math.max(0, Number.isFinite(distNorm) ? distNorm : 0);
+  const velocity = (safeDist / safeDt) * 16; // normalized units per 60fps frame
+  const rawFactor = 1.45 - Math.min(1.0, velocity * 18);
+  const clamped = Math.max(0.45, Math.min(1.65, rawFactor));
+  const smoothed = prevFactor * 0.65 + clamped * 0.35;
+  return Math.round(smoothed * 100) / 100;
 }
 
 function drawBackgroundTemplate(
@@ -589,6 +611,29 @@ export function renderWhiteboardCanvas(
       continue;
     }
 
+    if (
+      stroke.tool === 'pen' &&
+      Array.isArray(stroke.widths) &&
+      stroke.widths.length === pts.length &&
+      pts.length >= 2
+    ) {
+      const baseW = stroke.width * scaleFactor;
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const rawWf = stroke.widths[i + 1];
+        const wf =
+          typeof rawWf === 'number' && Number.isFinite(rawWf)
+            ? Math.max(0.3, Math.min(2.0, rawWf))
+            : 1;
+        ctx.beginPath();
+        ctx.lineWidth = Math.max(0.8, baseW * wf);
+        ctx.moveTo(pts[i][0] * width, pts[i][1] * height);
+        ctx.lineTo(pts[i + 1][0] * width, pts[i + 1][1] * height);
+        ctx.stroke();
+      }
+      ctx.restore();
+      continue;
+    }
+
     ctx.moveTo(x0, y0);
     for (let i = 1; i < pts.length - 1; i += 1) {
       const xc = ((pts[i][0] + pts[i + 1][0]) / 2) * width;
@@ -791,12 +836,79 @@ export async function exportBoardPageToPng(
         ctx.fillText(`♥ ${s.votes}`, ix + iw - 14, iy + ih - 26);
       }
       ctx.restore();
+    } else if (item.data.kind === 'element') {
+      const el = item.data.data;
+      const meta = STEM_ELEMENT_CATALOG.find((m) => m.id === el.elementId);
+      const accent = el.accentColor || meta?.defaultAccent || '#22d3ee';
+      ctx.save();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.5;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+      ctx.beginPath();
+      ctx.roundRect(ix, iy, iw, ih, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = accent;
+      ctx.font = 'bold 18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(el.label || meta?.label || 'STEM Element', ix + iw / 2, iy + ih / 2, iw - 16);
+      ctx.restore();
     } else {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.fillRect(ix, iy, iw, ih);
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
       ctx.strokeRect(ix, iy, iw, ih);
     }
+  }
+
+  // Render Smart Connectors on PNG Export
+  const itemMap = new Map(page.items.map((it) => [it.id, it]));
+  const safeConnectors = sanitizeConnectors(page.connectors, new Set(itemMap.keys()));
+  for (const conn of safeConnectors) {
+    const fromItem = itemMap.get(conn.fromId);
+    const toItem = itemMap.get(conn.toId);
+    if (!fromItem || !toItem) continue;
+    const geom = computeConnectorGeometry(fromItem, toItem, width, height);
+    ctx.save();
+    ctx.strokeStyle = conn.color;
+    ctx.fillStyle = conn.color;
+    ctx.lineWidth = 3;
+    if (conn.style === 'dashed') ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(geom.sx, geom.sy);
+    ctx.bezierCurveTo(geom.c1x, geom.c1y, geom.c2x, geom.c2y, geom.ex, geom.ey);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const drawHead = (px: number, py: number, ang: number) => {
+      const headLen = 12;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(px - headLen * Math.cos(ang - Math.PI / 6), py - headLen * Math.sin(ang - Math.PI / 6));
+      ctx.lineTo(px - headLen * Math.cos(ang + Math.PI / 6), py - headLen * Math.sin(ang + Math.PI / 6));
+      ctx.closePath();
+      ctx.fill();
+    };
+    if (conn.arrow === 'end' || conn.arrow === 'both') {
+      drawHead(geom.ex, geom.ey, geom.endAngleRad);
+    }
+    if (conn.arrow === 'both') {
+      drawHead(geom.sx, geom.sy, geom.startAngleRad + Math.PI);
+    }
+    if (conn.label) {
+      ctx.font = 'bold 14px sans-serif';
+      const tw = ctx.measureText(conn.label).width + 14;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.beginPath();
+      ctx.roundRect(geom.mx - tw / 2, geom.my - 12, tw, 24, 8);
+      ctx.fill();
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(conn.label, geom.mx, geom.my);
+    }
+    ctx.restore();
   }
 
   // Render ink strokes on top

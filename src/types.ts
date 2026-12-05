@@ -147,6 +147,7 @@ export interface WhiteboardStroke {
   color: string;
   width: number;
   points: Array<[number, number]>;
+  widths?: number[];
 }
 
 export interface WhiteboardPayload {
@@ -184,6 +185,7 @@ export type CanvasItemType =
   | 'browser'
   | 'note'
   | 'sticky'
+  | 'element'
   | 'text'
   | 'timer'
   | 'sound'
@@ -193,6 +195,56 @@ export type CanvasItemType =
   | 'buzzer'
   | 'dice'
   | 'qr';
+
+export type StemElementId =
+  | 'coord_xy'
+  | 'number_line'
+  | 'triangle_right'
+  | 'circle_geometry'
+  | 'beaker_lab'
+  | 'microscope'
+  | 'periodic_mini'
+  | 'flowchart_decision'
+  | 'stamp_excellent'
+  | 'stamp_checked';
+
+export interface StemElementData {
+  elementId: StemElementId;
+  label?: string;
+  accentColor?: string;
+}
+
+export type ConnectorStyle = 'solid' | 'dashed';
+export type ConnectorArrow = 'end' | 'both' | 'none';
+
+export interface CanvasConnector {
+  id: string;
+  fromId: string;
+  toId: string;
+  color: string;
+  style: ConnectorStyle;
+  arrow: ConnectorArrow;
+  label?: string;
+}
+
+export type CoBoardMode = 'view_only' | 'all' | 'selected';
+
+export interface CoBoardConfig {
+  mode: CoBoardMode;
+  frozen: boolean;
+  allowedHashes: string[];
+  grantedAt: number;
+}
+
+export interface PresentationFrame {
+  id: string;
+  title: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  order: number;
+}
 
 export type RandomizerMode = 'students' | 'options' | 'roles';
 
@@ -324,6 +376,7 @@ export type CanvasItemData =
   | { kind: 'browser'; data: WebBrowserData }
   | { kind: 'note'; data: NoteData }
   | { kind: 'sticky'; data: StickyNoteData }
+  | { kind: 'element'; data: StemElementData }
   | { kind: 'text'; data: TextBoxData }
   | { kind: 'timer'; data: TimerPayload }
   | { kind: 'sound'; data: SoundMeterPayload }
@@ -378,6 +431,9 @@ export interface CanvasPage {
   backgroundFit?: BoardBgFit;
   items: CanvasItem[];
   strokes: WhiteboardStroke[];
+  connectors?: CanvasConnector[];
+  frames?: PresentationFrame[];
+  activeFrameId?: string | null;
   shade: ScreenShadeState;
   brainstorm?: BrainstormPageConfig;
 }
@@ -405,6 +461,7 @@ export interface CanvasBoardPayload {
   laser?: LaserPointerState;
   sharedResource?: SharedResourcePush | null;
   presenter?: StudentPresenterRef | null;
+  coBoard?: CoBoardConfig;
 }
 
 export interface TeacherSettings {

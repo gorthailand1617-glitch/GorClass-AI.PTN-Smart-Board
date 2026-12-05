@@ -19,9 +19,16 @@ import {
   type NormalizedBox,
 } from '../lib/lassoEngine';
 import { isDarkHexColor, sanitizeHexColor } from '../lib/canvasHelpers';
+import {
+  computeConnectorGeometry,
+  computeFrameCameraTransform,
+  sanitizeConnectors,
+  sanitizePresentationFrames,
+} from '../lib/connectorEngine';
 import { isSafeMediaImageSrc } from '../lib/mediaParser';
 import {
   appendPointIfFarEnough,
+  computeVelocityWidthFactor,
   normalizePoint,
   renderWhiteboardCanvas,
   upsertStroke,
@@ -29,12 +36,14 @@ import {
 import type {
   ApprovedCommentItem,
   AttendanceDoc,
+  CanvasConnector,
   CanvasItem,
   CanvasItemData,
   CanvasItemType,
   CanvasPage,
   LaserPointerState,
   PickedStudentRef,
+  PresentationFrame,
   ResponseDoc,
   ScreenShadeState,
   StudentPresenterRef,
@@ -48,7 +57,7 @@ import { CanvasWidgetContent } from './CanvasWidgetContent';
 const VIRTUAL_BOARD_W = 1280;
 const VIRTUAL_BOARD_H = 720;
 
-export type BoardInteractionMode = 'select' | 'draw' | 'text' | 'lasso' | 'laser';
+export type BoardInteractionMode = 'select' | 'draw' | 'text' | 'lasso' | 'laser' | 'connect';
 
 interface BoardCommentPopup {
   key: string;
@@ -114,6 +123,14 @@ interface SmartBoardCanvasProps {
     nx: number;
     ny: number;
   }) => void;
+  velocityInk?: boolean;
+  onCreateConnector?: (fromId: string, toId: string) => void;
+  onUpdateConnector?: (id: string, patch: Partial<CanvasConnector>) => void;
+  onDeleteConnector?: (id: string) => void;
+  previewFrameZoom?: boolean;
+  disableFrameCamera?: boolean;
+  onUpdateFrames?: (frames: PresentationFrame[]) => void;
+  onSelectActiveFrame?: (frameId: string | null) => void;
   canvasElementRef?: React.MutableRefObject<HTMLCanvasElement | null>;
   boardContainerRef?: React.MutableRefObject<HTMLDivElement | null>;
 }
@@ -162,6 +179,14 @@ export function SmartBoardCanvas({
   onAwardPoint,
   onDropTool,
   onDropExternal,
+  velocityInk = true,
+  onCreateConnector,
+  onUpdateConnector,
+  onDeleteConnector,
+  previewFrameZoom = false,
+  disableFrameCamera = false,
+  onUpdateFrames,
+  onSelectActiveFrame,
   canvasElementRef,
   boardContainerRef,
 }: SmartBoardCanvasProps) {
@@ -171,6 +196,29 @@ export function SmartBoardCanvas({
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [mirrorScale, setMirrorScale] = useState<number>(1);
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
+  const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
+  const [selectedConnectorId, setSelectedConnectorId] = useState<string | null>(null);
+  const lastInkTsRef = useRef<number>(0);
+  const lastWidthFactorRef = useRef<number>(1);
+  const lastFrameDragSyncRef = useRef<number>(0);
+  const [previewFrameOverride, setPreviewFrameOverride] = useState<PresentationFrame | null>(null);
+  const frameDragRef = useRef<{
+    id: string;
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    orig: PresentationFrame;
+    latest: PresentationFrame;
+  } | null>(null);
+
+  useEffect(() => {
+    if (interactionMode !== 'connect') {
+      setConnectSourceId(null);
+    }
+    if (interactionMode !== 'select' && interactionMode !== 'connect') {
+      setSelectedConnectorId(null);
+    }
+  }, [interactionMode]);
 
   const [draftStroke, setDraftStroke] = useState<WhiteboardStroke | null>(null);
   const [lassoDraftPath, setLassoDraftPath] = useState<Array<[number, number]>>([]);
@@ -330,12 +378,14 @@ export function SmartBoardCanvas({
     e.preventDefault();
     const rect = inkCanvasRef.current.getBoundingClientRect();
     const pt = normalizePoint(e.clientX, e.clientY, rect);
+    const useVelocity = velocityInk && activeTool === 'pen';
     const nextStroke: WhiteboardStroke = {
       id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       tool: activeTool,
       color: activeColor,
       width: activeWidth,
       points: [pt],
+      ...(useVelocity ? { widths: [1] } : {}),
     };
     if (activeTool === 'fill') {
       onStrokesChange?.([...page.strokes, nextStroke]);
@@ -343,6 +393,8 @@ export function SmartBoardCanvas({
     }
     inkCanvasRef.current.setPointerCapture(e.pointerId);
     isDrawingRef.current = true;
+    lastInkTsRef.current = performance.now();
+    lastWidthFactorRef.current = 1;
     draftRef.current = nextStroke;
     lastLiveSyncRef.current = Date.now();
     setDraftStroke(nextStroke);
@@ -381,13 +433,33 @@ export function SmartBoardCanvas({
       draftRef.current.tool === 'rect' ||
       draftRef.current.tool === 'circle';
 
+    const prevPts = draftRef.current.points;
     const nextPoints = isShape
-      ? [draftRef.current.points[0], pt]
-      : appendPointIfFarEnough(draftRef.current.points, pt);
+      ? [prevPts[0], pt]
+      : appendPointIfFarEnough(prevPts, pt);
 
-    if (!isShape && nextPoints === draftRef.current.points) return;
+    if (!isShape && nextPoints === prevPts) return;
 
-    const updated: WhiteboardStroke = { ...draftRef.current, points: nextPoints };
+    let nextWidths = draftRef.current.widths;
+    if (!isShape && velocityInk && draftRef.current.tool === 'pen' && Array.isArray(nextWidths)) {
+      const nowPerf = performance.now();
+      const prevPt = prevPts[prevPts.length - 1] ?? pt;
+      const distNorm = Math.hypot(pt[0] - prevPt[0], pt[1] - prevPt[1]);
+      const wf = computeVelocityWidthFactor(
+        distNorm,
+        nowPerf - lastInkTsRef.current,
+        lastWidthFactorRef.current,
+      );
+      lastInkTsRef.current = nowPerf;
+      lastWidthFactorRef.current = wf;
+      nextWidths = [...nextWidths, wf];
+    }
+
+    const updated: WhiteboardStroke = {
+      ...draftRef.current,
+      points: nextPoints,
+      ...(nextWidths ? { widths: nextWidths } : {}),
+    };
     draftRef.current = updated;
     setDraftStroke(updated);
 
@@ -613,6 +685,82 @@ export function SmartBoardCanvas({
     }
   };
 
+  const safeFrames = sanitizePresentationFrames(page.frames).map((f) =>
+    previewFrameOverride && previewFrameOverride.id === f.id ? previewFrameOverride : f,
+  );
+  const activeFrame =
+    page.activeFrameId && !disableFrameCamera && (!interactive || previewFrameZoom)
+      ? safeFrames.find((f) => f.id === page.activeFrameId) ?? null
+      : null;
+  const cameraTransform = computeFrameCameraTransform(activeFrame, VIRTUAL_BOARD_W, VIRTUAL_BOARD_H);
+  const validItemMap = new Map(page.items.map((it) => [it.id, it]));
+  const safeConnectors = sanitizeConnectors(page.connectors, new Set(validItemMap.keys()));
+  const selectedConnector = selectedConnectorId
+    ? safeConnectors.find((c) => c.id === selectedConnectorId) ?? null
+    : null;
+
+  const beginFrameDrag = (
+    mode: 'move' | 'resize',
+    frame: PresentationFrame,
+    e: ReactPointerEvent<HTMLElement>,
+  ) => {
+    if (!interactive || !onUpdateFrames || !boardRef.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    lastFrameDragSyncRef.current = Date.now();
+    frameDragRef.current = {
+      id: frame.id,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: { ...frame },
+      latest: { ...frame },
+    };
+  };
+
+  const moveFrameDrag = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = frameDragRef.current;
+    if (!drag || !interactive || !onUpdateFrames || !boardRef.current) return;
+    const rect = boardRef.current.getBoundingClientRect();
+    const dx = (e.clientX - drag.startX) / Math.max(1, rect.width);
+    const dy = (e.clientY - drag.startY) / Math.max(1, rect.height);
+    const updated: PresentationFrame =
+      drag.mode === 'move'
+        ? {
+            ...drag.orig,
+            x: Math.max(0, Math.min(1 - drag.orig.w, Math.round((drag.orig.x + dx) * 1000) / 1000)),
+            y: Math.max(0, Math.min(1 - drag.orig.h, Math.round((drag.orig.y + dy) * 1000) / 1000)),
+          }
+        : {
+            ...drag.orig,
+            w: Math.max(0.15, Math.min(1 - drag.orig.x, Math.round((drag.orig.w + dx) * 1000) / 1000)),
+            h: Math.max(0.15, Math.min(1 - drag.orig.y, Math.round((drag.orig.h + dy) * 1000) / 1000)),
+          };
+    drag.latest = updated;
+    setPreviewFrameOverride(updated);
+    const now = Date.now();
+    if (now - lastFrameDragSyncRef.current >= 40) {
+      lastFrameDragSyncRef.current = now;
+      const nextFrames = safeFrames.map((f) => (f.id === drag.id ? updated : f));
+      onUpdateFrames(sanitizePresentationFrames(nextFrames));
+    }
+  };
+
+  const endFrameDrag = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = frameDragRef.current;
+    if (!drag) return;
+    frameDragRef.current = null;
+    setPreviewFrameOverride(null);
+    if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    }
+    if (interactive && onUpdateFrames) {
+      const nextFrames = safeFrames.map((f) => (f.id === drag.id ? drag.latest : f));
+      onUpdateFrames(sanitizePresentationFrames(nextFrames));
+    }
+  };
+
   const inkCaptureActive =
     interactive &&
     (interactionMode === 'draw' ||
@@ -643,13 +791,24 @@ export function SmartBoardCanvas({
           </div>
         </div>
       )}
+      {interactive && interactionMode === 'connect' && (
+        <div className="pointer-events-none absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-full border border-cyan-400/60 bg-slate-950/90 px-3.5 py-1 text-[11px] font-bold text-cyan-200 shadow-xl">
+          {connectSourceId
+            ? 'คลิกการ์ด/วัตถุปลายทางเพื่อเชื่อมเส้น Mind Map'
+            : 'โหมดโยงเส้น: คลิกวัตถุต้นทาง -> คลิกวัตถุปลายทาง'}
+        </div>
+      )}
       {/* Unified 1280x720 Virtual Stage scaled identically across Controller Tablet & Stage TV */}
       <div
         ref={boardRef}
         onPointerDown={(e) => {
-          if (interactive && interactionMode === 'select' && e.target === boardRef.current) {
-            onSelectItem?.(null);
-            onLassoSelectionChange?.(null);
+          if (interactive && (interactionMode === 'select' || interactionMode === 'connect')) {
+            if (e.target === boardRef.current) {
+              onSelectItem?.(null);
+              onLassoSelectionChange?.(null);
+              setSelectedConnectorId(null);
+              setConnectSourceId(null);
+            }
           }
         }}
         onContextMenu={handleBoardContextMenu}
@@ -661,59 +820,342 @@ export function SmartBoardCanvas({
         }}
         className="relative overflow-hidden"
       >
-        {/* Layer 1: Background & Educational Templates */}
-        <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
-        {page.backgroundImage && isSafeMediaImageSrc(page.backgroundImage) && (
-          <img
-            src={page.backgroundImage}
-            alt=""
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 z-[1] h-full w-full ${
-              page.backgroundFit === 'contain' ? 'object-contain' : 'object-cover'
-            }`}
-          />
-        )}
+        {/* Phase 5 Presentation Camera Viewport Wrapper */}
+        <div
+          onPointerDown={(e) => {
+            if (interactive && (interactionMode === 'select' || interactionMode === 'connect')) {
+              if (e.target === e.currentTarget) {
+                onSelectItem?.(null);
+                onLassoSelectionChange?.(null);
+                setSelectedConnectorId(null);
+                setConnectSourceId(null);
+              }
+            }
+          }}
+          style={{
+            width: VIRTUAL_BOARD_W,
+            height: VIRTUAL_BOARD_H,
+            transform: `translate(${cameraTransform.tx}px, ${cameraTransform.ty}px) scale(${cameraTransform.scale})`,
+            transformOrigin: 'top left',
+          }}
+          className="relative h-full w-full transition-transform duration-700 ease-in-out"
+        >
+          {/* Layer 1: Background & Educational Templates */}
+          <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
+          {page.backgroundImage && isSafeMediaImageSrc(page.backgroundImage) && (
+            <img
+              src={page.backgroundImage}
+              alt=""
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 z-[1] h-full w-full ${
+                page.backgroundFit === 'contain' ? 'object-contain' : 'object-cover'
+              }`}
+            />
+          )}
 
-        {/* Active Student Presenter Pill on Mirror */}
-        {presenter && (
-          <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-emerald-400/45 bg-emerald-950/90 px-3.5 py-1 text-xs font-bold text-emerald-200 shadow-lg backdrop-blur">
-            🎮 นักเรียนกำลังคุมจอ: #{presenter.no} {presenter.nickname}
-          </div>
-        )}
+          {/* Phase 5 Presentation Frame Overlays (Controller Edit Mode Only, Never Stage) */}
+          {interactive && !previewFrameZoom && safeFrames.length > 0 && (
+            <div className="pointer-events-none absolute inset-0 z-[8]">
+              {safeFrames.map((f, idx) => {
+                const isFocused = page.activeFrameId === f.id;
+                return (
+                  <div
+                    key={f.id}
+                    style={{
+                      left: `${f.x * 100}%`,
+                      top: `${f.y * 100}%`,
+                      width: `${f.w * 100}%`,
+                      height: `${f.h * 100}%`,
+                    }}
+                    className={`pointer-events-none absolute rounded-2xl border-2 border-dashed ${
+                      isFocused ? 'border-amber-400 bg-amber-500/5' : 'border-amber-400/55'
+                    }`}
+                  >
+                    <div
+                      onPointerDown={(e) => beginFrameDrag('move', f, e)}
+                      onPointerMove={moveFrameDrag}
+                      onPointerUp={endFrameDrag}
+                      onPointerCancel={endFrameDrag}
+                      className="pointer-events-auto inline-flex cursor-move items-center gap-1 rounded-br-xl rounded-tl-xl bg-amber-500/90 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 shadow touch-none"
+                    >
+                      <span>เฟรม {idx + 1}:</span>
+                      <input
+                        type="text"
+                        value={f.title}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          onUpdateFrames?.(
+                            safeFrames.map((fr) =>
+                              fr.id === f.id ? { ...fr, title: e.target.value.slice(0, 60) } : fr,
+                            ),
+                          )
+                        }
+                        className="w-24 bg-transparent text-[10px] font-bold text-slate-950 outline-none"
+                      />
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => onSelectActiveFrame?.(isFocused ? null : f.id)}
+                        title="โฟกัสเฟรมนี้บนจอ Stage"
+                        className="rounded px-1 text-[9px] hover:bg-amber-600/40"
+                      >
+                        {isFocused ? 'ซ่อน' : 'ฉาย'}
+                      </button>
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={() => {
+                          if (page.activeFrameId === f.id) onSelectActiveFrame?.(null);
+                          onUpdateFrames?.(safeFrames.filter((fr) => fr.id !== f.id));
+                        }}
+                        title="ลบเฟรม"
+                        className="rounded px-0.5 hover:bg-rose-600 hover:text-white"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                    <div
+                      onPointerDown={(e) => beginFrameDrag('resize', f, e)}
+                      onPointerMove={moveFrameDrag}
+                      onPointerUp={endFrameDrag}
+                      onPointerCancel={endFrameDrag}
+                      title="ลากปรับขนาดเฟรมนำเสนอ"
+                      className="pointer-events-auto absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize rounded-tl-lg bg-amber-400/90 touch-none"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
-        {/* Layer 2: Freeform Media & Interactive Classroom Widgets (keep insertion order so zIndex changes never drop focus) */}
-        <div className="absolute inset-0 z-10 pointer-events-none">
-          {(() => {
-            const maxStickyVotes = page.items.reduce(
-              (m, it) => (it.data.kind === 'sticky' ? Math.max(m, it.data.data.votes) : m),
-              0
+          {/* Phase 3 Smart Mind Map Connectors Layer */}
+          {safeConnectors.length > 0 && (
+            <svg
+              viewBox={`0 0 ${VIRTUAL_BOARD_W} ${VIRTUAL_BOARD_H}`}
+              className="pointer-events-none absolute inset-0 z-[9] h-full w-full"
+            >
+              {safeConnectors.map((conn) => {
+                const fromItem = validItemMap.get(conn.fromId);
+                const toItem = validItemMap.get(conn.toId);
+                if (!fromItem || !toItem) return null;
+                const geom = computeConnectorGeometry(fromItem, toItem, VIRTUAL_BOARD_W, VIRTUAL_BOARD_H);
+                const isSel = interactive && selectedConnectorId === conn.id;
+                const makeArrowPts = (px: number, py: number, ang: number) => {
+                  const len = 13;
+                  const p1x = px - len * Math.cos(ang - Math.PI / 6);
+                  const p1y = py - len * Math.sin(ang - Math.PI / 6);
+                  const p2x = px - len * Math.cos(ang + Math.PI / 6);
+                  const p2y = py - len * Math.sin(ang + Math.PI / 6);
+                  return `${px.toFixed(1)},${py.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}`;
+                };
+                return (
+                  <g key={conn.id}>
+                    <path
+                      d={geom.pathD}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={18}
+                      className={interactive && !inkCaptureActive ? 'pointer-events-auto cursor-pointer' : ''}
+                      onClick={(e) => {
+                        if (!interactive) return;
+                        e.stopPropagation();
+                        setSelectedConnectorId(conn.id);
+                      }}
+                    />
+                    <path
+                      d={geom.pathD}
+                      fill="none"
+                      stroke={isSel ? '#facc15' : conn.color}
+                      strokeWidth={isSel ? 4.5 : 3}
+                      strokeDasharray={conn.style === 'dashed' ? '9 6' : undefined}
+                    />
+                    {(conn.arrow === 'end' || conn.arrow === 'both') && (
+                      <polygon
+                        points={makeArrowPts(geom.ex, geom.ey, geom.endAngleRad)}
+                        fill={isSel ? '#facc15' : conn.color}
+                      />
+                    )}
+                    {conn.arrow === 'both' && (
+                      <polygon
+                        points={makeArrowPts(geom.sx, geom.sy, geom.startAngleRad + Math.PI)}
+                        fill={isSel ? '#facc15' : conn.color}
+                      />
+                    )}
+                    {conn.label && (
+                      <g
+                        transform={`translate(${geom.mx}, ${geom.my})`}
+                        className={interactive && !inkCaptureActive ? 'pointer-events-auto cursor-pointer' : ''}
+                        onClick={(e) => {
+                          if (!interactive) return;
+                          e.stopPropagation();
+                          setSelectedConnectorId(conn.id);
+                        }}
+                      >
+                        <rect
+                          x={-Math.max(36, conn.label.length * 4.5 + 10)}
+                          y={-12}
+                          width={Math.max(72, conn.label.length * 9 + 20)}
+                          height={24}
+                          rx={8}
+                          fill="rgba(15, 23, 42, 0.9)"
+                          stroke={conn.color}
+                          strokeWidth={1.5}
+                        />
+                        <text
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fill="#f8fafc"
+                          fontSize="12"
+                          fontWeight="bold"
+                        >
+                          {conn.label}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+          )}
+
+          {/* Selected Connector Quick Edit Pill (Controller Only) */}
+          {interactive && selectedConnector && (() => {
+            const fromIt = validItemMap.get(selectedConnector.fromId);
+            const toIt = validItemMap.get(selectedConnector.toId);
+            if (!fromIt || !toIt) return null;
+            const geom = computeConnectorGeometry(fromIt, toIt, VIRTUAL_BOARD_W, VIRTUAL_BOARD_H);
+            return (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  left: `${Math.max(10, Math.min(82, (geom.mx / VIRTUAL_BOARD_W) * 100))}%`,
+                  top: `${Math.max(6, Math.min(84, (geom.my / VIRTUAL_BOARD_H) * 100))}%`,
+                }}
+                className="pointer-events-auto absolute z-40 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-xl border border-amber-400/60 bg-slate-950/95 px-2 py-1 text-[11px] text-slate-100 shadow-2xl backdrop-blur"
+              >
+                <input
+                  type="text"
+                  value={selectedConnector.label ?? ''}
+                  placeholder="ป้ายบนเส้น..."
+                  onChange={(e) =>
+                    onUpdateConnector?.(selectedConnector.id, {
+                      label: e.target.value.slice(0, 60),
+                    })
+                  }
+                  className="w-24 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] text-white outline-none focus:ring-1 focus:ring-cyan-400"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConnector?.(selectedConnector.id, {
+                      style: selectedConnector.style === 'dashed' ? 'solid' : 'dashed',
+                    })
+                  }
+                  className="rounded bg-slate-800 px-1.5 py-0.5 font-bold hover:bg-slate-700"
+                  title="สลับเส้นทึบ / เส้นประ"
+                >
+                  {selectedConnector.style === 'dashed' ? 'ประ' : 'ทึบ'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConnector?.(selectedConnector.id, {
+                      arrow:
+                        selectedConnector.arrow === 'end'
+                          ? 'both'
+                          : selectedConnector.arrow === 'both'
+                            ? 'none'
+                            : 'end',
+                    })
+                  }
+                  className="rounded bg-slate-800 px-1.5 py-0.5 font-bold hover:bg-slate-700"
+                  title="สลับหัวลูกศร"
+                >
+                  {selectedConnector.arrow === 'both'
+                    ? '↔'
+                    : selectedConnector.arrow === 'none'
+                      ? '—'
+                      : '→'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteConnector?.(selectedConnector.id);
+                    setSelectedConnectorId(null);
+                  }}
+                  className="rounded bg-rose-500/20 p-1 text-rose-300 hover:bg-rose-500/35"
+                  title="ลบเส้นเชื่อม"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedConnectorId(null)}
+                  className="rounded p-0.5 text-slate-400 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
             );
-            const brainstormVotingOpen = Boolean(page.brainstorm?.votingOpen);
-            const safeBgHex = sanitizeHexColor(page.backgroundColor);
-            const isLightBoard = safeBgHex
-              ? !isDarkHexColor(safeBgHex)
-              : page.background !== 'dark';
-            return page.items.map((item) => {
-              const isTextItem = item.type === 'text';
-              const isStickyItem = item.type === 'sticky';
-              const isFramelessItem = isTextItem || isStickyItem;
-              const autoHideChrome =
-                isFramelessItem ||
-                (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
-              return (
-                <CanvasItemFrame
-                  key={item.id}
-                  item={item}
-                  interactive={interactive}
-                  passThroughPointer={inkCaptureActive}
-                  autoHideChrome={autoHideChrome}
-                  frameless={isFramelessItem}
-                  isLightBoard={isLightBoard}
-                  selected={selectedItemId === item.id}
-                  boardRef={boardRef}
-                  onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
-                  onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
-                  onSelect={(id) => onSelectItem?.(id)}
+          })()}
+
+          {/* Active Student Presenter Pill on Mirror */}
+          {presenter && (
+            <div className="pointer-events-none absolute left-1/2 top-3 z-30 -translate-x-1/2 rounded-full border border-emerald-400/45 bg-emerald-950/90 px-3.5 py-1 text-xs font-bold text-emerald-200 shadow-lg backdrop-blur">
+              🎮 นักเรียนกำลังคุมจอ: #{presenter.no} {presenter.nickname}
+            </div>
+          )}
+
+          {/* Layer 2: Freeform Media & Interactive Classroom Widgets (keep insertion order so zIndex changes never drop focus) */}
+          <div className="absolute inset-0 z-10 pointer-events-none">
+            {(() => {
+              const maxStickyVotes = page.items.reduce(
+                (m, it) => (it.data.kind === 'sticky' ? Math.max(m, it.data.data.votes) : m),
+                0
+              );
+              const brainstormVotingOpen = Boolean(page.brainstorm?.votingOpen);
+              const safeBgHex = sanitizeHexColor(page.backgroundColor);
+              const isLightBoard = safeBgHex
+                ? !isDarkHexColor(safeBgHex)
+                : page.background !== 'dark';
+              return page.items.map((item) => {
+                const isTextItem = item.type === 'text';
+                const isStickyItem = item.type === 'sticky';
+                const isElementItem = item.type === 'element';
+                const isFramelessItem = isTextItem || isStickyItem || isElementItem;
+                const autoHideChrome =
+                  isFramelessItem ||
+                  (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
+                const isSelectedOrConnectSource =
+                  selectedItemId === item.id || connectSourceId === item.id;
+                return (
+                  <CanvasItemFrame
+                    key={item.id}
+                    item={item}
+                    interactive={interactive}
+                    passThroughPointer={inkCaptureActive || (interactive && previewFrameZoom)}
+                    autoHideChrome={autoHideChrome}
+                    frameless={isFramelessItem}
+                    isLightBoard={isLightBoard}
+                    selected={isSelectedOrConnectSource}
+                    boardRef={boardRef}
+                    onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
+                    onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
+                    onSelect={(id) => {
+                      if (interactive && interactionMode === 'connect') {
+                        if (!connectSourceId) {
+                          setConnectSourceId(id);
+                        } else if (connectSourceId === id) {
+                          setConnectSourceId(null);
+                        } else {
+                          onCreateConnector?.(connectSourceId, id);
+                          setConnectSourceId(null);
+                        }
+                        return;
+                      }
+                      setSelectedConnectorId(null);
+                      onSelectItem?.(id);
+                    }}
                   onDuplicate={isFramelessItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
                   onContextMenu={(id, ev) => {
                     if (!onBoardContextMenu || !boardRef.current) return;
@@ -952,7 +1394,8 @@ export function SmartBoardCanvas({
             </div>
           )}
         </div>
-      )}
+        )}
+        </div>
       </div>
     </div>
   );

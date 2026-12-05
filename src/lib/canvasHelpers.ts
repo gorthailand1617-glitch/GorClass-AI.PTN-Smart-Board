@@ -22,12 +22,13 @@ import type {
   WhiteboardBackground,
   WhiteboardTool,
 } from '../types';
+import { DEFAULT_BROWSER_URL, isInteractiveAppBrowserUrl, isSafeMediaImageSrc, parseBrowserUrl } from './mediaParser';
 import {
-  DEFAULT_BROWSER_URL,
-  isInteractiveAppBrowserUrl,
-  isSafeMediaImageSrc,
-  parseBrowserUrl,
-} from './mediaParser';
+  sanitizeCoBoardConfig,
+  sanitizeConnectors,
+  sanitizePresentationFrames,
+  sanitizeStemElementData,
+} from './connectorEngine';
 import { TIMER_PRESETS, createInitialTimerPayload } from './timerEngine';
 
 export function sanitizeHexColor(raw: unknown): string | undefined {
@@ -530,6 +531,23 @@ export function createCanvasItem(
     };
   }
 
+  if (type === 'element') {
+    return {
+      id,
+      type,
+      x: 0.35,
+      y: 0.28,
+      w: 0.28,
+      h: 0.32,
+      zIndex,
+      data: {
+        kind: 'element',
+        data: sanitizeStemElementData({ elementId: 'coord_xy' }),
+      },
+      ...overrides,
+    };
+  }
+
   // Media types (`image`, `pdf_slide`, `youtube`, `embed`)
   return {
     id,
@@ -826,23 +844,44 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
       data: {
         ...board,
         presenter: cleanPresenter,
-        pages: board.pages.map((page) => ({
-          ...page,
-          backgroundColor: sanitizeHexColor(page.backgroundColor),
-          backgroundImage:
-            typeof page.backgroundImage === 'string' && isSafeMediaImageSrc(page.backgroundImage)
-              ? page.backgroundImage
-              : undefined,
-          backgroundFit: page.backgroundFit === 'contain' ? 'contain' : 'cover',
-          brainstorm: sanitizeBrainstormConfig(page.brainstorm),
-          items: page.items.map((rawItem) => {
-            const item: CanvasItem = {
-              ...rawItem,
-              zoom: clampItemZoom(rawItem.zoom),
-              panX: clampItemPan(rawItem.panX),
-              panY: clampItemPan(rawItem.panY),
-            };
-            if (item.data.kind === 'note' && !item.data.data.isRevealed) {
+        coBoard: sanitizeCoBoardConfig(board.coBoard),
+        pages: board.pages.map((page) => {
+          const validItemIds = new Set(page.items.map((it) => it.id));
+          const cleanFrames = sanitizePresentationFrames(page.frames);
+          const cleanActiveFrameId =
+            typeof page.activeFrameId === 'string' &&
+            cleanFrames.some((f) => f.id === page.activeFrameId)
+              ? page.activeFrameId
+              : null;
+          return {
+            ...page,
+            backgroundColor: sanitizeHexColor(page.backgroundColor),
+            backgroundImage:
+              typeof page.backgroundImage === 'string' && isSafeMediaImageSrc(page.backgroundImage)
+                ? page.backgroundImage
+                : undefined,
+            backgroundFit: page.backgroundFit === 'contain' ? 'contain' : 'cover',
+            brainstorm: sanitizeBrainstormConfig(page.brainstorm),
+            connectors: sanitizeConnectors(page.connectors, validItemIds),
+            frames: cleanFrames,
+            activeFrameId: cleanActiveFrameId,
+            items: page.items.map((rawItem) => {
+              const item: CanvasItem = {
+                ...rawItem,
+                zoom: clampItemZoom(rawItem.zoom),
+                panX: clampItemPan(rawItem.panX),
+                panY: clampItemPan(rawItem.panY),
+              };
+              if (item.data.kind === 'element') {
+                return {
+                  ...item,
+                  data: {
+                    kind: 'element' as const,
+                    data: sanitizeStemElementData(item.data.data),
+                  },
+                };
+              }
+              if (item.data.kind === 'note' && !item.data.data.isRevealed) {
               const { answerPreview: _omit, ...restNote } = item.data.data;
               return {
                 ...item,
@@ -933,7 +972,8 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
             }
             return item;
           }),
-        })),
+        };
+        }),
       },
     };
   }
@@ -1124,6 +1164,12 @@ export function findNextStickySlot(
 
 export function cloneCanvasItemData(data: CanvasItemData): CanvasItemData {
   const cloned = structuredClone(data);
+  if (cloned.kind === 'element') {
+    return {
+      kind: 'element',
+      data: sanitizeStemElementData(cloned.data),
+    };
+  }
   if (cloned.kind === 'sticky') {
     const clean = sanitizeStickyNoteData(cloned.data);
     return {

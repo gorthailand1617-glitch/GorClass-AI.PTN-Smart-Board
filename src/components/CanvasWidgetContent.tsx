@@ -59,6 +59,7 @@ import type {
   TimerPayload,
 } from '../types';
 import { Dice3DCube } from './Dice3DCube';
+import { StemElementWidget } from './StemElementWidget';
 import { TextBoxWidget } from './TextBoxWidget';
 
 const DEFAULT_GROUP_ROLES = [
@@ -451,6 +452,22 @@ export function CanvasWidgetContent({
         onChange={
           interactive
             ? (nextSticky) => onUpdateData(item.id, { kind: 'sticky', data: nextSticky })
+            : undefined
+        }
+      />
+    );
+  }
+
+  // 4.7 STEM & CLASSROOM ELEMENTS PACK
+  if (data.kind === 'element') {
+    return (
+      <StemElementWidget
+        data={data.data}
+        interactive={interactive}
+        isLightBoard={isLightBoard}
+        onChange={
+          interactive
+            ? (nextEl) => onUpdateData(item.id, { kind: 'element', data: nextEl })
             : undefined
         }
       />

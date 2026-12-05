@@ -20,8 +20,99 @@ const DEFAULT_DIST_DIR = path.resolve(__dirname, '../dist');
 const MAX_SESSIONS = 500;
 const MAX_STUDENTS_PER_SESSION = 200;
 const STICKY_COLORS = new Set(['yellow', 'pink', 'mint', 'sky', 'lavender']);
+const STEM_ELEMENT_IDS = new Set([
+  'coord_xy',
+  'number_line',
+  'triangle_right',
+  'circle_geometry',
+  'beaker_lab',
+  'microscope',
+  'periodic_mini',
+  'flowchart_decision',
+  'stamp_excellent',
+  'stamp_checked',
+]);
 const DEFAULT_PUBLIC_BROWSER_URL =
   'https://th.wikipedia.org/wiki/%E0%B8%AB%E0%B8%99%E0%B9%89%E0%B8%B2%E0%B8%AB%E0%B8%A5%E0%B8%B1%E0%B8%81';
+
+function hashServerStudentPresenter(pin, sid) {
+  const input = `gorclass-presenter:${pin}:${sid}`;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
+  }
+  return `prs-${h1.toString(36)}-${h2.toString(36)}`;
+}
+
+function sanitizeServerCoBoardConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const mode =
+    raw.mode === 'all' || raw.mode === 'selected' || raw.mode === 'view_only'
+      ? raw.mode
+      : 'view_only';
+  const allowedHashes = Array.isArray(raw.allowedHashes)
+    ? Array.from(
+        new Set(
+          raw.allowedHashes
+            .filter((h) => typeof h === 'string' && /^prs-[a-z0-9-]+$/i.test(h.trim()))
+            .map((h) => h.trim().slice(0, 32)),
+        ),
+      ).slice(0, 60)
+    : [];
+  const grantedAt =
+    typeof raw.grantedAt === 'number' && Number.isFinite(raw.grantedAt) && raw.grantedAt > 0
+      ? raw.grantedAt
+      : 0;
+  return { mode, frozen: Boolean(raw.frozen), allowedHashes, grantedAt };
+}
+
+function sanitizeServerConnectors(raw, validIds) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const c of raw.slice(0, 120)) {
+    if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+    const fromId = typeof c.fromId === 'string' ? c.fromId.trim().slice(0, 64) : '';
+    const toId = typeof c.toId === 'string' ? c.toId.trim().slice(0, 64) : '';
+    if (!fromId || !toId || fromId === toId || !validIds.has(fromId) || !validIds.has(toId)) continue;
+    const id = typeof c.id === 'string' && c.id.trim() ? c.id.trim().slice(0, 64) : `conn-${out.length}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const color =
+      typeof c.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(c.color.trim())
+        ? c.color.trim()
+        : '#38bdf8';
+    const style = c.style === 'dashed' ? 'dashed' : 'solid';
+    const arrow = c.arrow === 'both' || c.arrow === 'none' || c.arrow === 'end' ? c.arrow : 'end';
+    const label = typeof c.label === 'string' && c.label.trim() ? c.label.trim().slice(0, 60) : undefined;
+    out.push({ id, fromId, toId, color, style, arrow, ...(label ? { label } : {}) });
+  }
+  return out;
+}
+
+function sanitizeServerFrames(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const f of raw.slice(0, 20)) {
+    if (!f || typeof f !== 'object' || Array.isArray(f)) continue;
+    const id = typeof f.id === 'string' && f.id.trim() ? f.id.trim().slice(0, 64) : `frm-${out.length}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const w = typeof f.w === 'number' && Number.isFinite(f.w) ? Math.max(0.15, Math.min(1, Math.round(f.w * 1000) / 1000)) : 0.45;
+    const h = typeof f.h === 'number' && Number.isFinite(f.h) ? Math.max(0.15, Math.min(1, Math.round(f.h * 1000) / 1000)) : 0.45;
+    const x = typeof f.x === 'number' && Number.isFinite(f.x) ? Math.max(0, Math.min(1 - w, Math.round(f.x * 1000) / 1000)) : 0.05;
+    const y = typeof f.y === 'number' && Number.isFinite(f.y) ? Math.max(0, Math.min(1 - h, Math.round(f.y * 1000) / 1000)) : 0.08;
+    const title = typeof f.title === 'string' && f.title.trim() ? f.title.trim().slice(0, 60) : `เฟรม ${out.length + 1}`;
+    const order = typeof f.order === 'number' && Number.isFinite(f.order) ? Math.round(f.order) : out.length;
+    out.push({ id, title, x, y, w, h, order });
+  }
+  out.sort((a, b) => a.order - b.order);
+  return out.map((f, i) => ({ ...f, order: i }));
+}
 
 function sanitizeServerBrainstormConfig(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
@@ -190,14 +281,49 @@ function sanitizeStage(stage) {
       data: {
         ...board,
         presenter: cleanPresenter,
-        pages: board.pages.map((page) => ({
-          ...page,
-          brainstorm: sanitizeServerBrainstormConfig(page.brainstorm),
-          items: Array.isArray(page.items)
-            ? page.items.map((item) => {
-                if (!item || typeof item !== 'object' || !item.data || typeof item.data !== 'object') {
-                  return item;
-                }
+        coBoard: sanitizeServerCoBoardConfig(board.coBoard),
+        pages: board.pages.map((page) => {
+          const validItemIds = new Set(
+            Array.isArray(page.items) ? page.items.map((it) => it?.id).filter(Boolean) : [],
+          );
+          const cleanFrames = sanitizeServerFrames(page.frames);
+          const cleanActiveFrameId =
+            typeof page.activeFrameId === 'string' &&
+            cleanFrames.some((f) => f.id === page.activeFrameId)
+              ? page.activeFrameId
+              : null;
+          return {
+            ...page,
+            brainstorm: sanitizeServerBrainstormConfig(page.brainstorm),
+            connectors: sanitizeServerConnectors(page.connectors, validItemIds),
+            frames: cleanFrames,
+            activeFrameId: cleanActiveFrameId,
+            items: Array.isArray(page.items)
+              ? page.items.map((item) => {
+                  if (!item || typeof item !== 'object' || !item.data || typeof item.data !== 'object') {
+                    return item;
+                  }
+                  if (item.data.kind === 'element' && item.data.data && typeof item.data.data === 'object') {
+                    const el = item.data.data;
+                    const elementId =
+                      typeof el.elementId === 'string' && STEM_ELEMENT_IDS.has(el.elementId)
+                        ? el.elementId
+                        : 'coord_xy';
+                    const label =
+                      typeof el.label === 'string' && el.label.trim() ? el.label.trim().slice(0, 60) : undefined;
+                    const accentColor =
+                      typeof el.accentColor === 'string' &&
+                      /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(el.accentColor.trim())
+                        ? el.accentColor.trim()
+                        : '#22d3ee';
+                    return {
+                      ...item,
+                      data: {
+                        kind: 'element',
+                        data: { elementId, ...(label ? { label } : {}), accentColor },
+                      },
+                    };
+                  }
                 if (item.data.kind === 'note' && item.data.data && !item.data.data.isRevealed) {
                   const { answerPreview: _omit, ...restNote } = item.data.data;
                   return {
@@ -320,7 +446,8 @@ function sanitizeStage(stage) {
                 return item;
               })
             : [],
-        })),
+          };
+        }),
       },
     };
   }
@@ -1018,6 +1145,21 @@ export function createLanServer(options = {}) {
         if (!sid || !entry.attendanceMap.has(sid) || !constantTimeEqual(msg.studentToken, expectedToken)) {
           replyErr('UNAUTHORIZED_STUDENT', 'กรุณาเช็กชื่อเข้าห้องเรียนก่อนส่งคำตอบ');
           return;
+        }
+        if (actId === 'coboard_stroke') {
+          const payload = entry.sessionDoc.stage?.payload;
+          const co = payload?.kind === 'canvas' ? payload.data?.coBoard : null;
+          if (!co || co.frozen || co.mode === 'view_only') {
+            replyErr('CLOSED', 'ครูปิดสิทธิ์เขียนร่วมหรือแช่แข็งกระดานอยู่');
+            return;
+          }
+          if (co.mode === 'selected') {
+            const stuHash = hashServerStudentPresenter(pin, sid);
+            if (!Array.isArray(co.allowedHashes) || !co.allowedHashes.includes(stuHash)) {
+              replyErr('CLOSED', 'ครูยังไม่ได้อนุญาตสิทธิ์ร่วมเขียนสำหรับคุณ');
+              return;
+            }
+          }
         }
         const answer = typeof msg.answer === 'string' ? msg.answer.slice(0, 500) : '';
         const key = `${actId}:${sid}`;

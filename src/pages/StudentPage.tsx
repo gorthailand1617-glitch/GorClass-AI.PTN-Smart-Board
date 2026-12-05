@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { StudentCoBoardPad } from '../components/StudentCoBoardPad';
 import { StudentPresenterDeck } from '../components/StudentPresenterDeck';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { extractActiveStudentActivities, hashStudentPresenter, STICKY_NOTE_COLORS } from '../lib/canvasHelpers';
@@ -533,6 +534,43 @@ export function StudentPage() {
               }}
             />
           )}
+
+        {/* Phase 4 Co-Board Student Multi-Write Pad */}
+        {session?.stage.payload.kind === 'canvas' &&
+          session.stage.payload.data.coBoard &&
+          (() => {
+            const co = session.stage.payload.data.coBoard!;
+            const myHash = hashStudentPresenter(joined.pin, joined.sid);
+            const isFullPresenter =
+              session.stage.payload.data.presenter?.presenterHash === myHash;
+            if (isFullPresenter || co.mode === 'view_only') return null;
+            const isAllowed =
+              co.mode === 'all' || (co.mode === 'selected' && co.allowedHashes.includes(myHash));
+            if (!isAllowed) return null;
+            return (
+              <StudentCoBoardPad
+                pin={joined.pin}
+                board={session.stage.payload.data}
+                nowMs={nowMs}
+                frozen={Boolean(co.frozen || isLocked)}
+                onSendCoStroke={async (encoded) => {
+                  try {
+                    await sync.submitActivityResponse(
+                      joined.pin,
+                      'coboard_stroke',
+                      joined.sid,
+                      encoded,
+                      0,
+                    );
+                  } catch (err) {
+                    setActivityFeedback(
+                      err instanceof Error ? err.message : 'ไม่สามารถส่งลายเส้นร่วมเขียนได้',
+                    );
+                  }
+                }}
+              />
+            );
+          })()}
 
         {/* Quick Hand Raise + Shared Resource Link */}
         <div className="flex flex-wrap items-center gap-2.5">

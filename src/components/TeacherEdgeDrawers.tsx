@@ -53,6 +53,9 @@ interface TeacherEdgeDrawersProps {
   onAnswerKeyChange: (val: string) => void;
   onSaveRoster: (nextRoster: PickedStudentRef[]) => void;
   onPushResource: (res: SharedResourcePush | null) => void;
+  participationBonus?: Record<string, number>;
+  onSyncParticipationScores?: () => void;
+  onPrintReportPdf?: () => void;
 }
 
 export function TeacherEdgeDrawers({
@@ -80,6 +83,9 @@ export function TeacherEdgeDrawers({
   onAnswerKeyChange,
   onSaveRoster,
   onPushResource,
+  participationBonus,
+  onSyncParticipationScores,
+  onPrintReportPdf,
 }: TeacherEdgeDrawersProps) {
   const [attQuery, setAttQuery] = useState('');
   const [showRosterEdit, setShowRosterEdit] = useState(false);
@@ -305,16 +311,33 @@ export function TeacherEdgeDrawers({
                     </h3>
                     <p className="text-xs text-slate-400">ส่งออก CSV พร้อมคะแนนสำหรับ ปถ.05</p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={attendance.length === 0}
-                    onClick={() =>
-                      downloadAttendanceCsv(attendance, { pin, title: sessionTitle, scores })
-                    }
-                    className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
-                  >
-                    <Download className="h-3.5 w-3.5" /> CSV ปถ.05
-                  </button>
+                  <div className="flex flex-wrap gap-1.5">
+                    {onPrintReportPdf && (
+                      <button
+                        type="button"
+                        onClick={onPrintReportPdf}
+                        className="inline-flex items-center gap-1 rounded-xl border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-2 text-xs font-bold text-indigo-100 hover:bg-indigo-500/30"
+                        title="สร้างรายงานสรุป Brainstorm + คะแนนเป็น PDF"
+                      >
+                        <FileText className="h-3.5 w-3.5" /> สรุป PDF
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={attendance.length === 0}
+                      onClick={() =>
+                        downloadAttendanceCsv(attendance, {
+                          pin,
+                          title: sessionTitle,
+                          scores,
+                          participationBonus,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      <Download className="h-3.5 w-3.5" /> CSV ปถ.05
+                    </button>
+                  </div>
                 </div>
 
                 <input
@@ -424,7 +447,18 @@ export function TeacherEdgeDrawers({
                       บันทึกในพื้นที่ส่วนตัวครูและส่งออกคู่กับ CSV ปถ.05
                     </p>
                   </div>
-                  <div className="flex gap-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {onSyncParticipationScores && (
+                      <button
+                        type="button"
+                        disabled={attendance.length === 0}
+                        onClick={onSyncParticipationScores}
+                        className="rounded-xl border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1.5 text-xs font-bold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-40"
+                        title="คำนวณและอัปเดตคะแนนมีส่วนร่วมจากกิจกรรมทั้งหมดลง ปถ.05"
+                      >
+                        + มีส่วนร่วม ปถ.05
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={attendance.length === 0}
