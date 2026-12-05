@@ -2364,36 +2364,40 @@ export function ControllerPage() {
       />
 
       {/* TOP COMMAND BAR */}
-      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800/90 bg-slate-950/95 px-3 py-2 backdrop-blur-xl">
-        <div className="flex items-center gap-2.5">
+      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-slate-800/90 bg-slate-950/95 px-2 py-1 backdrop-blur-xl">
+        <div className="flex items-center gap-1.5">
           <Link
             to="/"
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 text-slate-950 shadow"
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 text-slate-950 shadow"
             title="กลับหน้าหลัก"
           >
             <Sparkles className="h-4 w-4" />
           </Link>
-          <div className="hidden sm:block">
-            <div className="flex items-center gap-2">
-              <span className="font-display text-sm font-bold text-white">GorClass Canvas</span>
-              <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
-            </div>
-            <div className="flex items-center gap-2.5 text-[11px] text-slate-400">
-              <span className="inline-flex items-center gap-1">
-                <span
-                  className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-emerald-400' : 'bg-slate-600'}`}
-                />
-                {stageConnected ? 'ทีวีพร้อม' : 'รอจอ Stage'}
-              </span>
-              <span className="inline-flex items-center gap-1 text-cyan-300">
-                <Users className="h-3 w-3" /> {attendance.length} คน
-              </span>
-            </div>
+          <div className="hidden items-center gap-2 sm:flex">
+            <span className="hidden font-display text-sm font-bold text-white 2xl:inline">
+              GorClass Canvas
+            </span>
+            <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
+            <span
+              className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+              title={stageConnected ? 'จอใหญ่ Stage เชื่อมต่อแล้ว' : 'รอจอ Stage'}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-emerald-400' : 'bg-slate-600'}`}
+              />
+              <span className="hidden xl:inline">{stageConnected ? 'ทีวีพร้อม' : 'รอจอ Stage'}</span>
+            </span>
+            <span
+              className="inline-flex items-center gap-1 text-[11px] text-cyan-300"
+              title="นักเรียนที่เช็กชื่อแล้ว"
+            >
+              <Users className="h-3 w-3" /> {attendance.length}
+            </span>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1">
+          <div className="flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5">
             <span className="text-[10px] font-bold text-cyan-300">PIN</span>
-            <span className="font-mono text-lg font-extrabold tracking-widest text-white">
+            <span className="font-mono text-base font-extrabold tracking-widest text-white">
               {pin}
             </span>
           </div>
@@ -2401,10 +2405,11 @@ export function ControllerPage() {
           <button
             type="button"
             onClick={() => setShowPrintModal(true)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            title="QR เข้าห้องเรียน"
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
           >
             <QrCode className="h-3.5 w-3.5 text-indigo-300" />
-            <span className="hidden md:inline">QR</span>
+            <span className="hidden 2xl:inline">QR</span>
           </button>
 
           <button
@@ -2418,10 +2423,11 @@ export function ControllerPage() {
                 setCopiedMsg(joinUrl);
               }
             }}
-            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-800 md:inline-flex"
+            title="คัดลอกลิงก์เข้าห้องสำหรับนักเรียน"
+            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 md:inline-flex"
           >
             <Copy className="h-3.5 w-3.5 text-cyan-400" />
-            {copiedMsg ?? 'ลิงก์เด็ก'}
+            {copiedMsg ? <span className="max-w-[9rem] truncate">{copiedMsg}</span> : <span className="hidden 2xl:inline">ลิงก์เด็ก</span>}
           </button>
 
           <a
@@ -2429,16 +2435,16 @@ export function ControllerPage() {
             target="_blank"
             rel="noreferrer"
             title={`เปิดจอใหญ่ Stage (${stageModeLabel})`}
-            className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+            className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
           >
             <Monitor className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Stage</span>
+            <span className="hidden xl:inline">Stage</span>
             <ExternalLink className="h-3 w-3" />
           </a>
         </div>
 
         {/* Multi-Page Switcher */}
-        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-2 py-1">
+        <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-1.5 py-0.5">
           <button
             type="button"
             disabled={board.activePageIndex <= 0}
@@ -2523,7 +2529,7 @@ export function ControllerPage() {
         </div>
 
         {/* Record / Save / Tactical / Settings */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           {/* Recording Indicator or Save Menu */}
           {recorder.isRecording ? (
             <div className="flex items-center gap-1 rounded-xl border border-rose-500/50 bg-rose-500/20 px-2.5 py-1 text-xs font-bold text-rose-100">
@@ -2552,10 +2558,11 @@ export function ControllerPage() {
               <button
                 type="button"
                 onClick={() => setShowSaveMenu((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+                title="บันทึกการสอน / ส่งออก"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
               >
                 <Save className="h-3.5 w-3.5" />
-                บันทึกการสอน
+                <span className="hidden xl:inline">บันทึกการสอน</span>
               </button>
 
               {showSaveMenu && (
@@ -2635,7 +2642,7 @@ export function ControllerPage() {
               setShowCoBoardMenu((v) => !v);
             }}
             title="ตั้งค่าสิทธิ์ร่วมเขียนบนกระดาน (Co-Board) และปุ่มแช่แข็ง"
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition ${
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
               board.coBoard?.frozen
                 ? 'bg-rose-600 text-white'
                 : board.coBoard && board.coBoard.mode !== 'view_only'
@@ -2648,7 +2655,7 @@ export function ControllerPage() {
             ) : (
               <Users className="h-3.5 w-3.5 text-cyan-300" />
             )}
-            <span className="hidden lg:inline">
+            <span className="hidden 2xl:inline">
               {board.coBoard?.frozen
                 ? 'แช่แข็ง'
                 : board.coBoard?.mode === 'all'
@@ -2663,38 +2670,40 @@ export function ControllerPage() {
             type="button"
             onClick={handlePrintReportPdf}
             title="พิมพ์/บันทึกสรุปผล Brainstorm + ปถ.05 เป็น PDF"
-            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-indigo-200 hover:bg-slate-800 sm:inline-flex"
+            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-indigo-200 hover:bg-slate-800 sm:inline-flex"
           >
             <FileText className="h-3.5 w-3.5 text-indigo-300" />
-            <span className="hidden xl:inline">สรุป PDF</span>
+            <span className="hidden 2xl:inline">สรุป PDF</span>
           </button>
 
           <button
             type="button"
+            title={isBlackout ? 'เปิดจอใหญ่กลับมา' : 'พักจอ (วางปากกา มองครู)'}
             onClick={() => {
               if (!session) return;
               void sync.setBlackout(pin, !isBlackout, 'วางปากกา มองครู');
             }}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold ${
               isBlackout ? 'bg-rose-600 text-white' : 'border border-slate-700 bg-slate-900 text-slate-200'
             }`}
           >
             {isBlackout ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
-            พักจอ
+            <span className="hidden xl:inline">พักจอ</span>
           </button>
 
           <button
             type="button"
+            title={isLocked ? 'ปลดล็อกคำตอบนักเรียน' : 'ล็อกคำตอบนักเรียน'}
             onClick={() => {
               if (!session) return;
               void sync.setLocked(pin, !isLocked);
             }}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold ${
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold ${
               isLocked ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 bg-slate-900 text-slate-200'
             }`}
           >
             {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            ล็อก
+            <span className="hidden xl:inline">ล็อก</span>
           </button>
 
           <button
@@ -2814,7 +2823,7 @@ export function ControllerPage() {
         </aside>
 
         {/* CENTER FREEFORM BOARD + BOTTOM DRAWING BAR */}
-        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-slate-950 p-2 sm:p-3">
+        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-slate-950 p-1.5 sm:p-2">
           {(statusBanner || recorder.error) && (
             <div className="mb-1 rounded-full border border-cyan-400/30 bg-cyan-500/15 px-4 py-1 text-xs font-semibold text-cyan-200">
               {recorder.error ?? statusBanner}
@@ -2845,52 +2854,54 @@ export function ControllerPage() {
             </div>
           )}
 
-          {/* Phase 2 Brainstorm Bar (shows on Brainstorm templates or whenever page has stickies / modes active) */}
-          {(() => {
-            const stickies = activePage.items.filter((it) => it.data.kind === 'sticky');
-            const bsCfg = activePage.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG;
-            const isBrainstormTemplate =
-              activePage.background === 'swot' ||
-              activePage.background === 'fishbone' ||
-              activePage.background === 'empathy' ||
-              activePage.background === 'exit_ticket';
-            if (
-              !isBrainstormTemplate &&
-              stickies.length === 0 &&
-              !bsCfg.allowStudentStickies &&
-              !bsCfg.votingOpen
-            ) {
-              return null;
-            }
-            return (
-              <BrainstormControlBar
-                stickyCount={stickies.length}
-                unlockedStickyCount={stickies.filter((it) => !it.locked).length}
-                config={bsCfg}
-                onAddSticky={handleAddSticky}
-                onUpdateConfig={handleUpdateBrainstorm}
-                onResetVotes={handleResetBrainstormVotes}
-                onClusterByColor={handleClusterStickiesByColor}
-                onSortByVotes={handleSortStickiesByVotes}
-              />
-            );
-          })()}
+          {/* Compact single context row: Brainstorm controls + Presentation Frame navigator */}
+          <div className="mb-1 flex w-full flex-wrap items-center justify-center gap-1.5 [&>*]:!mb-0">
+            {(() => {
+              const stickies = activePage.items.filter((it) => it.data.kind === 'sticky');
+              const bsCfg = activePage.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG;
+              const isBrainstormTemplate =
+                activePage.background === 'swot' ||
+                activePage.background === 'fishbone' ||
+                activePage.background === 'empathy' ||
+                activePage.background === 'exit_ticket';
+              if (
+                !isBrainstormTemplate &&
+                stickies.length === 0 &&
+                !bsCfg.allowStudentStickies &&
+                !bsCfg.votingOpen
+              ) {
+                return null;
+              }
+              return (
+                <BrainstormControlBar
+                  stickyCount={stickies.length}
+                  unlockedStickyCount={stickies.filter((it) => !it.locked).length}
+                  config={bsCfg}
+                  onAddSticky={handleAddSticky}
+                  onUpdateConfig={handleUpdateBrainstorm}
+                  onResetVotes={handleResetBrainstormVotes}
+                  onClusterByColor={handleClusterStickiesByColor}
+                  onSortByVotes={handleSortStickiesByVotes}
+                />
+              );
+            })()}
 
-          {/* Phase 5 Presentation Frame Navigator */}
-          <FrameNavigatorBar
-            frames={activePage.frames ?? []}
-            activeFrameId={activePage.activeFrameId ?? null}
-            previewZoom={previewFrameZoom}
-            onSelectFrame={(id) =>
-              updateActivePage((p) => ({ ...p, activeFrameId: id }))
-            }
-            onAddFrame={handleAddPresentationFrame}
-            onTogglePreviewZoom={() => setPreviewFrameZoom((v) => !v)}
-          />
+            {/* Phase 5 Presentation Frame Navigator */}
+            <FrameNavigatorBar
+              frames={activePage.frames ?? []}
+              activeFrameId={activePage.activeFrameId ?? null}
+              previewZoom={previewFrameZoom}
+              onSelectFrame={(id) =>
+                updateActivePage((p) => ({ ...p, activeFrameId: id }))
+              }
+              onAddFrame={handleAddPresentationFrame}
+              onTogglePreviewZoom={() => setPreviewFrameZoom((v) => !v)}
+            />
+          </div>
 
           {/* 16:9 Canvas Container */}
           <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
-            <div className="w-full max-w-[min(100%,calc((100vh-9rem)*16/9),64rem)]">
+            <div className="w-full max-w-[min(100%,calc((100vh-8.25rem)*16/9),120rem)]">
               <SmartBoardCanvas
                 page={activePage}
                 laser={board.laser}
