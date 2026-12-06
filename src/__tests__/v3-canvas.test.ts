@@ -2043,7 +2043,8 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
       const json = serializeBoardProject({
         title: 'Thinking Test',
         board,
-        notes: { title: '', question: '', answerKey: '' },
+        notes: '',
+        answerKey: '',
         roster: [],
       });
       const parsed = parseBoardProject(json);

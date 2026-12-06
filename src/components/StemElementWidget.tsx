@@ -233,7 +233,6 @@ export function StemElementWidget({
           </svg>
         );
       case 'stamp_checked':
-      default:
         return (
           <svg viewBox="0 0 200 130" className="h-full w-full">
             <rect
