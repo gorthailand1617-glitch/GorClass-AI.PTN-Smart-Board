@@ -449,11 +449,28 @@ export function sanitizeStemElementData(raw: unknown): StemElementData {
       ? src.noLabel.trim().slice(0, 24)
       : undefined;
   const accentColor = cleanHex(src.accentColor, meta?.defaultAccent ?? '#22d3ee');
+  let slots: Record<string, string> | undefined;
+  if (src.slots && typeof src.slots === 'object' && !Array.isArray(src.slots)) {
+    const cleaned: Record<string, string> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(src.slots)) {
+      if (count >= 16) break;
+      if (typeof k === 'string' && k.trim() && typeof v === 'string') {
+        const cleanVal = v.slice(0, 120);
+        if (cleanVal.length > 0) {
+          cleaned[k.trim().slice(0, 24)] = cleanVal;
+          count += 1;
+        }
+      }
+    }
+    if (count > 0) slots = cleaned;
+  }
   return {
     elementId,
     ...(label ? { label } : {}),
     ...(yesLabel ? { yesLabel } : {}),
     ...(noLabel ? { noLabel } : {}),
+    ...(slots ? { slots } : {}),
     accentColor,
   };
 }

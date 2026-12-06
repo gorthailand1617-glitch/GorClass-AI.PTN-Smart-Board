@@ -2071,6 +2071,17 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(decision.yesLabel).toBe('ผ่าน');
     expect(decision.noLabel).toBe('ไม่ผ่าน');
 
+    const brace = sanitizeStemElementData({
+      elementId: 'thinking_brace_map',
+      slots: { whole: 'พืชดอก', p1: 'ราก', p2: 'ลำต้น', p3: 'ใบและดอก' },
+    });
+    expect(brace.slots).toEqual({
+      whole: 'พืชดอก',
+      p1: 'ราก',
+      p2: 'ลำต้น',
+      p3: 'ใบและดอก',
+    });
+
     for (const entry of STEM_ELEMENT_CATALOG) {
       const sanitized = sanitizeStemElementData({
         elementId: entry.id,

@@ -25,6 +25,82 @@ export function StemElementWidget({
     data.elementId === 'flowchart_start_end' ||
     data.elementId === 'flowchart_io' ||
     data.elementId === 'flowchart_loop';
+  const isOrganizerWidget =
+    data.elementId === 'thinking_circle_map' ||
+    data.elementId === 'thinking_bubble_map' ||
+    data.elementId === 'thinking_double_bubble' ||
+    data.elementId === 'thinking_tree_map' ||
+    data.elementId === 'thinking_brace_map' ||
+    data.elementId === 'thinking_flow_map' ||
+    data.elementId === 'thinking_multi_flow' ||
+    data.elementId === 'thinking_bridge_map' ||
+    data.elementId === 'thinking_six_hats' ||
+    data.elementId === 'thinking_pmi' ||
+    data.elementId === 'frayer_vocab';
+
+  const updateSlot = (key: string, value: string) => {
+    if (!onChange) return;
+    onChange({
+      ...data,
+      slots: {
+        ...(data.slots ?? {}),
+        [key]: value,
+      },
+    });
+  };
+
+  const renderSlotBox = (
+    key: string,
+    placeholder: string,
+    boxStyle: React.CSSProperties,
+    multiline = false,
+    textCls = 'text-[11px]',
+  ) => {
+    const val = data.slots?.[key] ?? '';
+    return (
+      <div
+        key={key}
+        style={boxStyle}
+        className="absolute flex items-center justify-center px-1"
+      >
+        {interactive && onChange ? (
+          multiline ? (
+            <textarea
+              value={val}
+              placeholder={placeholder}
+              data-no-pan="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) => updateSlot(key, e.target.value)}
+              rows={2}
+              className={`h-full w-full resize-none rounded bg-transparent text-center font-bold leading-tight outline-none focus:ring-1 focus:ring-cyan-400 ${textCls} ${
+                isLightBoard ? 'text-slate-900 placeholder-slate-500' : 'text-white placeholder-slate-400'
+              }`}
+            />
+          ) : (
+            <input
+              type="text"
+              value={val}
+              placeholder={placeholder}
+              data-no-pan="true"
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) => updateSlot(key, e.target.value)}
+              className={`w-full rounded bg-transparent text-center font-bold outline-none focus:ring-1 focus:ring-cyan-400 ${textCls} ${
+                isLightBoard ? 'text-slate-900 placeholder-slate-500' : 'text-white placeholder-slate-400'
+              }`}
+            />
+          )
+        ) : (
+          <span
+            className={`line-clamp-3 text-center font-bold leading-tight ${textCls} ${
+              isLightBoard ? 'text-slate-900' : 'text-white'
+            }`}
+          >
+            {val || placeholder}
+          </span>
+        )}
+      </div>
+    );
+  };
 
   const renderGraphic = () => {
     switch (data.elementId) {
@@ -584,181 +660,277 @@ export function StemElementWidget({
       }
       case 'thinking_circle_map':
         return (
-          <svg viewBox="0 0 220 200" className="h-full w-full">
-            <rect x="10" y="10" width="200" height="180" rx="8" fill="none" stroke={mutedStroke} strokeWidth="2" />
-            <circle cx="110" cy="100" r="74" fill="none" stroke={accent} strokeWidth="2.8" />
-            <circle cx="110" cy="100" r="28" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.8" />
-            <text x="110" y="105" textAnchor="middle" fill={strokeCol} fontSize="12" fontWeight="bold">
-              หัวข้อ
-            </text>
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 220 200" preserveAspectRatio="none" className="h-full w-full">
+              <rect x="10" y="10" width="200" height="180" rx="8" fill="none" stroke={mutedStroke} strokeWidth="2" />
+              <circle cx="110" cy="100" r="74" fill="none" stroke={accent} strokeWidth="2.8" />
+              <circle cx="110" cy="100" r="28" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.8" />
+            </svg>
+            {renderSlotBox('center', 'หัวข้อ', { left: '37%', top: '38%', width: '26%', height: '24%' }, true, 'text-[11px]')}
+            {renderSlotBox('outer_top', 'บริบท/คำนิยาม...', { left: '22%', top: '14%', width: '56%', height: '18%' }, false, 'text-[10px]')}
+            {renderSlotBox('outer_bottom', 'แหล่งอ้างอิง...', { left: '22%', top: '68%', width: '56%', height: '18%' }, false, 'text-[10px]')}
+          </div>
         );
       case 'thinking_bubble_map':
         return (
-          <svg viewBox="0 0 220 200" className="h-full w-full">
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 220 200" preserveAspectRatio="none" className="h-full w-full">
+              {[0, 1, 2, 3, 4, 5].map((i) => {
+                const a = (i * Math.PI) / 3;
+                const bx = 110 + Math.cos(a) * 66;
+                const by = 100 + Math.sin(a) * 60;
+                return (
+                  <g key={i}>
+                    <line x1="110" y1="100" x2={bx} y2={by} stroke={strokeCol} strokeWidth="2" />
+                    <circle cx={bx} cy={by} r="20" fill={isLightBoard ? '#f8fafc' : '#0f172a'} stroke={accent} strokeWidth="2.2" />
+                  </g>
+                );
+              })}
+              <circle cx="110" cy="100" r="28" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.8" />
+            </svg>
+            {renderSlotBox('center', 'สิ่งที่บรรยาย', { left: '37%', top: '38%', width: '26%', height: '24%' }, true, 'text-[11px]')}
             {[0, 1, 2, 3, 4, 5].map((i) => {
               const a = (i * Math.PI) / 3;
-              const bx = 110 + Math.cos(a) * 66;
-              const by = 100 + Math.sin(a) * 60;
-              return (
-                <g key={i}>
-                  <line x1="110" y1="100" x2={bx} y2={by} stroke={strokeCol} strokeWidth="2" />
-                  <circle cx={bx} cy={by} r="20" fill={isLightBoard ? '#f8fafc' : '#0f172a'} stroke={accent} strokeWidth="2.2" />
-                </g>
+              const leftPct = ((110 + Math.cos(a) * 66 - 18) / 220) * 100;
+              const topPct = ((100 + Math.sin(a) * 60 - 16) / 200) * 100;
+              return renderSlotBox(
+                `b${i}`,
+                `ลักษณะ ${i + 1}`,
+                { left: `${leftPct}%`, top: `${topPct}%`, width: '16.5%', height: '16%' },
+                false,
+                'text-[9px]',
               );
             })}
-            <circle cx="110" cy="100" r="28" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.8" />
-            <text x="110" y="105" textAnchor="middle" fill={strokeCol} fontSize="12" fontWeight="bold">
-              ลักษณะ
-            </text>
-          </svg>
+          </div>
         );
       case 'thinking_double_bubble':
         return (
-          <svg viewBox="0 0 260 180" className="h-full w-full">
-            {[45, 90, 135].map((y) => (
-              <g key={y}>
-                <line x1="72" y1="90" x2="130" y2={y} stroke={accent} strokeWidth="1.8" />
-                <line x1="188" y1="90" x2="130" y2={y} stroke={accent} strokeWidth="1.8" />
-                <circle cx="130" cy={y} r="14" fill={isLightBoard ? '#f8fafc' : '#0f172a'} stroke={accent} strokeWidth="2" />
-              </g>
-            ))}
-            <circle cx="72" cy="90" r="24" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.6" />
-            <circle cx="188" cy="90" r="24" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.6" />
-            <text x="72" y="95" textAnchor="middle" fill={strokeCol} fontSize="13" fontWeight="bold">
-              A
-            </text>
-            <text x="188" y="95" textAnchor="middle" fill={strokeCol} fontSize="13" fontWeight="bold">
-              B
-            </text>
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 260 180" preserveAspectRatio="none" className="h-full w-full">
+              {[45, 90, 135].map((y) => (
+                <g key={y}>
+                  <line x1="72" y1="90" x2="130" y2={y} stroke={accent} strokeWidth="1.8" />
+                  <line x1="188" y1="90" x2="130" y2={y} stroke={accent} strokeWidth="1.8" />
+                  <circle cx="130" cy={y} r="15" fill={isLightBoard ? '#f8fafc' : '#0f172a'} stroke={accent} strokeWidth="2" />
+                </g>
+              ))}
+              <circle cx="72" cy="90" r="25" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.6" />
+              <circle cx="188" cy="90" r="25" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.6" />
+            </svg>
+            {renderSlotBox('left', 'หัวข้อ A', { left: '18%', top: '37%', width: '19%', height: '26%' }, true, 'text-[11px]')}
+            {renderSlotBox('right', 'หัวข้อ B', { left: '63%', top: '37%', width: '19%', height: '26%' }, true, 'text-[11px]')}
+            {[45, 90, 135].map((y, idx) =>
+              renderSlotBox(
+                `s${idx}`,
+                'เหมือน',
+                { left: '43.5%', top: `${((y - 13) / 180) * 100}%`, width: '13%', height: '15%' },
+                false,
+                'text-[9px]',
+              ),
+            )}
+          </div>
         );
       case 'thinking_tree_map':
         return (
-          <svg viewBox="0 0 240 180" className="h-full w-full">
-            <rect x="70" y="14" width="100" height="30" rx="6" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.4" />
-            <line x1="120" y1="44" x2="120" y2="68" stroke={accent} strokeWidth="2.2" />
-            <line x1="44" y1="68" x2="196" y2="68" stroke={accent} strokeWidth="2.2" />
-            {[44, 120, 196].map((cx) => (
-              <g key={cx}>
-                <line x1={cx} y1="68" x2={cx} y2="84" stroke={accent} strokeWidth="2.2" />
-                <rect x={cx - 30} y="84" width="60" height="78" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
-                <line x1={cx - 30} y1="106" x2={cx + 30} y2="106" stroke={strokeCol} strokeWidth="1.5" />
-              </g>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 240 180" preserveAspectRatio="none" className="h-full w-full">
+              <rect x="65" y="14" width="110" height="30" rx="6" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.4" />
+              <line x1="120" y1="44" x2="120" y2="68" stroke={accent} strokeWidth="2.2" />
+              <line x1="44" y1="68" x2="196" y2="68" stroke={accent} strokeWidth="2.2" />
+              {[44, 120, 196].map((cx) => (
+                <g key={cx}>
+                  <line x1={cx} y1="68" x2={cx} y2="84" stroke={accent} strokeWidth="2.2" />
+                  <rect x={cx - 32} y="84" width="64" height="80" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
+                  <line x1={cx - 32} y1="108" x2={cx + 32} y2="108" stroke={strokeCol} strokeWidth="1.5" />
+                </g>
+              ))}
+            </svg>
+            {renderSlotBox('title', 'หัวข้อหลัก', { left: '27%', top: '8%', width: '46%', height: '16%' }, false, 'text-[11px]')}
+            {[44, 120, 196].map((cx, idx) => (
+              <div key={cx}>
+                {renderSlotBox(
+                  `c${idx + 1}`,
+                  `หมวด ${idx + 1}`,
+                  { left: `${((cx - 30) / 240) * 100}%`, top: '47%', width: '25%', height: '13%' },
+                  false,
+                  'text-[10px]',
+                )}
+                {renderSlotBox(
+                  `b${idx + 1}`,
+                  'รายการ...',
+                  { left: `${((cx - 30) / 240) * 100}%`, top: '61%', width: '25%', height: '30%' },
+                  true,
+                  'text-[10px]',
+                )}
+              </div>
             ))}
-          </svg>
+          </div>
         );
       case 'thinking_brace_map':
         return (
-          <svg viewBox="0 0 240 180" className="h-full w-full">
-            <rect x="12" y="70" width="62" height="40" rx="6" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.2" />
-            <text x="43" y="94" textAnchor="middle" fill={strokeCol} fontSize="11" fontWeight="bold">
-              ทั้งหมด
-            </text>
-            <path d="M 96 32 Q 82 32 84 90 Q 82 148 96 148" fill="none" stroke={accent} strokeWidth="2.6" />
-            {[38, 90, 142].map((y, idx) => (
-              <rect key={y} x="106" y={y - 16} width="118" height="32" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8">
-                <title>{`ส่วนที่ ${idx + 1}`}</title>
-              </rect>
-            ))}
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 240 180" preserveAspectRatio="none" className="h-full w-full">
+              <rect x="12" y="68" width="62" height="44" rx="6" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.2" />
+              <path d="M 96 32 Q 82 32 84 90 Q 82 148 96 148" fill="none" stroke={accent} strokeWidth="2.6" />
+              {[38, 90, 142].map((y) => (
+                <rect key={y} x="106" y={y - 18} width="120" height="36" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
+              ))}
+            </svg>
+            {renderSlotBox('whole', 'ทั้งหมด', { left: '5%', top: '38%', width: '25.8%', height: '24%' }, true, 'text-[11px]')}
+            {[
+              { key: 'p1', top: '11%', ph: 'ส่วนประกอบ 1' },
+              { key: 'p2', top: '40%', ph: 'ส่วนประกอบ 2' },
+              { key: 'p3', top: '69%', ph: 'ส่วนประกอบ 3' },
+            ].map((slot) =>
+              renderSlotBox(slot.key, slot.ph, { left: '44.5%', top: slot.top, width: '49.5%', height: '20%' }, false, 'text-[11px]'),
+            )}
+          </div>
         );
       case 'thinking_flow_map':
         return (
-          <svg viewBox="0 0 260 130" className="h-full w-full">
-            {[12, 94, 176].map((x, i) => (
-              <g key={x}>
-                <rect x={x} y="30" width="68" height="58" rx="8" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="2.4" />
-                <text x={x + 34} y="64" textAnchor="middle" fill={strokeCol} fontSize="13" fontWeight="bold">
-                  {i + 1}
-                </text>
-                {i < 2 && <line x1={x + 68} y1="59" x2={x + 82} y2="59" stroke={strokeCol} strokeWidth="2.4" />}
-              </g>
-            ))}
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 260 130" preserveAspectRatio="none" className="h-full w-full">
+              {[12, 94, 176].map((x, i) => (
+                <g key={x}>
+                  <rect x={x} y="22" width="68" height="86" rx="8" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="2.4" />
+                  {i < 2 && <line x1={x + 68} y1="65" x2={x + 82} y2="65" stroke={strokeCol} strokeWidth="2.4" />}
+                </g>
+              ))}
+            </svg>
+            {[12, 94, 176].map((x, i) =>
+              renderSlotBox(
+                `s${i + 1}`,
+                `ขั้นที่ ${i + 1}`,
+                { left: `${(x / 260) * 100}%`, top: '18%', width: '26%', height: '64%' },
+                true,
+                'text-[11px]',
+              ),
+            )}
+          </div>
         );
       case 'thinking_multi_flow':
         return (
-          <svg viewBox="0 0 260 180" className="h-full w-full">
-            <rect x="92" y="54" width="76" height="72" rx="10" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.6" />
-            <text x="130" y="94" textAnchor="middle" fill={strokeCol} fontSize="12" fontWeight="bold">
-              เหตุการณ์
-            </text>
-            {[36, 90, 144].map((y) => (
-              <g key={y}>
-                <rect x="10" y={y - 15} width="58" height="30" rx="6" fill="none" stroke="#38bdf8" strokeWidth="1.8" />
-                <line x1="68" y1={y} x2="92" y2="90" stroke="#38bdf8" strokeWidth="1.8" />
-                <rect x="192" y={y - 15} width="58" height="30" rx="6" fill="none" stroke="#fb923c" strokeWidth="1.8" />
-                <line x1="168" y1="90" x2="192" y2={y} stroke="#fb923c" strokeWidth="1.8" />
-              </g>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 260 180" preserveAspectRatio="none" className="h-full w-full">
+              <rect x="92" y="52" width="76" height="76" rx="10" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.6" />
+              {[36, 90, 144].map((y) => (
+                <g key={y}>
+                  <rect x="8" y={y - 18} width="62" height="36" rx="6" fill="none" stroke="#38bdf8" strokeWidth="1.8" />
+                  <line x1="70" y1={y} x2="92" y2="90" stroke="#38bdf8" strokeWidth="1.8" />
+                  <rect x="190" y={y - 18} width="62" height="36" rx="6" fill="none" stroke="#fb923c" strokeWidth="1.8" />
+                  <line x1="168" y1="90" x2="190" y2={y} stroke="#fb923c" strokeWidth="1.8" />
+                </g>
+              ))}
+            </svg>
+            {renderSlotBox('event', 'เหตุการณ์', { left: '35.5%', top: '30%', width: '29%', height: '40%' }, true, 'text-[11px]')}
+            {[36, 90, 144].map((y, idx) => (
+              <div key={y}>
+                {renderSlotBox(
+                  `c${idx + 1}`,
+                  `เหตุ ${idx + 1}`,
+                  { left: '3%', top: `${((y - 17) / 180) * 100}%`, width: '24%', height: '19%' },
+                  false,
+                  'text-[10px]',
+                )}
+                {renderSlotBox(
+                  `e${idx + 1}`,
+                  `ผล ${idx + 1}`,
+                  { left: '73%', top: `${((y - 17) / 180) * 100}%`, width: '24%', height: '19%' },
+                  false,
+                  'text-[10px]',
+                )}
+              </div>
             ))}
-          </svg>
+          </div>
         );
       case 'thinking_bridge_map':
         return (
-          <svg viewBox="0 0 260 130" className="h-full w-full">
-            {[20, 150].map((x, idx) => (
-              <g key={x}>
-                <rect x={x} y="24" width="84" height="28" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
-                <line x1={x} y1="66" x2={x + 84} y2="66" stroke={accent} strokeWidth="3" />
-                <rect x={x} y="80" width="84" height="28" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
-                {idx === 0 && (
-                  <text x="127" y="72" textAnchor="middle" fill={accent} fontSize="16" fontWeight="bold">
-                    as
-                  </text>
-                )}
-              </g>
-            ))}
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 260 130" preserveAspectRatio="none" className="h-full w-full">
+              {[16, 154].map((x, idx) => (
+                <g key={x}>
+                  <rect x={x} y="16" width="90" height="34" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
+                  <line x1={x} y1="62" x2={x + 90} y2="62" stroke={accent} strokeWidth="3" />
+                  <rect x={x} y="74" width="90" height="34" rx="6" fill="none" stroke={strokeCol} strokeWidth="1.8" />
+                  {idx === 0 && (
+                    <text x="130" y="68" textAnchor="middle" fill={accent} fontSize="15" fontWeight="bold">
+                      as
+                    </text>
+                  )}
+                </g>
+              ))}
+            </svg>
+            {renderSlotBox('a1', 'คำ A1', { left: '6%', top: '13%', width: '34.5%', height: '25%' }, false, 'text-[11px]')}
+            {renderSlotBox('a2', 'คำ A2', { left: '6%', top: '58%', width: '34.5%', height: '25%' }, false, 'text-[11px]')}
+            {renderSlotBox('b1', 'คำ B1', { left: '59.5%', top: '13%', width: '34.5%', height: '25%' }, false, 'text-[11px]')}
+            {renderSlotBox('b2', 'คำ B2', { left: '59.5%', top: '58%', width: '34.5%', height: '25%' }, false, 'text-[11px]')}
+            {renderSlotBox('factor', 'ความสัมพันธ์: ...', { left: '15%', top: '84%', width: '70%', height: '16%' }, false, 'text-[10px]')}
+          </div>
         );
       case 'thinking_six_hats':
         return (
-          <svg viewBox="0 0 240 180" className="h-full w-full">
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 240 180" preserveAspectRatio="none" className="h-full w-full">
+              {[
+                { x: 10, y: 10, c: '#e2e8f0' },
+                { x: 88, y: 10, c: '#f43f5e' },
+                { x: 166, y: 10, c: '#64748b' },
+                { x: 10, y: 95, c: '#eab308' },
+                { x: 88, y: 95, c: '#22c55e' },
+                { x: 166, y: 95, c: '#38bdf8' },
+              ].map((h, i) => (
+                <rect key={i} x={h.x} y={h.y} width="64" height="75" rx="10" fill={h.c} fillOpacity="0.2" stroke={h.c} strokeWidth="2.2" />
+              ))}
+            </svg>
             {[
-              { x: 16, y: 16, c: '#e2e8f0', t: 'ขาว' },
-              { x: 92, y: 16, c: '#f43f5e', t: 'แดง' },
-              { x: 168, y: 16, c: '#64748b', t: 'ดำ' },
-              { x: 16, y: 98, c: '#eab308', t: 'เหลือง' },
-              { x: 92, y: 98, c: '#22c55e', t: 'เขียว' },
-              { x: 168, y: 98, c: '#38bdf8', t: 'ฟ้า' },
-            ].map((h) => (
-              <g key={h.t}>
-                <rect x={h.x} y={h.y} width="58" height="66" rx="10" fill={h.c} fillOpacity="0.22" stroke={h.c} strokeWidth="2.2" />
-                <text x={h.x + 29} y={h.y + 39} textAnchor="middle" fill={strokeCol} fontSize="13" fontWeight="bold">
-                  {h.t}
-                </text>
-              </g>
-            ))}
-          </svg>
+              { k: 'white', ph: 'ขาว: ข้อมูล', l: '4.5%', t: '7%' },
+              { k: 'red', ph: 'แดง: รู้สึก', l: '37%', t: '7%' },
+              { k: 'black', ph: 'ดำ: จุดเสี่ยง', l: '69.5%', t: '7%' },
+              { k: 'yellow', ph: 'เหลือง: ข้อดี', l: '4.5%', t: '54%' },
+              { k: 'green', ph: 'เขียว: ไอเดีย', l: '37%', t: '54%' },
+              { k: 'blue', ph: 'ฟ้า: สรุป', l: '69.5%', t: '54%' },
+            ].map((h) =>
+              renderSlotBox(h.k, h.ph, { left: h.l, top: h.t, width: '26%', height: '39%' }, true, 'text-[10px]'),
+            )}
+          </div>
         );
       case 'thinking_pmi':
         return (
-          <svg viewBox="0 0 250 150" className="h-full w-full">
-            {[
-              { x: 12, c: '#10b981', t: 'P (+)' },
-              { x: 92, c: '#f43f5e', t: 'M (-)' },
-              { x: 172, c: '#f59e0b', t: 'I (?)' },
-            ].map((col) => (
-              <g key={col.t}>
-                <rect x={col.x} y="14" width="66" height="122" rx="10" fill={col.c} fillOpacity="0.16" stroke={col.c} strokeWidth="2.2" />
-                <text x={col.x + 33} y="38" textAnchor="middle" fill={col.c} fontSize="14" fontWeight="bold">
-                  {col.t}
-                </text>
-              </g>
-            ))}
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 250 150" preserveAspectRatio="none" className="h-full w-full">
+              {[
+                { x: 8, c: '#10b981', t: 'P (+)' },
+                { x: 90, c: '#f43f5e', t: 'M (-)' },
+                { x: 172, c: '#f59e0b', t: 'I (?)' },
+              ].map((col) => (
+                <g key={col.t}>
+                  <rect x={col.x} y="10" width="70" height="130" rx="10" fill={col.c} fillOpacity="0.16" stroke={col.c} strokeWidth="2.2" />
+                  <text x={col.x + 35} y="30" textAnchor="middle" fill={col.c} fontSize="13" fontWeight="bold">
+                    {col.t}
+                  </text>
+                </g>
+              ))}
+            </svg>
+            {renderSlotBox('plus', 'ข้อดี...', { left: '3.5%', top: '24%', width: '27.5%', height: '68%' }, true, 'text-[10px]')}
+            {renderSlotBox('minus', 'ข้อเสีย...', { left: '36.2%', top: '24%', width: '27.5%', height: '68%' }, true, 'text-[10px]')}
+            {renderSlotBox('interesting', 'น่าสนใจ...', { left: '69%', top: '24%', width: '27.5%', height: '68%' }, true, 'text-[10px]')}
+          </div>
         );
       case 'frayer_vocab':
         return (
-          <svg viewBox="0 0 240 190" className="h-full w-full">
-            <rect x="14" y="14" width="212" height="162" rx="10" fill="none" stroke={accent} strokeWidth="2.4" />
-            <line x1="120" y1="14" x2="120" y2="176" stroke={accent} strokeWidth="2" />
-            <line x1="14" y1="95" x2="226" y2="95" stroke={accent} strokeWidth="2" />
-            <rect x="78" y="72" width="84" height="46" rx="8" fill={isLightBoard ? '#f8fafc' : '#0f172a'} stroke={accent} strokeWidth="2.4" />
-            <text x="120" y="99" textAnchor="middle" fill={strokeCol} fontSize="12" fontWeight="bold">
-              คำศัพท์
-            </text>
-          </svg>
+          <div className="relative h-full w-full">
+            <svg viewBox="0 0 240 190" preserveAspectRatio="none" className="h-full w-full">
+              <rect x="10" y="10" width="220" height="170" rx="10" fill="none" stroke={accent} strokeWidth="2.4" />
+              <line x1="120" y1="10" x2="120" y2="180" stroke={accent} strokeWidth="2" />
+              <line x1="10" y1="95" x2="230" y2="95" stroke={accent} strokeWidth="2" />
+              <rect x="78" y="72" width="84" height="46" rx="8" fill={isLightBoard ? '#f8fafc' : '#0f172a'} stroke={accent} strokeWidth="2.4" />
+            </svg>
+            {renderSlotBox('word', 'คำศัพท์', { left: '33%', top: '39%', width: '34%', height: '22%' }, false, 'text-[11px]')}
+            {renderSlotBox('def', 'นิยาม...', { left: '5%', top: '7%', width: '43%', height: '35%' }, true, 'text-[10px]')}
+            {renderSlotBox('char', 'ลักษณะ...', { left: '52%', top: '7%', width: '43%', height: '35%' }, true, 'text-[10px]')}
+            {renderSlotBox('ex', 'ตัวอย่าง...', { left: '5%', top: '57%', width: '43%', height: '35%' }, true, 'text-[10px]')}
+            {renderSlotBox('nonex', 'ไม่ใช่ตัวอย่าง...', { left: '52%', top: '57%', width: '43%', height: '35%' }, true, 'text-[10px]')}
+          </div>
         );
       case 'story_arc':
         return (
@@ -970,6 +1142,7 @@ export function StemElementWidget({
     <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-1.5 select-none">
       <div className="min-h-0 flex-1 w-full">{renderGraphic()}</div>
       {!isFlowchartNode &&
+        !isOrganizerWidget &&
         (interactive && onChange ? (
           <input
             type="text"

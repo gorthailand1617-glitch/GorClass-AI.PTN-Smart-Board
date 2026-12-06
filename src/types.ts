@@ -259,6 +259,8 @@ export interface StemElementData {
   accentColor?: string;
   yesLabel?: string;
   noLabel?: string;
+  /** Editable text slots inside Thinking School / Graphic Organizer widgets */
+  slots?: Record<string, string>;
 }
 
 export type ConnectorStyle = 'solid' | 'dashed';
