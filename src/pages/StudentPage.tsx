@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
+  Download,
   ExternalLink,
   EyeOff,
   Hand,
@@ -25,6 +26,7 @@ import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { extractActiveStudentActivities, hashStudentPresenter, STICKY_NOTE_COLORS } from '../lib/canvasHelpers';
 import { isSafeExternalResourceUrl } from '../lib/mediaParser';
 import { computeTimerDisplay, formatMmSs } from '../lib/timerEngine';
+import { exportBoardPageToPng } from '../lib/whiteboardEngine';
 import { createStudentSync } from '../services/sync';
 import type { SessionDoc, StickyNoteColor, TrafficLightVote } from '../types';
 
@@ -587,6 +589,31 @@ export function StudentPage() {
             {handRaised ? 'กำลังยกมือถามครู (กดซ้ำเพื่อเอาลง)' : 'ยกมือดิจิทัล (ขอถาม/ให้ครูมาดู)'}
           </button>
         </div>
+
+        {session?.stage.payload.kind === 'canvas' &&
+          session.stage.payload.data.allowStudentTakeaway && (() => {
+            const b = session.stage.payload.data;
+            const page = b.pages[b.activePageIndex] ?? b.pages[0];
+            if (!page) return null;
+            return (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-sm font-bold text-emerald-100">
+                <div>
+                  <div className="text-[11px] uppercase tracking-wider text-emerald-300">
+                    Lesson Takeaway • สรุปบทเรียน
+                  </div>
+                  <div>ดาวน์โหลดภาพกระดานหน้านี้เก็บไว้ทบทวน</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void exportBoardPageToPng(page)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>บันทึก PNG</span>
+                </button>
+              </div>
+            );
+          })()}
 
         {session?.stage.payload.kind === 'canvas' &&
           session.stage.payload.data.sharedResource &&

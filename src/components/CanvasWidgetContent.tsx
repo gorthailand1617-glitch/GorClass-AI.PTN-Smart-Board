@@ -58,8 +58,11 @@ import type {
   SoundSensitivity,
   TimerPayload,
 } from '../types';
+import { CalculatorWidget } from './CalculatorWidget';
 import { Dice3DCube } from './Dice3DCube';
+import { GeometryToolWidget } from './GeometryToolWidget';
 import { StemElementWidget } from './StemElementWidget';
+import { TableWidget } from './TableWidget';
 import { TextBoxWidget } from './TextBoxWidget';
 
 const DEFAULT_GROUP_ROLES = [
@@ -91,6 +94,7 @@ interface CanvasWidgetContentProps {
   onResetStudentPool?: (itemId: string) => void;
   onClearActivityResponses?: (actId: string, sid?: string) => void;
   onAwardPoint?: (sid: string, delta: number) => void;
+  onStampCompassCircle?: (item: CanvasItem, radiusNorm: number) => void;
 }
 
 export function CanvasWidgetContent({
@@ -114,6 +118,7 @@ export function CanvasWidgetContent({
   onResetStudentPool,
   onClearActivityResponses,
   onAwardPoint,
+  onStampCompassCircle,
 }: CanvasWidgetContentProps) {
   const { data } = item;
   const ytRef = useRef<HTMLIFrameElement | null>(null);
@@ -468,6 +473,58 @@ export function CanvasWidgetContent({
         onChange={
           interactive
             ? (nextEl) => onUpdateData(item.id, { kind: 'element', data: nextEl })
+            : undefined
+        }
+      />
+    );
+  }
+
+  // 4.8 SMART TABLE WIDGET (Phase 6)
+  if (data.kind === 'table') {
+    return (
+      <TableWidget
+        data={data.data}
+        interactive={interactive}
+        isLightBoard={isLightBoard}
+        onChange={
+          interactive
+            ? (nextTable) => onUpdateData(item.id, { kind: 'table', data: nextTable })
+            : undefined
+        }
+      />
+    );
+  }
+
+  // 4.9 INTERACTIVE GEOMETRY TOOLS: RULER / PROTRACTOR / COMPASS (Phase 7)
+  if (data.kind === 'geometry') {
+    return (
+      <GeometryToolWidget
+        data={data.data}
+        interactive={interactive}
+        isLightBoard={isLightBoard}
+        onChange={
+          interactive
+            ? (nextGeo) => onUpdateData(item.id, { kind: 'geometry', data: nextGeo })
+            : undefined
+        }
+        onStampCompassCircle={
+          interactive && onStampCompassCircle
+            ? (radiusNorm) => onStampCompassCircle(item, radiusNorm)
+            : undefined
+        }
+      />
+    );
+  }
+
+  // 4.10 FLOATING CALCULATOR (Phase 7)
+  if (data.kind === 'calculator') {
+    return (
+      <CalculatorWidget
+        data={data.data}
+        interactive={interactive}
+        onChange={
+          interactive
+            ? (nextCalc) => onUpdateData(item.id, { kind: 'calculator', data: nextCalc })
             : undefined
         }
       />

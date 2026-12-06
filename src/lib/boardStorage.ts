@@ -43,6 +43,9 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'buzzer',
   'dice',
   'qr',
+  'table',
+  'geometry',
+  'calculator',
 ]);
 
 const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
@@ -78,6 +81,7 @@ const ALLOWED_TOOLS = new Set<WhiteboardTool>([
   'highlighter',
   'fill',
   'eraser',
+  'stroke_eraser',
   'line',
   'arrow',
   'rect',
@@ -336,6 +340,44 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
             : 'สแกน QR เข้าห้องเรียน',
       },
     };
+  } else if (itemData.kind === 'table') {
+    const rawRows = Array.isArray(itemData.data.rows) ? itemData.data.rows.slice(0, 8) : [];
+    const colCount = Math.max(
+      2,
+      Math.min(8, rawRows.reduce((m, r) => (Array.isArray(r) ? Math.max(m, r.length) : m), 3)),
+    );
+    const rows = (rawRows.length >= 2 ? rawRows : [['หัวข้อ 1', 'หัวข้อ 2', 'หัวข้อ 3'], ['', '', '']]).map((r) => {
+      const arr = Array.isArray(r) ? r : [];
+      return Array.from({ length: colCount }, (_, i) =>
+        typeof arr[i] === 'string' ? arr[i].slice(0, 120) : '',
+      );
+    });
+    const hc =
+      typeof itemData.data.headerColor === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(itemData.data.headerColor.trim())
+        ? itemData.data.headerColor.trim()
+        : '#0891b2';
+    nextItem.data = { kind: 'table', data: { rows, headerColor: hc } };
+  } else if (itemData.kind === 'geometry') {
+    const t = itemData.data.tool;
+    const tool = t === 'protractor' || t === 'compass' ? t : 'ruler';
+    const angleDeg =
+      typeof itemData.data.angleDeg === 'number' && Number.isFinite(itemData.data.angleDeg)
+        ? ((itemData.data.angleDeg % 360) + 360) % 360
+        : 0;
+    const radius =
+      typeof itemData.data.radius === 'number' && Number.isFinite(itemData.data.radius)
+        ? Math.max(0.05, Math.min(0.45, itemData.data.radius))
+        : 0.16;
+    nextItem.data = { kind: 'geometry', data: { tool, angleDeg, radius } };
+  } else if (itemData.kind === 'calculator') {
+    nextItem.data = {
+      kind: 'calculator',
+      data: {
+        expr: typeof itemData.data.expr === 'string' ? itemData.data.expr.slice(0, 48) : '',
+        result: typeof itemData.data.result === 'string' ? itemData.data.result.slice(0, 32) : '0',
+      },
+    };
   } else if (itemData.kind === 'dice') {
     const d = itemData.data;
     const cnt = d.count === 1 || d.count === 2 || d.count === 3 ? d.count : 1;
@@ -547,6 +589,18 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
               }
             : { enabled: false, heightRatio: 0.5 },
         brainstorm: sanitizeBrainstormConfig(p.brainstorm),
+        ...(p.spotlight && typeof p.spotlight.enabled === 'boolean'
+          ? {
+              spotlight: {
+                enabled: p.spotlight.enabled,
+                shape: p.spotlight.shape === 'rect' ? ('rect' as const) : ('circle' as const),
+                x: Number.isFinite(p.spotlight.x) ? Math.max(-4, Math.min(5, p.spotlight.x)) : 0.35,
+                y: Number.isFinite(p.spotlight.y) ? Math.max(-4, Math.min(5, p.spotlight.y)) : 0.3,
+                w: Number.isFinite(p.spotlight.w) ? Math.max(0.1, Math.min(2, p.spotlight.w)) : 0.3,
+                h: Number.isFinite(p.spotlight.h) ? Math.max(0.1, Math.min(2, p.spotlight.h)) : 0.35,
+              },
+            }
+          : {}),
       };
     });
 
@@ -611,6 +665,7 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
       sharedResource,
       presenter: null,
       coBoard: sanitizeCoBoardConfig(obj.board.coBoard),
+      ...(obj.board.allowStudentTakeaway ? { allowStudentTakeaway: true } : {}),
     },
     notes: typeof obj.notes === 'string' ? obj.notes.slice(0, 5000) : '',
     answerKey: typeof obj.answerKey === 'string' ? obj.answerKey.slice(0, 2000) : '',

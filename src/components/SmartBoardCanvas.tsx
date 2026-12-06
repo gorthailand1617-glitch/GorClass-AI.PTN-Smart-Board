@@ -42,6 +42,12 @@ import {
   renderWhiteboardCanvas,
   upsertStroke,
 } from '../lib/whiteboardEngine';
+import {
+  computeAlignmentGuides,
+  findHitStrokeId,
+  recognizeSmartInkStroke,
+  type AlignmentGuideLine,
+} from '../lib/smartInkEngine';
 import type {
   ApprovedCommentItem,
   AttendanceDoc,
@@ -56,6 +62,7 @@ import type {
   PresentationFrame,
   ResponseDoc,
   ScreenShadeState,
+  SpotlightState,
   StudentPresenterRef,
   WhiteboardStroke,
   WhiteboardTool,
@@ -122,6 +129,13 @@ interface SmartBoardCanvasProps {
   onStrokesChange?: (next: WhiteboardStroke[]) => void;
   onLaserChange?: (laser: LaserPointerState) => void;
   onShadeChange?: (shade: ScreenShadeState) => void;
+  onSpotlightChange?: (spotlight: SpotlightState) => void;
+  onStampCompassCircle?: (item: CanvasItem, radiusNorm: number) => void;
+  smartPen?: boolean;
+  onSmartShapeItem?: (
+    kind: 'flowchart_process' | 'flowchart_decision',
+    box: { x: number; y: number; w: number; h: number },
+  ) => void;
   onUpdateItemGeometry?: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
   onUpdateItemViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onBringItemToFront?: (id: string) => void;
@@ -188,6 +202,10 @@ export function SmartBoardCanvas({
   onStrokesChange,
   onLaserChange,
   onShadeChange,
+  onSpotlightChange,
+  onStampCompassCircle,
+  smartPen = false,
+  onSmartShapeItem,
   onUpdateItemGeometry,
   onUpdateItemViewport,
   onBringItemToFront,
@@ -229,6 +247,22 @@ export function SmartBoardCanvas({
   const [previewCamera, setPreviewCamera] = useState<BoardCameraState | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const [isBoardPanning, setIsBoardPanning] = useState(false);
+  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuideLine[]>([]);
+  const alignmentClearTimerRef = useRef<number | null>(null);
+  const [previewSpotlightGeom, setPreviewSpotlightGeom] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const spotlightTransformRef = useRef<{
+    mode: 'move' | ResizeHandleDirection;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    orig: { x: number; y: number; w: number; h: number };
+    latest: { x: number; y: number; w: number; h: number };
+  } | null>(null);
   const spacePressedRef = useRef(false);
   const lastCameraSyncRef = useRef<number>(0);
   const boardWheelSettleRef = useRef<number | null>(null);
@@ -566,6 +600,15 @@ export function SmartBoardCanvas({
     if (interactionMode !== 'draw') return;
     e.preventDefault();
     const pt = normalizeWorldPoint(e.clientX, e.clientY);
+    if (activeTool === 'stroke_eraser') {
+      inkCanvasRef.current.setPointerCapture(e.pointerId);
+      isDrawingRef.current = true;
+      const hitId = findHitStrokeId(page.strokes, pt);
+      if (hitId) {
+        onStrokesChange?.(page.strokes.filter((s) => s.id !== hitId));
+      }
+      return;
+    }
     const useVelocity = velocityInk && activeTool === 'pen';
     const nextStroke: WhiteboardStroke = {
       id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -611,7 +654,15 @@ export function SmartBoardCanvas({
       return;
     }
 
-    if (interactionMode !== 'draw' || !draftRef.current) return;
+    if (interactionMode !== 'draw') return;
+    if (activeTool === 'stroke_eraser') {
+      const hitId = findHitStrokeId(page.strokes, pt);
+      if (hitId) {
+        onStrokesChange?.(page.strokes.filter((s) => s.id !== hitId));
+      }
+      return;
+    }
+    if (!draftRef.current) return;
 
     // Shape tools only keep start + current endpoint for crisp live preview
     const isShape =
@@ -696,6 +747,44 @@ export function SmartBoardCanvas({
     draftRef.current = null;
     setDraftStroke(null);
     if (finished && finished.points.length > 0) {
+      if (smartPen && finished.tool === 'pen') {
+        const recognized = recognizeSmartInkStroke(finished.points);
+        if (recognized) {
+          if (recognized.kind === 'line' || recognized.kind === 'arrow' || recognized.kind === 'circle') {
+            const converted: WhiteboardStroke = {
+              ...finished,
+              tool: recognized.kind,
+              points: recognized.points,
+              widths: undefined,
+            };
+            onStrokesChange?.(upsertStroke(page.strokes, converted));
+            return;
+          }
+          if (recognized.kind === 'diamond' || recognized.kind === 'rect') {
+            if (onSmartShapeItem) {
+              onStrokesChange?.(page.strokes.filter((s) => s.id !== finished.id));
+              onSmartShapeItem(
+                recognized.kind === 'diamond' ? 'flowchart_decision' : 'flowchart_process',
+                recognized.box,
+              );
+              return;
+            }
+            if (recognized.kind === 'rect') {
+              const converted: WhiteboardStroke = {
+                ...finished,
+                tool: 'rect',
+                points: [
+                  [recognized.box.x, recognized.box.y],
+                  [recognized.box.x + recognized.box.w, recognized.box.y + recognized.box.h],
+                ],
+                widths: undefined,
+              };
+              onStrokesChange?.(upsertStroke(page.strokes, converted));
+              return;
+            }
+          }
+        }
+      }
       onStrokesChange?.(upsertStroke(page.strokes, finished));
     }
   };
@@ -1454,7 +1543,29 @@ export function SmartBoardCanvas({
                     isConnectSource={connectSourceId === item.id}
                     boardZoom={activeCamera.zoom}
                     boardRef={boardRef}
-                    onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
+                    onChangeGeometry={(id, patch) => {
+                      const movedOnly =
+                        typeof patch.x === 'number' &&
+                        typeof patch.y === 'number' &&
+                        Math.abs((patch.w ?? item.w) - item.w) < 0.001 &&
+                        Math.abs((patch.h ?? item.h) - item.h) < 0.001;
+                      if (movedOnly && patch.x !== undefined && patch.y !== undefined) {
+                        const snap = computeAlignmentGuides(
+                          { id, x: patch.x, y: patch.y, w: patch.w ?? item.w, h: patch.h ?? item.h },
+                          page.items,
+                        );
+                        setAlignmentGuides(snap.guides);
+                        if (alignmentClearTimerRef.current !== null) {
+                          window.clearTimeout(alignmentClearTimerRef.current);
+                        }
+                        alignmentClearTimerRef.current = window.setTimeout(() => {
+                          setAlignmentGuides([]);
+                        }, 600);
+                        onUpdateItemGeometry?.(id, { ...patch, x: snap.x, y: snap.y });
+                        return;
+                      }
+                      onUpdateItemGeometry?.(id, patch);
+                    }}
                     onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
                     onSelect={(id) => {
                       if (interactive && (interactionMode === 'connect' || Boolean(connectSourceId))) {
@@ -1554,6 +1665,7 @@ export function SmartBoardCanvas({
                     onResetStudentPool={onResetStudentPool}
                     onClearActivityResponses={onClearActivityResponses}
                     onAwardPoint={onAwardPoint}
+                    onStampCompassCircle={onStampCompassCircle}
                   />
                 </CanvasItemFrame>
               );
@@ -1696,6 +1808,226 @@ export function SmartBoardCanvas({
           <span className="block h-5 w-5 rounded-full bg-rose-500 shadow-[0_0_24px_8px_rgba(244,63,94,0.85)] ring-2 ring-white" />
         </div>
       )}
+
+      {/* Layer 4.5: Magnetic Alignment Guides (Controller Only) */}
+      {interactive && alignmentGuides.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-30">
+          {alignmentGuides.map((g, idx) =>
+            g.axis === 'x' ? (
+              <div
+                key={`gx-${idx}`}
+                style={{ left: `${g.pos * 100}%` }}
+                className="absolute inset-y-0 w-px border-l border-dashed border-cyan-400/90"
+              />
+            ) : (
+              <div
+                key={`gy-${idx}`}
+                style={{ top: `${g.pos * 100}%` }}
+                className="absolute inset-x-0 h-px border-t border-dashed border-cyan-400/90"
+              />
+            ),
+          )}
+        </div>
+      )}
+
+      {/* Layer 5: Spotlight Mode (ไฟฉายส่องจุดเน้นบนกระดาน) */}
+      {page.spotlight?.enabled &&
+        (() => {
+          const sp = page.spotlight;
+          const sx = previewSpotlightGeom?.x ?? sp.x;
+          const sy = previewSpotlightGeom?.y ?? sp.y;
+          const sw = previewSpotlightGeom?.w ?? sp.w;
+          const sh = previewSpotlightGeom?.h ?? sp.h;
+          const maskId = `spotlight-mask-${page.id}`;
+
+          const beginSpotTransform = (
+            mode: 'move' | ResizeHandleDirection,
+            e: ReactPointerEvent<HTMLElement>,
+          ) => {
+            if (!interactive) return;
+            e.preventDefault();
+            e.stopPropagation();
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            const orig = { x: sx, y: sy, w: sw, h: sh };
+            spotlightTransformRef.current = {
+              mode,
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              orig,
+              latest: orig,
+            };
+          };
+
+          const moveSpotTransform = (e: ReactPointerEvent<HTMLElement>) => {
+            const st = spotlightTransformRef.current;
+            if (!st || st.pointerId !== e.pointerId || !boardRef.current) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = boardRef.current.getBoundingClientRect();
+            const scale = Math.max(0.25, activeCamera.zoom);
+            const dx = (e.clientX - st.startX) / (Math.max(1, rect.width) * scale);
+            const dy = (e.clientY - st.startY) / (Math.max(1, rect.height) * scale);
+            const nextGeom =
+              st.mode === 'move'
+                ? {
+                    x: Math.max(-4, Math.min(5 - st.orig.w, Math.round((st.orig.x + dx) * 1000) / 1000)),
+                    y: Math.max(-4, Math.min(5 - st.orig.h, Math.round((st.orig.y + dy) * 1000) / 1000)),
+                    w: st.orig.w,
+                    h: st.orig.h,
+                  }
+                : computeResizedItemGeometry(st.orig, st.mode, dx, dy, {
+                    minW: 0.1,
+                    minH: 0.1,
+                    minX: -4,
+                    minY: -4,
+                    maxX: 5,
+                    maxY: 5,
+                  });
+            st.latest = nextGeom;
+            setPreviewSpotlightGeom(nextGeom);
+            const now = Date.now();
+            if (now - lastLiveSyncRef.current >= 40) {
+              lastLiveSyncRef.current = now;
+              onSpotlightChange?.({ enabled: true, shape: sp.shape, ...nextGeom });
+            }
+          };
+
+          const endSpotTransform = (e: ReactPointerEvent<HTMLElement>) => {
+            const st = spotlightTransformRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            spotlightTransformRef.current = null;
+            setPreviewSpotlightGeom(null);
+            if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+              (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+            }
+            onSpotlightChange?.({ enabled: true, shape: sp.shape, ...st.latest });
+          };
+
+          return (
+            <>
+              {/* Dark surrounding mask */}
+              <svg
+                viewBox={`0 0 ${VIRTUAL_BOARD_W} ${VIRTUAL_BOARD_H}`}
+                className="pointer-events-none absolute inset-0 z-30 h-full w-full overflow-visible"
+              >
+                <defs>
+                  <mask id={maskId}>
+                    <rect
+                      x={-VIRTUAL_BOARD_W * 4}
+                      y={-VIRTUAL_BOARD_H * 4}
+                      width={VIRTUAL_BOARD_W * 9}
+                      height={VIRTUAL_BOARD_H * 9}
+                      fill="white"
+                    />
+                    {sp.shape === 'circle' ? (
+                      <ellipse
+                        cx={(sx + sw / 2) * VIRTUAL_BOARD_W}
+                        cy={(sy + sh / 2) * VIRTUAL_BOARD_H}
+                        rx={(sw / 2) * VIRTUAL_BOARD_W}
+                        ry={(sh / 2) * VIRTUAL_BOARD_H}
+                        fill="black"
+                      />
+                    ) : (
+                      <rect
+                        x={sx * VIRTUAL_BOARD_W}
+                        y={sy * VIRTUAL_BOARD_H}
+                        width={sw * VIRTUAL_BOARD_W}
+                        height={sh * VIRTUAL_BOARD_H}
+                        rx={18}
+                        fill="black"
+                      />
+                    )}
+                  </mask>
+                </defs>
+                <rect
+                  x={-VIRTUAL_BOARD_W * 4}
+                  y={-VIRTUAL_BOARD_H * 4}
+                  width={VIRTUAL_BOARD_W * 9}
+                  height={VIRTUAL_BOARD_H * 9}
+                  fill={interactive ? 'rgba(2, 6, 23, 0.68)' : 'rgba(2, 6, 23, 0.9)'}
+                  mask={`url(#${maskId})`}
+                />
+              </svg>
+
+              {/* Interactive Spotlight Frame (Controller Only) */}
+              {interactive && (
+                <div
+                  onPointerDown={(e) => beginSpotTransform('move', e)}
+                  onPointerMove={moveSpotTransform}
+                  onPointerUp={endSpotTransform}
+                  onPointerCancel={endSpotTransform}
+                  style={{
+                    left: `${sx * 100}%`,
+                    top: `${sy * 100}%`,
+                    width: `${sw * 100}%`,
+                    height: `${sh * 100}%`,
+                  }}
+                  className={`absolute z-30 cursor-grab active:cursor-grabbing border-2 border-amber-400/90 touch-none ${
+                    sp.shape === 'circle' ? 'rounded-full' : 'rounded-2xl'
+                  }`}
+                >
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    className="absolute -top-8 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-amber-400/60 bg-slate-950/95 px-2 py-0.5 text-[10px] font-bold text-amber-200 shadow-xl"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSpotlightChange?.({
+                          enabled: true,
+                          shape: sp.shape === 'circle' ? 'rect' : 'circle',
+                          x: sx,
+                          y: sy,
+                          w: sw,
+                          h: sh,
+                        })
+                      }
+                      className="rounded bg-amber-500/20 px-1.5 py-0.5 hover:bg-amber-500/35"
+                    >
+                      {sp.shape === 'circle' ? 'เปลี่ยนเป็นสี่เหลี่ยม' : 'เปลี่ยนเป็นวงกลม'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSpotlightChange?.({
+                          enabled: false,
+                          shape: sp.shape,
+                          x: sx,
+                          y: sy,
+                          w: sw,
+                          h: sh,
+                        })
+                      }
+                      className="rounded p-0.5 text-slate-300 hover:bg-rose-500/30 hover:text-white"
+                      title="ปิดสปอตไลท์"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+
+                  {(
+                    [
+                      { dir: 'nw', cls: '-left-1.5 -top-1.5 cursor-nwse-resize' },
+                      { dir: 'ne', cls: '-right-1.5 -top-1.5 cursor-nesw-resize' },
+                      { dir: 'sw', cls: '-left-1.5 -bottom-1.5 cursor-nesw-resize' },
+                      { dir: 'se', cls: '-right-1.5 -bottom-1.5 cursor-nwse-resize' },
+                    ] as const
+                  ).map(({ dir, cls }) => (
+                    <div
+                      key={dir}
+                      onPointerDown={(e) => beginSpotTransform(dir, e)}
+                      onPointerMove={moveSpotTransform}
+                      onPointerUp={endSpotTransform}
+                      onPointerCancel={endSpotTransform}
+                      className={`absolute h-3.5 w-3.5 rounded-full border-2 border-white bg-amber-400 shadow touch-none ${cls}`}
+                    />
+                  ))}
+                </div>
+              )}
+            </>
+          );
+        })()}
 
       {/* Layer 4: Screen Shade / Curtain (ม่านบังเฉลย — ย้ายและปรับขนาดอิสระ 8 ทิศทาง) */}
       {page.shade?.enabled &&

@@ -446,6 +446,64 @@ export function createCanvasItem(
     };
   }
 
+  if (type === 'table') {
+    return {
+      id,
+      type,
+      x: 0.22,
+      y: 0.2,
+      w: 0.44,
+      h: 0.38,
+      zIndex,
+      data: {
+        kind: 'table',
+        data: {
+          rows: [
+            ['หัวข้อ 1', 'หัวข้อ 2', 'หัวข้อ 3'],
+            ['', '', ''],
+            ['', '', ''],
+          ],
+          headerColor: '#0891b2',
+        },
+      },
+      ...overrides,
+    };
+  }
+
+  if (type === 'geometry') {
+    return {
+      id,
+      type,
+      x: 0.26,
+      y: 0.3,
+      w: 0.44,
+      h: 0.16,
+      zIndex,
+      data: {
+        kind: 'geometry',
+        data: { tool: 'ruler', angleDeg: 0, radius: 0.16 },
+      },
+      ...overrides,
+    };
+  }
+
+  if (type === 'calculator') {
+    return {
+      id,
+      type,
+      x: 0.68,
+      y: 0.2,
+      w: 0.24,
+      h: 0.48,
+      zIndex,
+      data: {
+        kind: 'calculator',
+        data: { expr: '', result: '0' },
+      },
+      ...overrides,
+    };
+  }
+
   if (type === 'note') {
     return {
       id,

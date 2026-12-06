@@ -39,6 +39,12 @@ import {
   sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
+import { generateDiagramFromOutline } from '../lib/diagramGenerator';
+import {
+  computeAlignmentGuides,
+  findHitStrokeId,
+  recognizeSmartInkStroke,
+} from '../lib/smartInkEngine';
 import {
   STEM_ELEMENT_CATALOG,
   computeConnectorGeometry,
@@ -2203,5 +2209,105 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(resizedShade.y).toBeCloseTo(-0.05, 4);
     expect(resizedShade.w).toBeCloseTo(0.85, 4);
     expect(resizedShade.h).toBeCloseTo(0.55, 4);
+  });
+
+  it('supports Phase 6-8 Smart Ink, Alignment Guides, Stroke Eraser, Outline-to-Diagram, and Table/Geometry/Spotlight storage', () => {
+    // 1. Smart Ink: straight line, circle, diamond
+    const lineRes = recognizeSmartInkStroke([
+      [0.1, 0.2],
+      [0.2, 0.2],
+      [0.3, 0.205],
+      [0.45, 0.2],
+    ]);
+    expect(lineRes?.kind).toBe('line');
+
+    const circlePts: Array<[number, number]> = Array.from({ length: 16 }, (_, i) => {
+      const a = (i / 15) * Math.PI * 2;
+      return [0.5 + Math.cos(a) * 0.12, 0.5 + Math.sin(a) * 0.12];
+    });
+    expect(recognizeSmartInkStroke(circlePts)?.kind).toBe('circle');
+
+    const diamondPts: Array<[number, number]> = [
+      [0.5, 0.2],
+      [0.6, 0.3],
+      [0.7, 0.4],
+      [0.6, 0.5],
+      [0.5, 0.6],
+      [0.4, 0.5],
+      [0.3, 0.4],
+      [0.4, 0.3],
+      [0.5, 0.2],
+    ];
+    expect(recognizeSmartInkStroke(diamondPts)?.kind).toBe('diamond');
+
+    // 2. Magnetic Alignment Guides
+    const snap = computeAlignmentGuides(
+      { id: 'a', x: 0.205, y: 0.3, w: 0.2, h: 0.2 },
+      [{ id: 'b', x: 0.2, y: 0.1, w: 0.2, h: 0.1 }],
+    );
+    expect(snap.x).toBeCloseTo(0.2, 4);
+    expect(snap.guides.some((g) => g.axis === 'x')).toBe(true);
+
+    // 3. Stroke Eraser hit detection
+    const hitId = findHitStrokeId(
+      [
+        {
+          id: 'st-hit',
+          tool: 'pen',
+          color: '#22d3ee',
+          width: 4,
+          points: [
+            [0.1, 0.1],
+            [0.4, 0.1],
+          ],
+        },
+      ],
+      [0.25, 0.105],
+    );
+    expect(hitId).toBe('st-hit');
+
+    // 4. Outline-to-Diagram (Flowchart, Tree, Brace)
+    const flow = generateDiagramFromOutline('เริ่มต้น\nเงื่อนไข?\nจบ', 'flowchart');
+    expect(flow.items.length).toBe(3);
+    expect(flow.connectors.length).toBe(2);
+    expect(flow.items[1].data.kind === 'element' && flow.items[1].data.data.elementId).toBe(
+      'flowchart_decision',
+    );
+
+    const braceDiag = generateDiagramFromOutline('พืชดอก\n  - ราก\n  - ลำต้น\n  - ใบ', 'brace');
+    expect(braceDiag.items.length).toBe(1);
+
+    // 5. Storage round-trip for Table, Geometry, Calculator, Spotlight, allowStudentTakeaway
+    const board = createDefaultCanvasBoard();
+    board.allowStudentTakeaway = true;
+    board.pages[0].spotlight = {
+      enabled: true,
+      shape: 'circle',
+      x: 0.3,
+      y: 0.25,
+      w: 0.35,
+      h: 0.4,
+    };
+    board.pages[0].items.push(
+      createCanvasItem('table'),
+      createCanvasItem('geometry'),
+      createCanvasItem('calculator'),
+    );
+    const parsed = parseBoardProject(
+      serializeBoardProject({
+        title: 'Phases 6-8',
+        board,
+        notes: '',
+        answerKey: '',
+        roster: [],
+      }),
+    );
+    expect(parsed?.board.allowStudentTakeaway).toBe(true);
+    expect(parsed?.board.pages[0].spotlight?.shape).toBe('circle');
+    expect(parsed?.board.pages[0].items.map((i) => i.type)).toEqual([
+      'table',
+      'geometry',
+      'calculator',
+    ]);
   });
 });

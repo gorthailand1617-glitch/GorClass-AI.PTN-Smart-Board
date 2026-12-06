@@ -122,6 +122,7 @@ export type WhiteboardTool =
   | 'highlighter'
   | 'fill'
   | 'eraser'
+  | 'stroke_eraser'
   | 'line'
   | 'arrow'
   | 'rect'
@@ -206,7 +207,10 @@ export type CanvasItemType =
   | 'comment_wall'
   | 'buzzer'
   | 'dice'
-  | 'qr';
+  | 'qr'
+  | 'table'
+  | 'geometry'
+  | 'calculator';
 
 export type StemElementId =
   | 'coord_xy'
@@ -427,6 +431,22 @@ export interface BrainstormPageConfig {
   submitResetNonce: number;
 }
 
+export interface TableData {
+  rows: string[][];
+  headerColor?: string;
+}
+
+export interface GeometryToolData {
+  tool: 'ruler' | 'protractor' | 'compass';
+  angleDeg: number;
+  radius?: number;
+}
+
+export interface CalculatorData {
+  expr: string;
+  result: string;
+}
+
 export type CanvasItemData =
   | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
   | { kind: 'browser'; data: WebBrowserData }
@@ -441,7 +461,10 @@ export type CanvasItemData =
   | { kind: 'comment_wall'; data: CommentWallData }
   | { kind: 'buzzer'; data: BuzzerData }
   | { kind: 'dice'; data: DiceData }
-  | { kind: 'qr'; data: QrWidgetData };
+  | { kind: 'qr'; data: QrWidgetData }
+  | { kind: 'table'; data: TableData }
+  | { kind: 'geometry'; data: GeometryToolData }
+  | { kind: 'calculator'; data: CalculatorData };
 
 export interface CanvasItem {
   id: string;
@@ -456,6 +479,15 @@ export interface CanvasItem {
   panY?: number;
   locked?: boolean;
   data: CanvasItemData;
+}
+
+export interface SpotlightState {
+  enabled: boolean;
+  shape: 'circle' | 'rect';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface ScreenShadeState {
@@ -496,6 +528,7 @@ export interface CanvasPage {
   activeFrameId?: string | null;
   camera?: BoardCameraState;
   shade: ScreenShadeState;
+  spotlight?: SpotlightState;
   brainstorm?: BrainstormPageConfig;
 }
 
@@ -523,6 +556,7 @@ export interface CanvasBoardPayload {
   sharedResource?: SharedResourcePush | null;
   presenter?: StudentPresenterRef | null;
   coBoard?: CoBoardConfig;
+  allowStudentTakeaway?: boolean;
 }
 
 export interface TeacherSettings {

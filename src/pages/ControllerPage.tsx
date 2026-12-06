@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   BookOpen,
+  Calculator,
   Camera,
   ChevronLeft,
   ChevronRight,
   Circle,
   ClipboardPaste,
+  Compass,
   Copy,
   Dices,
   Download,
@@ -17,6 +19,7 @@ import {
   Feather,
   FileText,
   FileUp,
+  Flashlight,
   FolderOpen,
   GitBranch,
   Globe,
@@ -40,13 +43,16 @@ import {
   Radio,
   RefreshCw,
   Save,
+  Scissors,
   Settings,
   Shapes,
+  Share2,
   Shuffle,
   Snowflake,
   Sparkles,
   Square,
   StickyNote,
+  Table2,
   Timer,
   Trash2,
   Type,
@@ -55,6 +61,7 @@ import {
   Users,
   Video,
   Vote,
+  Wand2,
   X,
   Youtube,
   Zap,
@@ -67,6 +74,7 @@ import { BrandFooter } from '../components/BrandFooter';
 import { CoBoardControlPopover } from '../components/CoBoardControlPopover';
 import { CameraControlBar } from '../components/CameraControlBar';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { OutlineDiagramModal } from '../components/OutlineDiagramModal';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
 import { StemElementPicker } from '../components/StemElementPicker';
@@ -107,7 +115,8 @@ import {
   sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
 import { downloadAttendanceCsv } from '../lib/csvExport';
-import { STEM_ELEMENT_CATALOG, sanitizeConnectors } from '../lib/connectorEngine';
+import { STEM_ELEMENT_CATALOG, sanitizeConnectors, sanitizeStemElementData } from '../lib/connectorEngine';
+import { generateDiagramFromOutline } from '../lib/diagramGenerator';
 import {
   compressImageFileToDataUrl,
   isInteractiveAppBrowserUrl,
@@ -139,6 +148,7 @@ import type {
   ScreenShadeState,
   SessionDoc,
   SharedResourcePush,
+  SpotlightState,
   StickyNoteColor,
   TeacherSettings,
   TextBoxData,
@@ -275,6 +285,8 @@ export function ControllerPage() {
   const [toasts, setToasts] = useState<TeacherToastItem[]>([]);
   const [activePresenterSid, setActivePresenterSid] = useState<string | null>(null);
   const [velocityInk, setVelocityInk] = useState(true);
+  const [smartPen, setSmartPen] = useState(false);
+  const [showOutlineModal, setShowOutlineModal] = useState(false);
   const [showStemPicker, setShowStemPicker] = useState(false);
   const [showCoBoardMenu, setShowCoBoardMenu] = useState(false);
   const [localCameraByPage, setLocalCameraByPage] = useState<
@@ -2729,6 +2741,31 @@ export function ControllerPage() {
 
           <button
             type="button"
+            onClick={() => {
+              const curr = boardRef.current;
+              const nextVal = !curr.allowStudentTakeaway;
+              void commitBoard(
+                { ...curr, allowStudentTakeaway: nextVal },
+                nextVal ? 'เปิดให้นักเรียนบันทึกสรุปกระดาน' : 'ปิดการบันทึกสรุปกระดานฝั่งเด็ก',
+              );
+            }}
+            title={
+              board.allowStudentTakeaway
+                ? 'กำลังเปิดให้นักเรียนดาวน์โหลดภาพกระดาน (Takeaway) — คลิกเพื่อปิด'
+                : 'เปิดให้นักเรียนดาวน์โหลดภาพสรุปกระดานเก็บไว้ทบทวน (Lesson Takeaway)'
+            }
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
+              board.allowStudentTakeaway
+                ? 'bg-emerald-600 text-white'
+                : 'border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <Share2 className="h-3.5 w-3.5 text-emerald-300" />
+            <span className="hidden 2xl:inline">ส่งสรุปเด็ก</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handlePrintReportPdf}
             title="พิมพ์/บันทึกสรุปผล Brainstorm + ปถ.05 เป็น PDF"
             className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-indigo-200 hover:bg-slate-800 sm:inline-flex"
@@ -2852,6 +2889,16 @@ export function ControllerPage() {
             <span className="truncate">สอนคิด/8สาระ</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShowOutlineModal(true)}
+            className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
+            title="พิมพ์หัวข้อสร้างผังงาน / Tree Map / Brace Map อัตโนมัติ"
+          >
+            <Sparkles className="h-4 w-4 text-cyan-300" />
+            <span className="truncate">สร้างผัง</span>
+          </button>
+
           <div className="mt-1 border-t border-slate-800 pt-1.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
             เครื่องมือ
           </div>
@@ -2864,6 +2911,9 @@ export function ControllerPage() {
               { type: 'comment_wall', label: 'คอมเมนต์', icon: MessageSquare, cls: 'text-sky-300' },
               { type: 'buzzer', label: 'แย่งตอบ', icon: Zap, cls: 'text-rose-300' },
               { type: 'dice', label: 'ลูกเต๋า', icon: Dices, cls: 'text-purple-300' },
+              { type: 'table', label: 'ตาราง', icon: Table2, cls: 'text-teal-300' },
+              { type: 'geometry', label: 'เรขาคณิต', icon: Compass, cls: 'text-yellow-300' },
+              { type: 'calculator', label: 'คิดเลข', icon: Calculator, cls: 'text-cyan-200' },
               { type: 'qr', label: 'QR ลอย', icon: QrCode, cls: 'text-slate-200' },
             ] as const
           ).map(({ type, label, icon: Icon, cls }) => (
@@ -3046,6 +3096,50 @@ export function ControllerPage() {
                 onShadeChange={(shade: ScreenShadeState) =>
                   updateActivePage((p) => ({ ...p, shade }))
                 }
+                onSpotlightChange={(spotlight: SpotlightState) =>
+                  updateActivePage((p) => ({ ...p, spotlight }))
+                }
+                smartPen={smartPen}
+                onSmartShapeItem={(kind, box) => {
+                  const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 1);
+                  const newItem = createCanvasItem('element', {
+                    x: box.x,
+                    y: box.y,
+                    w: Math.max(0.16, box.w),
+                    h: Math.max(0.12, box.h),
+                    zIndex: maxZ + 1,
+                    data: {
+                      kind: 'element',
+                      data: sanitizeStemElementData({ elementId: kind }),
+                    },
+                  });
+                  updateActivePage(
+                    (p) => ({ ...p, items: [...p.items, newItem] }),
+                    'แปลงลายเส้นเป็นกล่องผังงาน (Smart Pen)',
+                  );
+                  setSelectedItemId(newItem.id);
+                  setInteractionMode('select');
+                }}
+                onStampCompassCircle={(geoItem, radiusNorm) => {
+                  const cx = geoItem.x + geoItem.w / 2;
+                  const cy = geoItem.y + geoItem.h / 2;
+                  const rx = radiusNorm;
+                  const ry = radiusNorm * (16 / 9);
+                  const circleStroke: WhiteboardStroke = {
+                    id: `st-compass-${Date.now()}`,
+                    tool: 'circle',
+                    color: activeColor || '#22d3ee',
+                    width: activeWidth || 4,
+                    points: [
+                      [cx - rx, cy - ry],
+                      [cx + rx, cy + ry],
+                    ],
+                  };
+                  updateActivePage(
+                    (p) => ({ ...p, strokes: [...p.strokes, circleStroke] }),
+                    'วาดวงกลมด้วยวงเวียน',
+                  );
+                }}
                 onUpdateItemGeometry={(id, patch) =>
                   updateActivePage((p) => ({
                     ...p,
@@ -3238,6 +3332,7 @@ export function ControllerPage() {
                   { id: 'highlighter', label: 'ไฮไลต์', icon: Highlighter },
                   { id: 'fill', label: 'ถังเทสี', icon: PaintBucket },
                   { id: 'eraser', label: 'ยางลบ', icon: Eraser },
+                  { id: 'stroke_eraser', label: 'ยางลบลบทั้งเส้น (แตะเส้นไหนลบเส้นนั้น)', icon: Scissors },
                   { id: 'line', label: 'เส้นตรง', icon: Minus },
                   { id: 'arrow', label: 'ลูกศร', icon: ArrowRight },
                   { id: 'rect', label: 'สี่เหลี่ยม', icon: Square },
@@ -3282,6 +3377,24 @@ export function ControllerPage() {
                 }`}
               >
                 <Feather className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSmartPen((v) => !v)}
+                title={
+                  smartPen
+                    ? 'ปิด Smart Pen (แปลงลายเส้นเป็นรูปทรง/ผังงาน)'
+                    : 'เปิด Smart Pen: วาดสี่เหลี่ยม/วงกลม/ข้าวหลามตัด/เส้นตรง แล้วแปลงเป็นรูปทรงคมชัดอัตโนมัติ (แบบ Lekh)'
+                }
+                aria-label="Smart Pen แปลงรูปทรง"
+                className={`rounded-lg p-1.5 transition ${
+                  smartPen
+                    ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/60'
+                    : 'text-slate-500 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Wand2 className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -3449,6 +3562,35 @@ export function ControllerPage() {
                 }`}
               >
                 <Eye className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateActivePage(
+                    (p) => ({
+                      ...p,
+                      spotlight: {
+                        enabled: !p.spotlight?.enabled,
+                        shape: p.spotlight?.shape ?? 'circle',
+                        x: p.spotlight?.x ?? 0.35,
+                        y: p.spotlight?.y ?? 0.3,
+                        w: p.spotlight?.w ?? 0.3,
+                        h: p.spotlight?.h ?? 0.35,
+                      },
+                    }),
+                    'สลับสปอตไลท์',
+                  )
+                }
+                title={activePage.spotlight?.enabled ? 'ปิดสปอตไลท์' : 'เปิดสปอตไลท์ส่องจุดเน้น (Spotlight)'}
+                aria-label="สลับสปอตไลท์"
+                className={`rounded-xl p-2 transition ${
+                  activePage.spotlight?.enabled
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'border border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <Flashlight className="h-3.5 w-3.5" />
               </button>
 
               <BoardBackgroundPopover
@@ -3651,6 +3793,25 @@ export function ControllerPage() {
           onClose={() => setShowSettingsModal(false)}
         />
       )}
+
+      <OutlineDiagramModal
+        open={showOutlineModal}
+        onClose={() => setShowOutlineModal(false)}
+        onGenerate={(text, kind) => {
+          const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 1);
+          const { items, connectors } = generateDiagramFromOutline(text, kind, maxZ + 1);
+          if (items.length === 0) return;
+          updateActivePage(
+            (p) => ({
+              ...p,
+              items: [...p.items, ...items],
+              connectors: [...(p.connectors ?? []), ...connectors].slice(-120),
+            }),
+            'สร้างผังจากหัวข้ออัตโนมัติ',
+          );
+          setInteractionMode('select');
+        }}
+      />
 
       <BoardContextMenu
         target={contextMenu}
