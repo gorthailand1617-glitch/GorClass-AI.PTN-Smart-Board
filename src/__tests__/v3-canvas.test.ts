@@ -2154,5 +2154,43 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(parsed?.board.pages[0].items[0].y).toBeCloseTo(-0.4, 4);
     expect(parsed?.board.pages[0].strokes[0].points[0][0]).toBeCloseTo(-0.3, 4);
     expect(parsed?.board.pages[0].strokes[0].points[1][0]).toBeCloseTo(1.8, 4);
+
+    // Movable & resizable Screen Shade state
+    board.pages[0].shade = {
+      enabled: true,
+      heightRatio: 0.35,
+      x: 0.25,
+      y: 0.15,
+      w: 0.5,
+      h: 0.35,
+    };
+    const shadeParsed = parseBoardProject(
+      serializeBoardProject({
+        title: 'Shade Test',
+        board,
+        notes: '',
+        answerKey: '',
+        roster: [],
+      }),
+    );
+    expect(shadeParsed?.board.pages[0].shade).toEqual({
+      enabled: true,
+      heightRatio: 0.35,
+      x: 0.25,
+      y: 0.15,
+      w: 0.5,
+      h: 0.35,
+    });
+    const resizedShade = computeResizedItemGeometry(
+      { x: 0.25, y: 0.15, w: 0.5, h: 0.35 },
+      'nw',
+      -0.35,
+      -0.2,
+      { minW: 0.08, minH: 0.06, minX: -4, minY: -4, maxX: 5, maxY: 5 },
+    );
+    expect(resizedShade.x).toBeCloseTo(-0.1, 4);
+    expect(resizedShade.y).toBeCloseTo(-0.05, 4);
+    expect(resizedShade.w).toBeCloseTo(0.85, 4);
+    expect(resizedShade.h).toBeCloseTo(0.55, 4);
   });
 });

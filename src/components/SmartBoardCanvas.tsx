@@ -23,8 +23,10 @@ import {
   computeBoardCameraTransform,
   computeBoardPinchCamera,
   computeBoardWheelCamera,
+  computeResizedItemGeometry,
   isDarkHexColor,
   sanitizeHexColor,
+  type ResizeHandleDirection,
 } from '../lib/canvasHelpers';
 import {
   computeConnectorGeometry,
@@ -287,7 +289,20 @@ export function SmartBoardCanvas({
   } | null>(null);
   const lastLiveSyncRef = useRef<number>(0);
   const lastLaserSyncRef = useRef<number>(0);
-  const shadeDragRef = useRef(false);
+  const [previewShadeGeom, setPreviewShadeGeom] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const shadeTransformRef = useRef<{
+    mode: 'move' | ResizeHandleDirection;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    orig: { x: number; y: number; w: number; h: number };
+    latest: { x: number; y: number; w: number; h: number };
+  } | null>(null);
 
   // Clear popup dismissal timers ONLY on component unmount so page/widget updates don't cancel active popups
   useEffect(() => {
@@ -1682,49 +1697,178 @@ export function SmartBoardCanvas({
         </div>
       )}
 
-      {/* Layer 4: Screen Shade / Curtain (ม่านบังเฉลย) */}
-      {page.shade?.enabled && (
-        <div
-          style={{
-            height: `${Math.max(10, Math.min(100, page.shade.heightRatio * 100))}%`,
-            opacity: interactive ? 0.82 : 0.98,
-          }}
-          className="absolute inset-x-0 bottom-0 z-30 flex flex-col justify-between border-t-4 border-cyan-400 bg-slate-950/95 backdrop-blur-md transition-all duration-75"
-        >
-          {interactive ? (
+      {/* Layer 4: Screen Shade / Curtain (ม่านบังเฉลย — ย้ายและปรับขนาดอิสระ 8 ทิศทาง) */}
+      {page.shade?.enabled &&
+        (() => {
+          const fallbackH = Math.max(0.06, Math.min(1, page.shade.heightRatio ?? 0.5));
+          const sx = previewShadeGeom?.x ?? page.shade.x ?? 0;
+          const sy = previewShadeGeom?.y ?? page.shade.y ?? 1 - fallbackH;
+          const sw = previewShadeGeom?.w ?? page.shade.w ?? 1;
+          const sh = previewShadeGeom?.h ?? page.shade.h ?? fallbackH;
+
+          const beginShadeTransform = (
+            mode: 'move' | ResizeHandleDirection,
+            e: ReactPointerEvent<HTMLElement>,
+          ) => {
+            if (!interactive) return;
+            e.preventDefault();
+            e.stopPropagation();
+            (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+            const orig = { x: sx, y: sy, w: sw, h: sh };
+            shadeTransformRef.current = {
+              mode,
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              orig,
+              latest: orig,
+            };
+          };
+
+          const moveShadeTransform = (e: ReactPointerEvent<HTMLElement>) => {
+            const st = shadeTransformRef.current;
+            if (!st || st.pointerId !== e.pointerId || !boardRef.current) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = boardRef.current.getBoundingClientRect();
+            const scale = Math.max(0.25, activeCamera.zoom);
+            const dx = (e.clientX - st.startX) / (Math.max(1, rect.width) * scale);
+            const dy = (e.clientY - st.startY) / (Math.max(1, rect.height) * scale);
+            const nextGeom =
+              st.mode === 'move'
+                ? {
+                    x: Math.max(-4, Math.min(5 - st.orig.w, Math.round((st.orig.x + dx) * 1000) / 1000)),
+                    y: Math.max(-4, Math.min(5 - st.orig.h, Math.round((st.orig.y + dy) * 1000) / 1000)),
+                    w: st.orig.w,
+                    h: st.orig.h,
+                  }
+                : computeResizedItemGeometry(st.orig, st.mode, dx, dy, {
+                    minW: 0.08,
+                    minH: 0.06,
+                    minX: -4,
+                    minY: -4,
+                    maxX: 5,
+                    maxY: 5,
+                  });
+            st.latest = nextGeom;
+            setPreviewShadeGeom(nextGeom);
+            const now = Date.now();
+            if (now - lastLiveSyncRef.current >= 40) {
+              lastLiveSyncRef.current = now;
+              onShadeChange?.({
+                enabled: true,
+                heightRatio: Math.max(0.06, Math.min(1, nextGeom.h)),
+                ...nextGeom,
+              });
+            }
+          };
+
+          const endShadeTransform = (e: ReactPointerEvent<HTMLElement>) => {
+            const st = shadeTransformRef.current;
+            if (!st || st.pointerId !== e.pointerId) return;
+            shadeTransformRef.current = null;
+            setPreviewShadeGeom(null);
+            if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+              (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+            }
+            onShadeChange?.({
+              enabled: true,
+              heightRatio: Math.max(0.06, Math.min(1, st.latest.h)),
+              ...st.latest,
+            });
+          };
+
+          return (
             <div
               onPointerDown={(e) => {
-                e.preventDefault();
-                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                shadeDragRef.current = true;
+                if (interactive) e.stopPropagation();
               }}
-              onPointerMove={(e) => {
-                if (!shadeDragRef.current || !boardRef.current) return;
-                const rect = boardRef.current.getBoundingClientRect();
-                const ratioFromBottom = 1 - (e.clientY - rect.top) / Math.max(1, rect.height);
-                onShadeChange?.({
-                  enabled: true,
-                  heightRatio: Math.max(0.1, Math.min(0.95, Math.round(ratioFromBottom * 100) / 100)),
-                });
+              style={{
+                left: `${sx * 100}%`,
+                top: `${sy * 100}%`,
+                width: `${sw * 100}%`,
+                height: `${sh * 100}%`,
+                opacity: interactive ? 0.8 : 0.98,
               }}
-              onPointerUp={(e) => {
-                shadeDragRef.current = false;
-                if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
-                  (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-                }
-              }}
-              className="flex cursor-ns-resize items-center justify-center gap-2 bg-cyan-500/20 py-1.5 text-xs font-bold text-cyan-200 touch-none"
+              className="group/shade absolute z-30 flex flex-col justify-between rounded-xl border-2 border-cyan-400 bg-slate-950/95 shadow-2xl backdrop-blur-md"
             >
-              <Eye className="h-3.5 w-3.5" />
-              ลากขึ้น-ลงเพื่อเปิด/ปิดม่านบังเฉลย ({Math.round((1 - page.shade.heightRatio) * 100)}% ที่เปิดให้เด็กเห็น)
+              {interactive ? (
+                <>
+                  {/* Draggable Header */}
+                  <div
+                    onPointerDown={(e) => beginShadeTransform('move', e)}
+                    onPointerMove={moveShadeTransform}
+                    onPointerUp={endShadeTransform}
+                    onPointerCancel={endShadeTransform}
+                    className="flex cursor-grab active:cursor-grabbing items-center justify-between gap-2 rounded-t-[10px] bg-cyan-500/20 px-2.5 py-1 text-[11px] font-bold text-cyan-200 touch-none"
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      <Eye className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">ม่านบังเฉลย (ลากย้าย / ปรับขนาด 8 ด้าน)</span>
+                    </span>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() =>
+                        onShadeChange?.({
+                          enabled: false,
+                          heightRatio: Math.max(0.06, Math.min(1, sh)),
+                          x: sx,
+                          y: sy,
+                          w: sw,
+                          h: sh,
+                        })
+                      }
+                      title="ปิดม่านบังเฉลย"
+                      className="rounded p-0.5 text-cyan-200 hover:bg-rose-500/30 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Draggable Body */}
+                  <div
+                    onPointerDown={(e) => beginShadeTransform('move', e)}
+                    onPointerMove={moveShadeTransform}
+                    onPointerUp={endShadeTransform}
+                    onPointerCancel={endShadeTransform}
+                    className="flex flex-1 cursor-grab active:cursor-grabbing items-center justify-center px-3 text-center text-xs font-semibold text-slate-400 touch-none"
+                  >
+                    <span>ฝั่งครูกึ่งโปร่งใส • จอใหญ่เด็กมองไม่เห็น ({Math.round(sw * 100)}% × {Math.round(sh * 100)}%)</span>
+                  </div>
+
+                  {/* 8-Point Resize Handles */}
+                  {(
+                    [
+                      { dir: 'n', cls: 'inset-x-3 -top-1 h-2 cursor-ns-resize' },
+                      { dir: 's', cls: 'inset-x-3 -bottom-1 h-2 cursor-ns-resize' },
+                      { dir: 'w', cls: 'inset-y-3 -left-1 w-2 cursor-ew-resize' },
+                      { dir: 'e', cls: 'inset-y-3 -right-1 w-2 cursor-ew-resize' },
+                      { dir: 'nw', cls: '-left-1.5 -top-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-cyan-400' },
+                      { dir: 'ne', cls: '-right-1.5 -top-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-white bg-cyan-400' },
+                      { dir: 'sw', cls: '-left-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nesw-resize rounded-full border-2 border-white bg-cyan-400' },
+                      { dir: 'se', cls: '-right-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-full border-2 border-white bg-cyan-400' },
+                    ] as const
+                  ).map(({ dir, cls }) => (
+                    <div
+                      key={dir}
+                      onPointerDown={(e) => beginShadeTransform(dir, e)}
+                      onPointerMove={moveShadeTransform}
+                      onPointerUp={endShadeTransform}
+                      onPointerCancel={endShadeTransform}
+                      title="ลากเพื่อปรับขนาดม่านบังเฉลย"
+                      className={`absolute z-40 touch-none ${cls}`}
+                    />
+                  ))}
+                </>
+              ) : (
+                <div className="flex h-full items-center justify-center px-4 text-center text-lg font-bold text-slate-400">
+                  ม่านบังคำตอบ (รอครูเปิดเฉลย)
+                </div>
+              )}
             </div>
-          ) : (
-            <div className="flex h-full items-center justify-center text-lg font-bold text-slate-500">
-              ม่านบังคำตอบ (รอครูเปิดทีละส่วน)
-            </div>
-          )}
-        </div>
-        )}
+          );
+        })()}
         </div>
 
         {/* Layer 3: Full-Viewport Ink Drawing + Shapes + Laser Pointer (screen-locked for crisp zoom & infinite pan) */}

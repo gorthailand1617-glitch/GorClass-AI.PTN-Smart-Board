@@ -459,6 +459,10 @@ export interface CanvasItem {
 export interface ScreenShadeState {
   enabled: boolean;
   heightRatio: number;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
 }
 
 export interface LaserPointerState {

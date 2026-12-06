@@ -988,10 +988,14 @@ export function computeResizedItemGeometry(
   direction: ResizeHandleDirection,
   dx: number,
   dy: number,
-  limits?: { minW?: number; minH?: number }
+  limits?: { minW?: number; minH?: number; minX?: number; minY?: number; maxX?: number; maxY?: number }
 ): { x: number; y: number; w: number; h: number } {
   const minW = limits?.minW ?? 0.16;
   const minH = limits?.minH ?? 0.14;
+  const boundMinX = limits?.minX ?? 0;
+  const boundMinY = limits?.minY ?? 0;
+  const boundMaxX = limits?.maxX ?? 1;
+  const boundMaxY = limits?.maxY ?? 1;
 
   let x = orig.x;
   let y = orig.y;
@@ -999,22 +1003,22 @@ export function computeResizedItemGeometry(
   let h = orig.h;
 
   if (direction.includes('e')) {
-    const maxW = Math.max(minW, 1 - orig.x);
+    const maxW = Math.max(minW, boundMaxX - orig.x);
     w = Math.max(minW, Math.min(maxW, orig.w + dx));
   } else if (direction.includes('w')) {
     const origRight = orig.x + orig.w;
-    const maxX = Math.max(0, origRight - minW);
-    x = Math.max(0, Math.min(maxX, orig.x + dx));
+    const maxX = Math.max(boundMinX, origRight - minW);
+    x = Math.max(boundMinX, Math.min(maxX, orig.x + dx));
     w = Math.max(minW, origRight - x);
   }
 
   if (direction.includes('s')) {
-    const maxH = Math.max(minH, 1 - orig.y);
+    const maxH = Math.max(minH, boundMaxY - orig.y);
     h = Math.max(minH, Math.min(maxH, orig.h + dy));
   } else if (direction.includes('n')) {
     const origBottom = orig.y + orig.h;
-    const maxY = Math.max(0, origBottom - minH);
-    y = Math.max(0, Math.min(maxY, orig.y + dy));
+    const maxY = Math.max(boundMinY, origBottom - minH);
+    y = Math.max(boundMinY, Math.min(maxY, orig.y + dy));
     h = Math.max(minH, origBottom - y);
   }
 

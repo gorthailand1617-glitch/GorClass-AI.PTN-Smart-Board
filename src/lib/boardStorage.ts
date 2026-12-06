@@ -530,8 +530,20 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
             ? {
                 enabled: p.shade.enabled,
                 heightRatio: Number.isFinite(p.shade.heightRatio)
-                  ? Math.max(0.1, Math.min(1, p.shade.heightRatio))
+                  ? Math.max(0.06, Math.min(1, p.shade.heightRatio))
                   : 0.5,
+                ...(typeof p.shade.x === 'number' && Number.isFinite(p.shade.x)
+                  ? { x: Math.max(-4, Math.min(5, p.shade.x)) }
+                  : {}),
+                ...(typeof p.shade.y === 'number' && Number.isFinite(p.shade.y)
+                  ? { y: Math.max(-4, Math.min(5, p.shade.y)) }
+                  : {}),
+                ...(typeof p.shade.w === 'number' && Number.isFinite(p.shade.w)
+                  ? { w: Math.max(0.08, Math.min(5, p.shade.w)) }
+                  : {}),
+                ...(typeof p.shade.h === 'number' && Number.isFinite(p.shade.h)
+                  ? { h: Math.max(0.06, Math.min(5, p.shade.h)) }
+                  : {}),
               }
             : { enabled: false, heightRatio: 0.5 },
         brainstorm: sanitizeBrainstormConfig(p.brainstorm),
