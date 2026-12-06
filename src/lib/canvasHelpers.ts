@@ -21,6 +21,7 @@ import type {
   TextFontFamily,
   WebBrowserData,
   WhiteboardBackground,
+  WhiteboardStroke,
   WhiteboardTool,
 } from '../types';
 import { DEFAULT_BROWSER_URL, isInteractiveAppBrowserUrl, isSafeMediaImageSrc, parseBrowserUrl } from './mediaParser';
@@ -60,15 +61,30 @@ export function getTextFontStack(family: TextFontFamily): string {
   if (family === 'display') return '"Kanit", "Prompt", ui-sans-serif, system-ui, sans-serif';
   if (family === 'serif') return '"Sarabun", Georgia, Cambria, "Times New Roman", serif';
   if (family === 'mono') return '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+  if (family === 'mali') return '"Mali", "Prompt", ui-sans-serif, cursive, sans-serif';
+  if (family === 'charm') return '"Charm", "Sarabun", cursive, serif';
+  if (family === 'chakra') return '"Chakra Petch", "Prompt", ui-sans-serif, sans-serif';
+  if (family === 'caveat') return '"Caveat", "Mali", cursive, sans-serif';
   return '"Prompt", "Noto Sans Thai", ui-sans-serif, system-ui, sans-serif';
 }
+
+const ALLOWED_TEXT_FONTS = new Set<TextFontFamily>([
+  'sans',
+  'display',
+  'serif',
+  'mono',
+  'mali',
+  'charm',
+  'chakra',
+  'caveat',
+]);
 
 export function sanitizeTextBoxData(raw: Partial<TextBoxData> | null | undefined): TextBoxData {
   const src = raw && typeof raw === 'object' ? raw : {};
   const rawFont = src.fontFamily;
   const fontFamily: TextFontFamily =
-    rawFont === 'display' || rawFont === 'serif' || rawFont === 'mono' || rawFont === 'sans'
-      ? rawFont
+    typeof rawFont === 'string' && ALLOWED_TEXT_FONTS.has(rawFont as TextFontFamily)
+      ? (rawFont as TextFontFamily)
       : 'sans';
   const rawAlign = src.align;
   const align: TextAlign =
@@ -516,6 +532,23 @@ export function createCanvasItem(
       data: {
         kind: 'formula',
         data: { formula: 'x = (-b ± √(b² - 4ac)) / 2a', title: 'สูตรคณิตศาสตร์', color: '#38bdf8' },
+      },
+      ...overrides,
+    };
+  }
+
+  if (type === 'drawing') {
+    return {
+      id,
+      type,
+      x: 0.25,
+      y: 0.25,
+      w: 0.2,
+      h: 0.2,
+      zIndex,
+      data: {
+        kind: 'drawing',
+        data: { strokes: [] },
       },
       ...overrides,
     };
@@ -1553,5 +1586,71 @@ export function computeFitAllBoardCamera(page: CanvasPage): BoardCameraState {
     panX: 0.5 - cx * zoom,
     panY: 0.5 - cy * zoom,
     syncToStage,
+  });
+}
+
+/**
+ * Convert a finished WhiteboardStroke into a movable, resizable 'drawing' CanvasItem
+ * whose stroke coordinates are normalized [0..1] inside the item's bounding box.
+ */
+export function convertStrokeToDrawingItem(
+  stroke: WhiteboardStroke,
+  zIndex = 20,
+): CanvasItem {
+  const pts = stroke.points.length > 0 ? stroke.points : ([[0.5, 0.5]] as Array<[number, number]>);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [px, py] of pts) {
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
+  }
+
+  const pad = Math.max(0.014, (stroke.width || 4) / 1400);
+  const minW = 0.055;
+  const minH = 0.055;
+
+  let x = minX - pad;
+  let y = minY - pad;
+  let w = maxX - minX + pad * 2;
+  let h = maxY - minY + pad * 2;
+
+  if (w < minW) {
+    const cx = x + w / 2;
+    w = minW;
+    x = cx - w / 2;
+  }
+  if (h < minH) {
+    const cy = y + h / 2;
+    h = minH;
+    y = cy - h / 2;
+  }
+
+  x = Math.max(0, Math.min(1 - w, x));
+  y = Math.max(0, Math.min(1 - h, y));
+
+  const relPoints: Array<[number, number]> = pts.map(([px, py]) => [
+    (px - x) / Math.max(0.001, w),
+    (py - y) / Math.max(0.001, h),
+  ]);
+
+  const relStroke: WhiteboardStroke = {
+    ...stroke,
+    points: relPoints,
+  };
+
+  return createCanvasItem('drawing', {
+    x: Number(x.toFixed(4)),
+    y: Number(y.toFixed(4)),
+    w: Number(w.toFixed(4)),
+    h: Number(h.toFixed(4)),
+    zIndex,
+    data: {
+      kind: 'drawing',
+      data: { strokes: [relStroke] },
+    },
   });
 }

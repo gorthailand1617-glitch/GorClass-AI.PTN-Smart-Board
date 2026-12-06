@@ -80,6 +80,7 @@ import { BrandFooter } from '../components/BrandFooter';
 import { CoBoardControlPopover } from '../components/CoBoardControlPopover';
 import { CameraControlBar } from '../components/CameraControlBar';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { HandwritingToFontModal } from '../components/HandwritingToFontModal';
 import { LayerManagerPopover } from '../components/LayerManagerPopover';
 import { OutlineDiagramModal } from '../components/OutlineDiagramModal';
 import { PrintablePinCard } from '../components/PrintablePinCard';
@@ -298,6 +299,7 @@ export function ControllerPage() {
   const [smartPen, setSmartPen] = useState(false);
   const [stylusOnly, setStylusOnly] = useState(false);
   const [showOutlineModal, setShowOutlineModal] = useState(false);
+  const [showHandwritingModal, setShowHandwritingModal] = useState(false);
   const [showLayerManager, setShowLayerManager] = useState(false);
   const [showWebImageModal, setShowWebImageModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -3291,6 +3293,20 @@ export function ControllerPage() {
                   setSelectedItemId(newItem.id);
                   setInteractionMode('select');
                 }}
+                onConvertStrokeToItem={(newItem, strokeIdToRemove, switchToSelect) => {
+                  updateActivePage(
+                    (p) => ({
+                      ...p,
+                      strokes: p.strokes.filter((s) => s.id !== strokeIdToRemove),
+                      items: [...p.items, newItem],
+                    }),
+                    'แปลงลายเส้นเป็นวัตถุ',
+                  );
+                  setSelectedItemId(newItem.id);
+                  if (switchToSelect) {
+                    setInteractionMode('select');
+                  }
+                }}
                 onStampCompassCircle={(geoItem, radiusNorm) => {
                   const cx = geoItem.x + geoItem.w / 2;
                   const cy = geoItem.y + geoItem.h / 2;
@@ -3605,6 +3621,26 @@ export function ControllerPage() {
                 <Type className="h-3.5 w-3.5" />
               </button>
 
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setAutoFocusTextItemId(null);
+                  setLassoSelection(null);
+                  setShowHandwritingModal(true);
+                }}
+                title="เขียนลายมือแปลงเป็นฟ้อนท์สวยๆ"
+                aria-label="เขียนลายมือแปลงเป็นฟ้อนท์สวยๆ"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                  showHandwritingModal
+                    ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
+                    : 'text-cyan-200 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ลายมือ→ฟ้อนท์</span>
+              </button>
+
               <span className="mx-0.5 h-5 w-px bg-slate-700/80" />
 
               <button
@@ -3908,6 +3944,37 @@ export function ControllerPage() {
         initialFilter={stemPickerFilter}
         onClose={() => setShowStemPicker(false)}
         onSelectElement={handleAddStemElement}
+      />
+
+      <HandwritingToFontModal
+        open={showHandwritingModal}
+        defaultColor={activeColor}
+        onClose={() => setShowHandwritingModal(false)}
+        onInsertText={({ text, fontFamily, color, fontSize }) => {
+          const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+          const created = createCanvasItem('text', {
+            x: 0.25,
+            y: 0.35,
+            w: Math.min(0.65, Math.max(0.24, text.length * 0.022 + 0.1)),
+            h: 0.14,
+            zIndex: maxZ + 1,
+            data: {
+              kind: 'text',
+              data: sanitizeTextBoxData({
+                text,
+                fontFamily,
+                color,
+                fontSize,
+              }),
+            },
+          });
+          updateActivePage(
+            (p) => ({ ...p, items: [...p.items, created] }),
+            'แปลงลายมือเป็นข้อความฟ้อนท์',
+          );
+          setSelectedItemId(created.id);
+          setInteractionMode('select');
+        }}
       />
 
       <CoBoardControlPopover

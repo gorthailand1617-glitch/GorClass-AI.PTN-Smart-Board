@@ -212,7 +212,8 @@ export type CanvasItemType =
   | 'geometry'
   | 'calculator'
   | 'formula'
-  | 'facecam';
+  | 'facecam'
+  | 'drawing';
 
 export type StemElementId =
   | 'coord_xy'
@@ -402,7 +403,15 @@ export interface QrWidgetData {
   title: string;
 }
 
-export type TextFontFamily = 'sans' | 'display' | 'serif' | 'mono';
+export type TextFontFamily =
+  | 'sans'
+  | 'display'
+  | 'serif'
+  | 'mono'
+  | 'mali'
+  | 'charm'
+  | 'chakra'
+  | 'caveat';
 export type TextAlign = 'left' | 'center' | 'right';
 export type TextBgStyle = 'none' | 'dark' | 'light' | 'tinted';
 
@@ -488,6 +497,10 @@ export interface FaceCamData {
   label?: string;
 }
 
+export interface DrawingData {
+  strokes: WhiteboardStroke[];
+}
+
 export type CanvasItemData =
   | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
   | { kind: 'browser'; data: WebBrowserData }
@@ -507,7 +520,8 @@ export type CanvasItemData =
   | { kind: 'geometry'; data: GeometryToolData }
   | { kind: 'calculator'; data: CalculatorData }
   | { kind: 'formula'; data: FormulaData }
-  | { kind: 'facecam'; data: FaceCamData };
+  | { kind: 'facecam'; data: FaceCamData }
+  | { kind: 'drawing'; data: DrawingData };
 
 export interface CanvasItem {
   id: string;

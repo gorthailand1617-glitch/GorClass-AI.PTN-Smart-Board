@@ -22,6 +22,7 @@ import {
   computePinchViewport,
   computeResizedItemGeometry,
   computeWheelViewport,
+  convertStrokeToDrawingItem,
   createCanvasItem,
   createDefaultCanvasBoard,
   encodePresenterCommand,
@@ -2368,5 +2369,50 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
         label: 'ครูกอล์ฟ',
       },
     });
+  });
+
+  it('converts finished strokes into movable/resizable drawing objects & preserves handwriting fonts', () => {
+    const drawingItem = convertStrokeToDrawingItem(
+      {
+        id: 'st-demo-1',
+        tool: 'arrow',
+        color: '#38bdf8',
+        width: 5,
+        points: [
+          [0.2, 0.3],
+          [0.5, 0.45],
+        ],
+      },
+      12,
+    );
+    expect(drawingItem.type).toBe('drawing');
+    expect(drawingItem.w).toBeGreaterThan(0.25);
+    expect(drawingItem.h).toBeGreaterThan(0.1);
+    expect(drawingItem.data.kind).toBe('drawing');
+    if (drawingItem.data.kind === 'drawing') {
+      expect(drawingItem.data.data.strokes).toHaveLength(1);
+      expect(drawingItem.data.data.strokes[0].tool).toBe('arrow');
+    }
+
+    const txt = sanitizeTextBoxData({
+      text: 'สวัสดีฟ้อนท์ลายมือ',
+      fontFamily: 'mali',
+      fontSize: 36,
+      color: '#fde047',
+    });
+    expect(txt.fontFamily).toBe('mali');
+
+    const board = createDefaultCanvasBoard();
+    board.pages[0].items.push(drawingItem);
+    const parsed = parseBoardProject(
+      serializeBoardProject({
+        title: 'Drawing Object & Fonts',
+        board,
+        notes: '',
+        answerKey: '',
+        roster: [],
+      }),
+    );
+    expect(parsed?.board.pages[0].items[0]?.type).toBe('drawing');
   });
 });

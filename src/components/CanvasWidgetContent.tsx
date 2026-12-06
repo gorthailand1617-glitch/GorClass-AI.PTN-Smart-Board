@@ -60,6 +60,7 @@ import type {
 } from '../types';
 import { CalculatorWidget } from './CalculatorWidget';
 import { Dice3DCube } from './Dice3DCube';
+import { DrawingWidget } from './DrawingWidget';
 import { FaceCamWidget } from './FaceCamWidget';
 import { FormulaWidget } from './FormulaWidget';
 import { GeometryToolWidget } from './GeometryToolWidget';
@@ -562,6 +563,11 @@ export function CanvasWidgetContent({
         }
       />
     );
+  }
+
+  // 4.13 VECTOR DRAWING OBJECT (auto-converted from finished strokes)
+  if (data.kind === 'drawing') {
+    return <DrawingWidget data={data.data} />;
   }
 
   // 5. MULTI-PHASE & CUSTOM COUNTDOWN / STOPWATCH TIMER

@@ -193,9 +193,13 @@ export function TextFormatFloatingBar({
         aria-label="รูปแบบตัวอักษร"
         className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] font-semibold text-slate-200 outline-none"
       >
-        <option value="sans">ปกติ (Sans)</option>
-        <option value="display">หัวข้อ (Display)</option>
-        <option value="serif">มีเชิง (Serif)</option>
+        <option value="sans">ปกติ (Prompt)</option>
+        <option value="display">หัวข้อ (Kanit)</option>
+        <option value="serif">สารบรรณ (Sarabun)</option>
+        <option value="mali">ลายมือน่ารัก (Mali)</option>
+        <option value="charm">ลายมืออ่อนช้อย (Charm)</option>
+        <option value="chakra">วิทย์/เทค (Chakra Petch)</option>
+        <option value="caveat">ลายมืออังกฤษ (Caveat)</option>
         <option value="mono">โค้ด (Mono)</option>
       </select>
 

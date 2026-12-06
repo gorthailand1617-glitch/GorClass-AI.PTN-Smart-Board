@@ -48,6 +48,7 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'calculator',
   'formula',
   'facecam',
+  'drawing',
 ]);
 
 const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
@@ -400,6 +401,22 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
           : {}),
         color: fc,
       },
+    };
+  } else if (itemData.kind === 'drawing') {
+    const rawStrokes = Array.isArray(itemData.data?.strokes) ? itemData.data.strokes : [];
+    const safeStrokes = rawStrokes.slice(0, 50).map((s) => ({
+      ...s,
+      id: typeof s.id === 'string' && s.id ? s.id : `ds-${Math.random().toString(36).slice(2, 8)}`,
+      points: Array.isArray(s.points)
+        ? s.points.slice(0, 600).map((p) => [
+            Math.max(-0.2, Math.min(1.2, Number(p[0]) || 0)),
+            Math.max(-0.2, Math.min(1.2, Number(p[1]) || 0)),
+          ] as [number, number])
+        : [],
+    }));
+    nextItem.data = {
+      kind: 'drawing',
+      data: { strokes: safeStrokes },
     };
   } else if (itemData.kind === 'facecam') {
     const fc = itemData.data;

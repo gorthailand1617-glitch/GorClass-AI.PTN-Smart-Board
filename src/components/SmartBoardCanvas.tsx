@@ -24,6 +24,7 @@ import {
   computeBoardPinchCamera,
   computeBoardWheelCamera,
   computeResizedItemGeometry,
+  convertStrokeToDrawingItem,
   isDarkHexColor,
   sanitizeHexColor,
   type ResizeHandleDirection,
@@ -137,6 +138,7 @@ interface SmartBoardCanvasProps {
     kind: 'flowchart_process' | 'flowchart_decision',
     box: { x: number; y: number; w: number; h: number },
   ) => void;
+  onConvertStrokeToItem?: (item: CanvasItem, strokeIdToRemove: string, switchToSelect: boolean) => void;
   onUpdateItemGeometry?: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
   onUpdateItemViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onBringItemToFront?: (id: string) => void;
@@ -208,6 +210,7 @@ export function SmartBoardCanvas({
   smartPen = false,
   stylusOnly = false,
   onSmartShapeItem,
+  onConvertStrokeToItem,
   onUpdateItemGeometry,
   onUpdateItemViewport,
   onBringItemToFront,
@@ -623,6 +626,21 @@ export function SmartBoardCanvas({
       const hitId = findHitStrokeId(page.strokes, pt);
       if (hitId) {
         onStrokesChange?.(page.strokes.filter((s) => s.id !== hitId));
+        return;
+      }
+      const hitDrawing = [...page.items]
+        .reverse()
+        .find(
+          (it) =>
+            it.type === 'drawing' &&
+            !it.locked &&
+            pt[0] >= it.x &&
+            pt[0] <= it.x + it.w &&
+            pt[1] >= it.y &&
+            pt[1] <= it.y + it.h,
+        );
+      if (hitDrawing) {
+        onDeleteItem?.(hitDrawing.id);
       }
       return;
     }
@@ -676,6 +694,21 @@ export function SmartBoardCanvas({
       const hitId = findHitStrokeId(page.strokes, pt);
       if (hitId) {
         onStrokesChange?.(page.strokes.filter((s) => s.id !== hitId));
+        return;
+      }
+      const hitDrawing = [...page.items]
+        .reverse()
+        .find(
+          (it) =>
+            it.type === 'drawing' &&
+            !it.locked &&
+            pt[0] >= it.x &&
+            pt[0] <= it.x + it.w &&
+            pt[1] >= it.y &&
+            pt[1] <= it.y + it.h,
+        );
+      if (hitDrawing) {
+        onDeleteItem?.(hitDrawing.id);
       }
       return;
     }
@@ -764,6 +797,7 @@ export function SmartBoardCanvas({
     draftRef.current = null;
     setDraftStroke(null);
     if (finished && finished.points.length > 0) {
+      const maxZ = page.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
       if (smartPen && finished.tool === 'pen') {
         const recognized = recognizeSmartInkStroke(finished.points);
         if (recognized) {
@@ -774,6 +808,14 @@ export function SmartBoardCanvas({
               points: recognized.points,
               widths: undefined,
             };
+            if (onConvertStrokeToItem) {
+              onConvertStrokeToItem(
+                convertStrokeToDrawingItem(converted, maxZ + 1),
+                finished.id,
+                true,
+              );
+              return;
+            }
             onStrokesChange?.(upsertStroke(page.strokes, converted));
             return;
           }
@@ -796,11 +838,32 @@ export function SmartBoardCanvas({
                 ],
                 widths: undefined,
               };
+              if (onConvertStrokeToItem) {
+                onConvertStrokeToItem(
+                  convertStrokeToDrawingItem(converted, maxZ + 1),
+                  finished.id,
+                  true,
+                );
+                return;
+              }
               onStrokesChange?.(upsertStroke(page.strokes, converted));
               return;
             }
           }
         }
+      }
+      if (onConvertStrokeToItem) {
+        const isShapeTool =
+          finished.tool === 'line' ||
+          finished.tool === 'arrow' ||
+          finished.tool === 'rect' ||
+          finished.tool === 'circle';
+        onConvertStrokeToItem(
+          convertStrokeToDrawingItem(finished, maxZ + 1),
+          finished.id,
+          isShapeTool,
+        );
+        return;
       }
       onStrokesChange?.(upsertStroke(page.strokes, finished));
     }
@@ -1539,7 +1602,8 @@ export function SmartBoardCanvas({
                 const isTextItem = item.type === 'text';
                 const isStickyItem = item.type === 'sticky';
                 const isElementItem = item.type === 'element';
-                const isFramelessItem = isTextItem || isStickyItem || isElementItem;
+                const isDrawingItem = item.type === 'drawing';
+                const isFramelessItem = isTextItem || isStickyItem || isElementItem || isDrawingItem;
                 const autoHideChrome =
                   isFramelessItem ||
                   (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
