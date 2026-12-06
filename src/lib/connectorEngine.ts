@@ -27,6 +27,9 @@ export const STEM_ELEMENT_IDS: ReadonlyArray<StemElementId> = [
   'thermometer',
   'flowchart_decision',
   'flowchart_process',
+  'flowchart_start_end',
+  'flowchart_io',
+  'flowchart_loop',
   'thinking_circle_map',
   'thinking_bubble_map',
   'thinking_double_bubble',
@@ -131,11 +134,35 @@ export const STEM_ELEMENT_CATALOG: ReadonlyArray<StemElementMeta> = [
   },
   {
     id: 'flowchart_process',
-    label: 'ผังงาน Start/Process',
+    label: 'ผังงาน: กระบวนการ',
     category: 'flowchart',
-    defaultW: 0.24,
-    defaultH: 0.3,
+    defaultW: 0.22,
+    defaultH: 0.16,
     defaultAccent: '#38bdf8',
+  },
+  {
+    id: 'flowchart_start_end',
+    label: 'ผังงาน: เริ่มต้น / จบ',
+    category: 'flowchart',
+    defaultW: 0.2,
+    defaultH: 0.13,
+    defaultAccent: '#10b981',
+  },
+  {
+    id: 'flowchart_io',
+    label: 'ผังงาน: รับ/แสดงผล',
+    category: 'flowchart',
+    defaultW: 0.23,
+    defaultH: 0.16,
+    defaultAccent: '#f59e0b',
+  },
+  {
+    id: 'flowchart_loop',
+    label: 'ผังงาน: วนซ้ำ / ย่อย',
+    category: 'flowchart',
+    defaultW: 0.22,
+    defaultH: 0.16,
+    defaultAccent: '#a78bfa',
   },
   // Math extras
   {
@@ -413,10 +440,20 @@ export function sanitizeStemElementData(raw: unknown): StemElementData {
   const meta = STEM_ELEMENT_CATALOG.find((m) => m.id === elementId);
   const label =
     typeof src.label === 'string' && src.label.trim() ? src.label.trim().slice(0, 60) : undefined;
+  const yesLabel =
+    typeof src.yesLabel === 'string' && src.yesLabel.trim()
+      ? src.yesLabel.trim().slice(0, 24)
+      : undefined;
+  const noLabel =
+    typeof src.noLabel === 'string' && src.noLabel.trim()
+      ? src.noLabel.trim().slice(0, 24)
+      : undefined;
   const accentColor = cleanHex(src.accentColor, meta?.defaultAccent ?? '#22d3ee');
   return {
     elementId,
     ...(label ? { label } : {}),
+    ...(yesLabel ? { yesLabel } : {}),
+    ...(noLabel ? { noLabel } : {}),
     accentColor,
   };
 }

@@ -103,6 +103,7 @@ interface SmartBoardCanvasProps {
   autoFocusTextItemId?: string | null;
   onSelectItem?: (id: string | null) => void;
   onPlaceText?: (nx: number, ny: number) => void;
+  onCopyItem?: (id: string) => void;
   onDuplicateItem?: (id: string) => void;
   lassoSelection?: LassoSelectionState | null;
   onLassoSelectionChange?: (next: LassoSelectionState | null) => void;
@@ -139,7 +140,7 @@ interface SmartBoardCanvasProps {
     ny: number;
   }) => void;
   velocityInk?: boolean;
-  onCreateConnector?: (fromId: string, toId: string) => void;
+  onCreateConnector?: (fromId: string, toId: string, label?: string) => void;
   onUpdateConnector?: (id: string, patch: Partial<CanvasConnector>) => void;
   onDeleteConnector?: (id: string) => void;
   previewFrameZoom?: boolean;
@@ -174,6 +175,7 @@ export function SmartBoardCanvas({
   autoFocusTextItemId,
   onSelectItem,
   onPlaceText,
+  onCopyItem,
   onDuplicateItem,
   lassoSelection,
   onLassoSelectionChange,
@@ -216,6 +218,7 @@ export function SmartBoardCanvas({
   const [mirrorScale, setMirrorScale] = useState<number>(1);
   const [isExternalDragOver, setIsExternalDragOver] = useState(false);
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
+  const connectSourcePortRef = useRef<'top' | 'right' | 'bottom' | 'left' | null>(null);
   const [selectedConnectorId, setSelectedConnectorId] = useState<string | null>(null);
   const lastInkTsRef = useRef<number>(0);
   const lastWidthFactorRef = useRef<number>(1);
@@ -1081,10 +1084,10 @@ export function SmartBoardCanvas({
           </div>
         </div>
       )}
-      {interactive && interactionMode === 'connect' && (
+      {interactive && (interactionMode === 'connect' || Boolean(connectSourceId)) && (
         <div className="pointer-events-none absolute left-1/2 top-3 z-50 -translate-x-1/2 rounded-full border border-cyan-400/60 bg-slate-950/90 px-3.5 py-1 text-[11px] font-bold text-cyan-200 shadow-xl">
           {connectSourceId
-            ? 'คลิกการ์ด/วัตถุปลายทางเพื่อเชื่อมเส้น Mind Map'
+            ? 'คลิกกล่อง/วัตถุปลายทางเพื่อเชื่อมเส้น (คลิกพื้นที่ว่างเพื่อยกเลิก)'
             : 'โหมดโยงเส้น: คลิกวัตถุต้นทาง -> คลิกวัตถุปลายทาง'}
         </div>
       )}
@@ -1433,18 +1436,34 @@ export function SmartBoardCanvas({
                     frameless={isFramelessItem}
                     isLightBoard={isLightBoard}
                     selected={isSelectedOrConnectSource}
+                    isConnectSource={connectSourceId === item.id}
                     boardZoom={activeCamera.zoom}
                     boardRef={boardRef}
                     onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
                     onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
                     onSelect={(id) => {
-                      if (interactive && interactionMode === 'connect') {
+                      if (interactive && (interactionMode === 'connect' || Boolean(connectSourceId))) {
                         if (!connectSourceId) {
+                          connectSourcePortRef.current = null;
                           setConnectSourceId(id);
                         } else if (connectSourceId === id) {
+                          connectSourcePortRef.current = null;
                           setConnectSourceId(null);
                         } else {
-                          onCreateConnector?.(connectSourceId, id);
+                          const srcItem = validItemMap.get(connectSourceId);
+                          let autoLabel: string | undefined;
+                          if (
+                            srcItem?.data.kind === 'element' &&
+                            srcItem.data.data.elementId === 'flowchart_decision'
+                          ) {
+                            if (connectSourcePortRef.current === 'bottom') {
+                              autoLabel = srcItem.data.data.yesLabel || 'จริง';
+                            } else if (connectSourcePortRef.current === 'right') {
+                              autoLabel = srcItem.data.data.noLabel || 'เท็จ';
+                            }
+                          }
+                          onCreateConnector?.(connectSourceId, id, autoLabel);
+                          connectSourcePortRef.current = null;
                           setConnectSourceId(null);
                         }
                         return;
@@ -1452,7 +1471,37 @@ export function SmartBoardCanvas({
                       setSelectedConnectorId(null);
                       onSelectItem?.(id);
                     }}
-                  onDuplicate={isFramelessItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
+                    onCopy={onCopyItem ? (id) => onCopyItem(id) : undefined}
+                    onDuplicate={onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
+                    onQuickConnect={
+                      onCreateConnector
+                        ? (id, port) => {
+                            if (!connectSourceId) {
+                              connectSourcePortRef.current = port;
+                              setConnectSourceId(id);
+                            } else if (connectSourceId === id) {
+                              connectSourcePortRef.current = null;
+                              setConnectSourceId(null);
+                            } else {
+                              const srcItem = validItemMap.get(connectSourceId);
+                              let autoLabel: string | undefined;
+                              if (
+                                srcItem?.data.kind === 'element' &&
+                                srcItem.data.data.elementId === 'flowchart_decision'
+                              ) {
+                                if (connectSourcePortRef.current === 'bottom') {
+                                  autoLabel = srcItem.data.data.yesLabel || 'จริง';
+                                } else if (connectSourcePortRef.current === 'right') {
+                                  autoLabel = srcItem.data.data.noLabel || 'เท็จ';
+                                }
+                              }
+                              onCreateConnector(connectSourceId, id, autoLabel);
+                              connectSourcePortRef.current = null;
+                              setConnectSourceId(null);
+                            }
+                          }
+                        : undefined
+                    }
                   onContextMenu={(id, ev) => {
                     if (!onBoardContextMenu || !boardRef.current) return;
                     const [nx, ny] = normalizeWorldPoint(ev.clientX, ev.clientY);

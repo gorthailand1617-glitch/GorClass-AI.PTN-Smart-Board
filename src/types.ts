@@ -225,6 +225,9 @@ export type StemElementId =
   | 'thermometer'
   | 'flowchart_decision'
   | 'flowchart_process'
+  | 'flowchart_start_end'
+  | 'flowchart_io'
+  | 'flowchart_loop'
   | 'thinking_circle_map'
   | 'thinking_bubble_map'
   | 'thinking_double_bubble'
@@ -254,6 +257,8 @@ export interface StemElementData {
   elementId: StemElementId;
   label?: string;
   accentColor?: string;
+  yesLabel?: string;
+  noLabel?: string;
 }
 
 export type ConnectorStyle = 'solid' | 'dashed';

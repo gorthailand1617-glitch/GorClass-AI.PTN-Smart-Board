@@ -8,11 +8,12 @@ import {
 } from 'react';
 import {
   ArrowUpToLine,
+  Copy,
+  CopyPlus,
   GripHorizontal,
   Lock,
   Maximize2,
   Minimize2,
-  Plus,
   Trash2,
   Unlock,
   ZoomIn,
@@ -83,12 +84,15 @@ interface CanvasItemFrameProps {
   frameless?: boolean;
   isLightBoard?: boolean;
   selected?: boolean;
+  isConnectSource?: boolean;
   boardZoom?: number;
   boardRef: React.RefObject<HTMLDivElement | null>;
   onChangeGeometry: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
   onChangeViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
   onSelect?: (id: string) => void;
+  onCopy?: (id: string) => void;
   onDuplicate?: (id: string) => void;
+  onQuickConnect?: (id: string, port: 'top' | 'right' | 'bottom' | 'left') => void;
   onContextMenu?: (id: string, e: ReactMouseEvent<HTMLDivElement>) => void;
   onBringToFront: (id: string) => void;
   onToggleLock: (id: string) => void;
@@ -133,12 +137,15 @@ export function CanvasItemFrame({
   frameless = false,
   isLightBoard = false,
   selected = false,
+  isConnectSource = false,
   boardZoom = 1,
   boardRef,
   onChangeGeometry,
   onChangeViewport,
   onSelect,
+  onCopy,
   onDuplicate,
+  onQuickConnect,
   onContextMenu,
   onBringToFront,
   onToggleLock,
@@ -717,15 +724,26 @@ export function CanvasItemFrame({
                 </button>
               </div>
             )}
-            {onDuplicate && (item.type === 'text' || item.type === 'sticky') && (
+            {onDuplicate && (
               <button
                 type="button"
                 onClick={() => onDuplicate(item.id)}
-                title={item.type === 'sticky' ? 'คัดลอกโพสต์อิทเพิ่ม (+)' : 'คัดลอกกล่องข้อความเพิ่ม (+)'}
-                aria-label={item.type === 'sticky' ? 'คัดลอกโพสต์อิทเพิ่ม' : 'คัดลอกกล่องข้อความเพิ่ม'}
+                title="ทำซ้ำเพิ่มอีกอันทันที (Duplicate)"
+                aria-label="ทำซ้ำเพิ่มอีกอัน"
                 className="rounded bg-cyan-500/20 p-1 text-cyan-200 hover:bg-cyan-500/35 hover:text-white"
               >
-                <Plus className="h-3 w-3" />
+                <CopyPlus className="h-3 w-3" />
+              </button>
+            )}
+            {onCopy && (
+              <button
+                type="button"
+                onClick={() => onCopy(item.id)}
+                title="คัดลอกเก็บไว้เพื่อวาง (Ctrl+C)"
+                aria-label="คัดลอก"
+                className="rounded p-1 text-slate-300 hover:bg-slate-800 hover:text-cyan-200"
+              >
+                <Copy className="h-3 w-3" />
               </button>
             )}
             <button
@@ -837,6 +855,40 @@ export function CanvasItemFrame({
           >
             <span className={handle.indicatorCls} />
           </div>
+        ))}
+
+      {/* Quick-Connect Port Dots (Top, Right, Bottom, Left) for 1-click Flowchart / Mind Map linking */}
+      {interactive &&
+        onQuickConnect &&
+        (
+          [
+            { port: 'top', cls: '-top-2 left-1/2 -translate-x-1/2' },
+            { port: 'right', cls: '-right-2 top-1/2 -translate-y-1/2' },
+            { port: 'bottom', cls: '-bottom-2 left-1/2 -translate-x-1/2' },
+            { port: 'left', cls: '-left-2 top-1/2 -translate-y-1/2' },
+          ] as const
+        ).map(({ port, cls }) => (
+          <button
+            key={port}
+            type="button"
+            data-no-pan="true"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onQuickConnect(item.id, port);
+            }}
+            title="คลิกเพื่อโยงเส้นเชื่อมไปยังกล่องอื่น"
+            className={`absolute z-40 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-cyan-300 bg-slate-950 text-[9px] font-bold text-cyan-300 shadow transition hover:scale-125 hover:bg-cyan-400 hover:text-slate-950 ${cls} ${
+              isConnectSource || selected
+                ? 'opacity-95'
+                : 'opacity-0 group-hover/frame:opacity-90'
+            }`}
+          >
+            +
+          </button>
         ))}
     </div>
   );

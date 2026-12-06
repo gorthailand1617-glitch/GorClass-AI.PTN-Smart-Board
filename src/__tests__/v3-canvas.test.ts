@@ -2059,7 +2059,17 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(categories).toEqual(
       new Set(['thinking', 'math', 'science', 'flowchart', 'language', 'humanities', 'stamp']),
     );
-    expect(STEM_ELEMENT_CATALOG.length).toBe(40);
+    expect(STEM_ELEMENT_CATALOG.length).toBe(43);
+
+    const decision = sanitizeStemElementData({
+      elementId: 'flowchart_decision',
+      label: 'คะแนน >= 50?',
+      yesLabel: 'ผ่าน',
+      noLabel: 'ไม่ผ่าน',
+    });
+    expect(decision.label).toBe('คะแนน >= 50?');
+    expect(decision.yesLabel).toBe('ผ่าน');
+    expect(decision.noLabel).toBe('ไม่ผ่าน');
 
     for (const entry of STEM_ELEMENT_CATALOG) {
       const sanitized = sanitizeStemElementData({

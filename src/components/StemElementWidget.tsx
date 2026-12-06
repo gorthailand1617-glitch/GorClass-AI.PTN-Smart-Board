@@ -19,6 +19,12 @@ export function StemElementWidget({
   const strokeCol = isLightBoard ? '#0f172a' : '#e2e8f0';
   const mutedStroke = isLightBoard ? 'rgba(15, 23, 42, 0.35)' : 'rgba(226, 232, 240, 0.35)';
   const labelText = data.label ?? '';
+  const isFlowchartNode =
+    data.elementId === 'flowchart_decision' ||
+    data.elementId === 'flowchart_process' ||
+    data.elementId === 'flowchart_start_end' ||
+    data.elementId === 'flowchart_io' ||
+    data.elementId === 'flowchart_loop';
 
   const renderGraphic = () => {
     switch (data.elementId) {
@@ -196,19 +202,69 @@ export function StemElementWidget({
         );
       case 'flowchart_decision':
         return (
-          <svg viewBox="0 0 220 170" className="h-full w-full">
-            <polygon
-              points="110,16 202,85 110,154 18,85"
-              fill={accent}
-              fillOpacity="0.18"
-              stroke={accent}
-              strokeWidth="3"
-              strokeLinejoin="round"
-            />
-            <text x="110" y="90" textAnchor="middle" fill={strokeCol} fontSize="16" fontWeight="bold">
-              {labelText || 'เงื่อนไข?'}
-            </text>
-          </svg>
+          <div className="relative flex h-full w-full items-center justify-center">
+            <svg viewBox="0 0 240 180" className="h-full w-full">
+              <polygon
+                points="120,14 218,90 120,166 22,90"
+                fill={accent}
+                fillOpacity="0.18"
+                stroke={accent}
+                strokeWidth="3.2"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <div className="absolute inset-0 flex items-center justify-center px-[22%] py-[20%]">
+              {interactive && onChange ? (
+                <textarea
+                  value={labelText}
+                  onChange={(e) => onChange({ ...data, label: e.target.value })}
+                  placeholder="เงื่อนไข เช่น x > 50?"
+                  rows={2}
+                  className={`w-full resize-none bg-transparent text-center text-xs font-bold leading-tight outline-none focus:ring-1 focus:ring-cyan-400 rounded ${
+                    isLightBoard
+                      ? 'text-slate-900 placeholder-slate-500'
+                      : 'text-white placeholder-slate-400'
+                  }`}
+                />
+              ) : (
+                <span
+                  className={`line-clamp-3 text-center text-xs font-bold leading-tight ${
+                    isLightBoard ? 'text-slate-900' : 'text-white'
+                  }`}
+                >
+                  {labelText || 'เงื่อนไข?'}
+                </span>
+              )}
+            </div>
+            {/* Yes / No branch badges */}
+            {interactive && onChange ? (
+              <>
+                <input
+                  type="text"
+                  value={data.yesLabel ?? 'จริง'}
+                  onChange={(e) => onChange({ ...data, yesLabel: e.target.value })}
+                  title="ป้ายกิ่งทางออกด้านล่าง (True / Yes)"
+                  className="absolute bottom-0.5 left-1/2 w-16 -translate-x-1/2 rounded-full border border-emerald-400/50 bg-emerald-950/90 px-1.5 py-0.5 text-center text-[10px] font-bold text-emerald-200 outline-none focus:border-emerald-300"
+                />
+                <input
+                  type="text"
+                  value={data.noLabel ?? 'เท็จ'}
+                  onChange={(e) => onChange({ ...data, noLabel: e.target.value })}
+                  title="ป้ายกิ่งทางออกด้านขวา (False / No)"
+                  className="absolute right-0.5 top-1/2 w-14 -translate-y-1/2 rounded-full border border-rose-400/50 bg-rose-950/90 px-1.5 py-0.5 text-center text-[10px] font-bold text-rose-200 outline-none focus:border-rose-300"
+                />
+              </>
+            ) : (
+              <>
+                <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 rounded-full border border-emerald-400/50 bg-emerald-950/90 px-2 py-0.5 text-[10px] font-bold text-emerald-200">
+                  {data.yesLabel || 'จริง'}
+                </span>
+                <span className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded-full border border-rose-400/50 bg-rose-950/90 px-2 py-0.5 text-[10px] font-bold text-rose-200">
+                  {data.noLabel || 'เท็จ'}
+                </span>
+              </>
+            )}
+          </div>
         );
       case 'stamp_excellent':
         return (
@@ -439,24 +495,93 @@ export function StemElementWidget({
           </svg>
         );
       case 'flowchart_process':
+      case 'flowchart_start_end':
+      case 'flowchart_io':
+      case 'flowchart_loop': {
+        const placeholder =
+          data.elementId === 'flowchart_start_end'
+            ? 'เริ่มต้น / จบ'
+            : data.elementId === 'flowchart_io'
+              ? 'รับค่า / แสดงผล'
+              : data.elementId === 'flowchart_loop'
+                ? 'วนซ้ำ / โปรแกรมย่อย'
+                : 'ขั้นตอนการทำงาน';
         return (
-          <svg viewBox="0 0 200 220" className="h-full w-full">
-            <rect x="45" y="14" width="110" height="36" rx="18" fill={accent} fillOpacity="0.2" stroke={accent} strokeWidth="2.4" />
-            <text x="100" y="37" textAnchor="middle" fill={strokeCol} fontSize="13" fontWeight="bold">
-              Start
-            </text>
-            <line x1="100" y1="50" x2="100" y2="76" stroke={strokeCol} strokeWidth="2.2" />
-            <rect x="35" y="76" width="130" height="44" rx="6" fill="none" stroke={accent} strokeWidth="2.4" />
-            <text x="100" y="103" textAnchor="middle" fill={strokeCol} fontSize="13" fontWeight="bold">
-              Process
-            </text>
-            <line x1="100" y1="120" x2="100" y2="146" stroke={strokeCol} strokeWidth="2.2" />
-            <polygon points="50,146 165,146 150,186 35,186" fill="none" stroke={accent} strokeWidth="2.4" />
-            <text x="100" y="171" textAnchor="middle" fill={strokeCol} fontSize="12" fontWeight="bold">
-              Input / Output
-            </text>
-          </svg>
+          <div className="relative flex h-full w-full items-center justify-center">
+            <svg viewBox="0 0 240 120" preserveAspectRatio="none" className="h-full w-full">
+              {data.elementId === 'flowchart_start_end' && (
+                <rect
+                  x="10"
+                  y="10"
+                  width="220"
+                  height="100"
+                  rx="50"
+                  fill={accent}
+                  fillOpacity="0.18"
+                  stroke={accent}
+                  strokeWidth="3"
+                />
+              )}
+              {data.elementId === 'flowchart_process' && (
+                <rect
+                  x="10"
+                  y="10"
+                  width="220"
+                  height="100"
+                  rx="10"
+                  fill={accent}
+                  fillOpacity="0.18"
+                  stroke={accent}
+                  strokeWidth="3"
+                />
+              )}
+              {data.elementId === 'flowchart_io' && (
+                <polygon
+                  points="36,10 230,10 204,110 10,110"
+                  fill={accent}
+                  fillOpacity="0.18"
+                  stroke={accent}
+                  strokeWidth="3"
+                  strokeLinejoin="round"
+                />
+              )}
+              {data.elementId === 'flowchart_loop' && (
+                <polygon
+                  points="34,10 206,10 230,60 206,110 34,110 10,60"
+                  fill={accent}
+                  fillOpacity="0.18"
+                  stroke={accent}
+                  strokeWidth="3"
+                  strokeLinejoin="round"
+                />
+              )}
+            </svg>
+            <div className="absolute inset-0 flex items-center justify-center px-[14%] py-[12%]">
+              {interactive && onChange ? (
+                <textarea
+                  value={labelText}
+                  onChange={(e) => onChange({ ...data, label: e.target.value })}
+                  placeholder={placeholder}
+                  rows={2}
+                  className={`w-full resize-none bg-transparent text-center text-xs font-bold leading-tight outline-none focus:ring-1 focus:ring-cyan-400 rounded ${
+                    isLightBoard
+                      ? 'text-slate-900 placeholder-slate-500'
+                      : 'text-white placeholder-slate-400'
+                  }`}
+                />
+              ) : (
+                <span
+                  className={`line-clamp-3 text-center text-xs font-bold leading-tight ${
+                    isLightBoard ? 'text-slate-900' : 'text-white'
+                  }`}
+                >
+                  {labelText || placeholder}
+                </span>
+              )}
+            </div>
+          </div>
         );
+      }
       case 'thinking_circle_map':
         return (
           <svg viewBox="0 0 220 200" className="h-full w-full">
@@ -844,31 +969,32 @@ export function StemElementWidget({
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-1 p-1.5 select-none">
       <div className="min-h-0 flex-1 w-full">{renderGraphic()}</div>
-      {interactive && onChange ? (
-        <input
-          type="text"
-          value={labelText}
-          onChange={(e) => onChange({ ...data, label: e.target.value })}
-          placeholder={meta?.label ?? 'คำอธิบายสั้น...'}
-          className={`w-full rounded-md bg-transparent px-1.5 py-0.5 text-center text-[11px] font-bold outline-none focus:ring-1 focus:ring-cyan-400 ${
-            isLightBoard
-              ? 'text-slate-900 placeholder-slate-500'
-              : 'text-slate-100 placeholder-slate-500'
-          }`}
-        />
-      ) : (
-        labelText && (
-          <div
-            className={`truncate px-1 text-center text-xs font-bold ${
+      {!isFlowchartNode &&
+        (interactive && onChange ? (
+          <input
+            type="text"
+            value={labelText}
+            onChange={(e) => onChange({ ...data, label: e.target.value })}
+            placeholder={meta?.label ?? 'คำอธิบายสั้น...'}
+            className={`w-full rounded-md bg-transparent px-1.5 py-0.5 text-center text-[11px] font-bold outline-none focus:ring-1 focus:ring-cyan-400 ${
               isLightBoard
-                ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
-                : 'text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+                ? 'text-slate-900 placeholder-slate-500'
+                : 'text-slate-100 placeholder-slate-500'
             }`}
-          >
-            {labelText}
-          </div>
-        )
-      )}
+          />
+        ) : (
+          labelText && (
+            <div
+              className={`truncate px-1 text-center text-xs font-bold ${
+                isLightBoard
+                  ? 'text-slate-900 drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)]'
+                  : 'text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.65)]'
+              }`}
+            >
+              {labelText}
+            </div>
+          )
+        ))}
     </div>
   );
 }

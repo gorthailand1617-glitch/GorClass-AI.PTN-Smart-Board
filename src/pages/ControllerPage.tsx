@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Circle,
+  ClipboardPaste,
   Copy,
   Dices,
   Download,
@@ -2038,7 +2039,7 @@ export function ControllerPage() {
     });
   };
 
-  const handleCreateConnector = (fromId: string, toId: string) => {
+  const handleCreateConnector = (fromId: string, toId: string, label?: string) => {
     if (!fromId || !toId || fromId === toId) return;
     const newConn: CanvasConnector = {
       id: `conn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2047,6 +2048,7 @@ export function ControllerPage() {
       color: activeColor || '#38bdf8',
       style: 'solid',
       arrow: 'end',
+      ...(label ? { label: label.slice(0, 60) } : {}),
     };
     updateActivePage(
       (p) => ({
@@ -3018,6 +3020,7 @@ export function ControllerPage() {
                   }
                 }}
                 onPlaceText={handlePlaceText}
+                onCopyItem={handleCopyItem}
                 onDuplicateItem={handleDuplicateItem}
                 onCreateConnector={handleCreateConnector}
                 onUpdateConnector={handleUpdateConnector}
@@ -3328,6 +3331,19 @@ export function ControllerPage() {
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
+
+              {clipboard && (
+                <button
+                  type="button"
+                  onClick={() => handlePasteAt()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/35"
+                  title="วางสิ่งที่คัดลอกไว้ลงบนกระดาน (Ctrl+V)"
+                  aria-label="วางสิ่งที่คัดลอก"
+                >
+                  <ClipboardPaste className="h-3.5 w-3.5" />
+                  <span>วาง</span>
+                </button>
+              )}
             </div>
 
             <span className="h-5 w-px bg-slate-700/80" />
