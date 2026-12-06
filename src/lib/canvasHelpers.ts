@@ -965,12 +965,19 @@ export function sanitizeStageForPublic(stage: StageState): StageState {
             grantedAt: Number(board.presenter.grantedAt) || 0,
           }
         : null;
+    const cleanExitTicket = board.exitTicket
+      ? {
+          ...board.exitTicket,
+          correctIndex: board.exitTicket.isRevealed ? board.exitTicket.correctIndex : undefined,
+        }
+      : undefined;
     sanitized.payload = {
       kind: 'canvas',
       data: {
         ...board,
         presenter: cleanPresenter,
         coBoard: sanitizeCoBoardConfig(board.coBoard),
+        ...(cleanExitTicket ? { exitTicket: cleanExitTicket } : {}),
         pages: board.pages.map((page) => {
           const validItemIds = new Set(page.items.map((it) => it.id));
           const cleanFrames = sanitizePresentationFrames(page.frames);

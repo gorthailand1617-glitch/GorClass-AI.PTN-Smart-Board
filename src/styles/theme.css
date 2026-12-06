@@ -1,0 +1,18 @@
+@import "./fonts.css";
+
+@theme {
+  --color-paper: #FBF7F0;
+  --color-ink: #12343B;
+  --color-line: #E6DDCF;
+  --color-muted: #5B6B6E;
+  --color-coral: #FF6B4A;
+  --color-coral-soft: #FFC4B3;
+  --color-sun: #FFC857;
+  --color-sun-soft: #FFE9A8;
+  --color-mint: #2BB39A;
+  --color-mint-soft: #BFE9E1;
+
+  --font-sans: "Noto Sans Thai", system-ui, -apple-system, sans-serif;
+  --font-display: "Kanit", "Noto Sans Thai", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   CheckCircle2,
   Download,
   ExternalLink,
   EyeOff,
   Hand,
   Heart,
+  HelpCircle,
   Lock,
   LogOut,
   MessageSquare,
@@ -96,6 +98,8 @@ export function StudentPage() {
   const [privateQuestion, setPrivateQuestion] = useState('');
   const [privateQuestionSending, setPrivateQuestionSending] = useState(false);
   const [privateQuestionSent, setPrivateQuestionSent] = useState(false);
+  const [exitTicketDraft, setExitTicketDraft] = useState('');
+  const [exitTicketSentChoice, setExitTicketSentChoice] = useState<Record<number, string>>({});
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -380,38 +384,38 @@ export function StudentPage() {
   // Step 1: Zero-Friction Join Card
   if (!joined) {
     return (
-      <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-950/50 via-slate-950 to-slate-950 text-slate-100 flex flex-col justify-between p-5">
+      <div className="min-h-screen bg-paper text-ink flex flex-col justify-between p-5">
         <header className="mx-auto flex w-full max-w-md items-center justify-between py-2">
-          <Link to="/" className="flex items-center gap-2 text-sm font-bold text-slate-200">
-            <Sparkles className="h-4 w-4 text-cyan-400" />
+          <Link to="/" className="flex items-center gap-2 text-sm font-bold text-ink">
+            <Sparkles className="h-4 w-4 text-coral" />
             GorClass AI
           </Link>
           <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
         </header>
 
         <main className="mx-auto my-auto w-full max-w-md">
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/85 p-7 shadow-2xl backdrop-blur-xl">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200">
-              <ShieldCheck className="h-3.5 w-3.5" />
+          <div className="rounded-3xl border border-line bg-white p-7 shadow-sm">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-mint/50 bg-mint-soft px-3 py-1 text-xs font-bold text-ink">
+              <ShieldCheck className="h-3.5 w-3.5 text-ink" />
               PDPA Safe • ไม่ต้องล็อกอิน
             </div>
 
-            <h1 className="font-display mt-4 text-2xl font-extrabold text-white">
+            <h1 className="font-display mt-4 text-2xl font-extrabold text-ink">
               เช็กชื่อเข้าห้องเรียน
             </h1>
-            <p className="mt-1 text-sm text-slate-400">
+            <p className="mt-1 text-sm text-muted">
               กรอกรหัส PIN 4 หลัก เลขที่ และชื่อเล่น ระบบเช็กชื่อให้อัตโนมัติทันที
             </p>
 
             {joinError && (
-              <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/15 p-3 text-xs font-medium text-rose-200">
+              <div className="mt-4 rounded-xl border border-coral/60 bg-coral-soft p-3 text-xs font-semibold text-ink">
                 {joinError}
               </div>
             )}
 
             <form onSubmit={(e) => void handleJoin(e)} className="mt-5 space-y-4">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                <label className="mb-1.5 block text-xs font-bold text-ink">
                   รหัสห้อง (PIN 4 หลัก)
                 </label>
                 <input
@@ -421,13 +425,13 @@ export function StudentPage() {
                   value={pinInput}
                   onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
                   placeholder="เช่น 4829"
-                  className="w-full rounded-2xl border border-slate-700 bg-slate-950 py-3.5 text-center font-mono text-3xl font-extrabold tracking-[0.35em] text-cyan-300 outline-none focus:border-cyan-400"
+                  className="min-h-[56px] w-full rounded-2xl border border-line bg-paper py-3.5 text-center font-mono text-3xl font-extrabold tracking-[0.35em] text-ink outline-none focus:border-ink"
                 />
               </div>
 
               <div className="grid grid-cols-[0.8fr_1.4fr] gap-3">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  <label className="mb-1.5 block text-xs font-bold text-ink">
                     เลขที่
                   </label>
                   <input
@@ -436,11 +440,11 @@ export function StudentPage() {
                     value={noInput}
                     onChange={(e) => setNoInput(e.target.value)}
                     placeholder="เช่น 7"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-3 text-sm font-bold text-white outline-none focus:border-emerald-400"
+                    className="min-h-[48px] w-full rounded-xl border border-line bg-paper px-3.5 py-3 text-sm font-bold text-ink outline-none focus:border-ink"
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-300">
+                  <label className="mb-1.5 block text-xs font-bold text-ink">
                     ชื่อเล่น
                   </label>
                   <input
@@ -449,7 +453,7 @@ export function StudentPage() {
                     value={nicknameInput}
                     onChange={(e) => setNicknameInput(e.target.value)}
                     placeholder="เช่น น้องต้น"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-3 text-sm font-bold text-white outline-none focus:border-emerald-400"
+                    className="min-h-[48px] w-full rounded-xl border border-line bg-paper px-3.5 py-3 text-sm font-bold text-ink outline-none focus:border-ink"
                   />
                 </div>
               </div>
@@ -457,13 +461,13 @@ export function StudentPage() {
               <button
                 type="submit"
                 disabled={isJoining}
-                className="w-full rounded-2xl bg-gradient-to-r from-emerald-500 to-cyan-500 py-3.5 text-base font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 transition hover:brightness-110 disabled:opacity-50"
+                className="min-h-[56px] w-full rounded-2xl bg-ink py-3.5 text-base font-extrabold text-paper shadow-sm transition hover:bg-ink/90 disabled:opacity-50"
               >
                 {isJoining ? 'กำลังเช็กชื่อเข้าห้อง...' : 'เข้าห้องเรียน & เช็กชื่ออัตโนมัติ'}
               </button>
             </form>
 
-            <p className="mt-4 text-center text-[11px] text-slate-500">
+            <p className="mt-4 text-center text-[11px] text-muted">
               ข้อมูลชื่อเล่นและเลขที่จะถูกลบอัตโนมัติเมื่อจบคาบเรียนตามมาตรฐาน PDPA
             </p>
           </div>
@@ -483,34 +487,34 @@ export function StudentPage() {
 
   // Step 2: Student Classroom Companion
   return (
-    <div className="relative min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between">
+    <div className="relative min-h-screen bg-paper text-ink flex flex-col justify-between">
       {/* Blackout Overlay */}
       {isBlackout && (
-        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-black p-6 text-center">
-          <div className="rounded-full border border-slate-800 bg-slate-950 px-4 py-1 text-xs text-slate-400">
+        <div className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-ink p-6 text-center text-paper">
+          <div className="rounded-full border border-paper/25 bg-paper/10 px-4 py-1 text-xs text-paper/80">
             ครูกำลังพักหน้าจอ
           </div>
-          <h1 className="font-display mt-5 text-4xl font-extrabold text-white">
+          <h1 className="font-display mt-5 text-4xl font-extrabold text-paper">
             {session?.stage.blackoutMessage || 'วางปากกา มองครู'}
           </h1>
-          <p className="mt-3 text-sm text-slate-500">ฟังคำอธิบายจากคุณครูสักครู่นะครับ</p>
+          <p className="mt-3 text-sm text-paper/75">ฟังคำอธิบายจากคุณครูสักครู่นะครับ</p>
         </div>
       )}
 
       {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/80 px-4 py-3.5 backdrop-blur-md">
+      <header className="border-b border-line bg-white/95 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-xl flex-wrap items-center justify-between gap-2">
           <div>
             <div className="flex items-center gap-2">
-              <span className="rounded-lg bg-cyan-500/20 px-2.5 py-0.5 font-mono text-xs font-bold text-cyan-300">
+              <span className="rounded-lg bg-ink px-2.5 py-0.5 font-mono text-xs font-bold text-paper">
                 PIN {joined.pin}
               </span>
-              <span className="font-display text-sm font-bold text-white">
+              <span className="font-display text-sm font-bold text-ink">
                 เลขที่ {joined.no} • {joined.nickname}
               </span>
             </div>
-            <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300">
-              <CheckCircle2 className="h-3.5 w-3.5" />
+            <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-ink">
+              <CheckCircle2 className="h-3.5 w-3.5 text-mint" />
               เช็กชื่ออัตโนมัติแล้ว
             </div>
           </div>
@@ -520,7 +524,8 @@ export function StudentPage() {
             <button
               type="button"
               onClick={handleLeave}
-              className="rounded-xl border border-slate-700 bg-slate-900 p-2 text-slate-300 hover:bg-slate-800"
+              aria-label="ออกจากห้องเรียน"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-line bg-paper p-2 text-ink hover:bg-line/50"
               title="ออกจากห้องเรียน"
             >
               <LogOut className="h-4 w-4" />
@@ -529,20 +534,130 @@ export function StudentPage() {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-5 p-4 py-6">
+      <main className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 p-4 py-5">
         {/* Lock Banner */}
         {isLocked && (
-          <div className="flex items-center gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/15 px-4 py-3.5 text-sm font-bold text-amber-200">
-            <Lock className="h-5 w-5 shrink-0 text-amber-300" />
+          <div className="flex items-center gap-3 rounded-2xl border border-sun bg-sun-soft px-4 py-3.5 text-sm font-bold text-ink">
+            <Lock className="h-5 w-5 shrink-0 text-ink" />
             ครูล็อกคำตอบชั่วคราวแล้ว — รอครูปลดล็อกเพื่อส่งสัญญาณรอบถัดไป
           </div>
         )}
 
         {activityFeedback && (
-          <div className="rounded-2xl border border-rose-500/40 bg-rose-500/15 px-4 py-2.5 text-xs font-bold text-rose-200">
+          <div className="rounded-2xl border border-coral bg-coral-soft px-4 py-2.5 text-xs font-bold text-ink">
             {activityFeedback}
           </div>
         )}
+
+        {/* Active Exit Ticket / Quiz Card */}
+        {session?.stage.payload.kind === 'canvas' &&
+          session.stage.payload.data.exitTicket?.active && (() => {
+            const et = session.stage.payload.data.exitTicket!;
+            const submitted = exitTicketSentChoice[et.nonce];
+            return (
+              <section className="rounded-3xl border-2 border-coral bg-white p-5 shadow-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="rounded-full bg-coral-soft px-3 py-1 text-[11px] font-extrabold text-ink">
+                    {et.title}
+                  </span>
+                  {submitted !== undefined && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-mint-soft px-2.5 py-0.5 text-[11px] font-bold text-ink">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      ส่งคำตอบแล้ว
+                    </span>
+                  )}
+                </div>
+                <h2 className="font-display mt-3 text-base font-extrabold text-ink">
+                  {et.question}
+                </h2>
+                {et.options.length > 0 ? (
+                  <div className="mt-3 grid gap-2">
+                    {et.options.map((opt, idx) => {
+                      const isPicked = submitted === String(idx);
+                      const isCorrect = et.isRevealed && et.correctIndex === idx;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={isLocked}
+                          onClick={async () => {
+                            if (!joined || isLocked) return;
+                            try {
+                              await sync.submitActivityResponse(
+                                joined.pin,
+                                'exit_ticket',
+                                joined.sid,
+                                String(idx),
+                                et.nonce,
+                              );
+                              setExitTicketSentChoice((prev) => ({
+                                ...prev,
+                                [et.nonce]: String(idx),
+                              }));
+                            } catch {
+                              setActivityFeedback('ส่งคำตอบ Exit Ticket ไม่สำเร็จ');
+                              window.setTimeout(() => setActivityFeedback(null), 2200);
+                            }
+                          }}
+                          className={`flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-left text-sm font-bold transition disabled:opacity-45 ${
+                            isCorrect
+                              ? 'border-mint bg-mint text-ink ring-2 ring-mint/50'
+                              : isPicked
+                                ? 'border-ink bg-ink text-paper'
+                                : 'border-line bg-paper text-ink hover:bg-sun-soft/60'
+                          }`}
+                        >
+                          <span>{opt}</span>
+                          {isCorrect && <CheckCircle2 className="h-5 w-5 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!joined || isLocked || !exitTicketDraft.trim()) return;
+                      try {
+                        await sync.submitActivityResponse(
+                          joined.pin,
+                          'exit_ticket',
+                          joined.sid,
+                          exitTicketDraft.trim(),
+                          et.nonce,
+                        );
+                        setExitTicketSentChoice((prev) => ({
+                          ...prev,
+                          [et.nonce]: exitTicketDraft.trim(),
+                        }));
+                        setExitTicketDraft('');
+                      } catch {
+                        setActivityFeedback('ส่งคำตอบ Exit Ticket ไม่สำเร็จ');
+                        window.setTimeout(() => setActivityFeedback(null), 2200);
+                      }
+                    }}
+                    className="mt-3 flex gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={exitTicketDraft}
+                      onChange={(e) => setExitTicketDraft(e.target.value)}
+                      maxLength={300}
+                      placeholder="พิมพ์คำตอบสั้นๆ ของคุณ..."
+                      className="min-h-[48px] min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-ink"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isLocked || !exitTicketDraft.trim()}
+                      className="min-h-[48px] shrink-0 rounded-xl bg-ink px-4 text-sm font-bold text-paper disabled:opacity-40"
+                    >
+                      ส่ง
+                    </button>
+                  </form>
+                )}
+              </section>
+            );
+          })()}
 
         {/* Delegated Student Presenter Control Deck (when Teacher grants control) */}
         {session?.stage.payload.kind === 'canvas' &&
@@ -607,54 +722,54 @@ export function StudentPage() {
             );
           })()}
 
-        {/* Quick Hand Raise + Shared Resource Link */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        {/* Quick Hand Raise + Mini-Board + Private Q&A */}
+        <div className="flex flex-col gap-2.5 rounded-3xl border border-line bg-white p-4 shadow-sm">
           <button
             type="button"
             onClick={() => void handleToggleHandRaise()}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-bold transition active:scale-[0.98] ${
+            className={`flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-sm font-bold transition active:scale-[0.98] ${
               handRaised
-                ? 'border-amber-400 bg-amber-500/25 text-amber-100 ring-2 ring-amber-400/30'
-                : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                ? 'border-sun bg-sun text-ink ring-2 ring-sun/40'
+                : 'border-line bg-paper text-ink hover:bg-sun-soft/50'
             }`}
           >
-            <Hand className="h-4 w-4 text-amber-300" />
+            <Hand className="h-4 w-4 text-ink" />
             {handRaised ? 'กำลังยกมือถามครู (กดซ้ำเพื่อเอาลง)' : 'ยกมือดิจิทัล (ขอถาม/ให้ครูมาดู)'}
           </button>
 
           <button
             type="button"
             onClick={() => setShowMiniBoard((v) => !v)}
-            className={`mt-2 flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+            className={`flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border px-3 py-2 text-xs font-bold transition ${
               showMiniBoard
-                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
-                : 'border-slate-700 bg-slate-950/60 text-slate-200 hover:border-cyan-500/40'
+                ? 'border-ink bg-ink text-paper'
+                : 'border-line bg-paper text-ink hover:bg-line/40'
             }`}
           >
-            <PenTool className="h-4 w-4 text-cyan-300" />
+            <PenTool className="h-4 w-4" />
             {showMiniBoard ? 'ซ่อนกระดานมินิวาดส่งครู' : 'กระดานมินิ (วาดวิธีทำส่งครู)'}
-            {miniBoardSent && <span className="text-emerald-300">· ส่งแล้ว!</span>}
+            {miniBoardSent && <span className="text-mint font-extrabold">· ส่งแล้ว!</span>}
           </button>
 
           {showMiniBoard && (
-            <div className="mt-2.5">
+            <div className="mt-1">
               <StudentMiniBoardPad onSubmitDrawing={handleSubmitMiniBoard} />
             </div>
           )}
 
-          <form onSubmit={(e) => void handleSubmitPrivateQuestion(e)} className="mt-2.5 flex gap-1.5">
+          <form onSubmit={(e) => void handleSubmitPrivateQuestion(e)} className="flex gap-2">
             <input
               type="text"
               value={privateQuestion}
               onChange={(e) => setPrivateQuestion(e.target.value)}
               maxLength={400}
               placeholder="ถามครูแบบส่วนตัว (เพื่อนไม่เห็น)..."
-              className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+              className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-line bg-paper px-3 py-2 text-xs font-medium text-ink placeholder:text-muted focus:border-ink focus:outline-none"
             />
             <button
               type="submit"
               disabled={privateQuestionSending || !privateQuestion.trim()}
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-violet-500 disabled:opacity-40"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-ink px-4 py-2 text-xs font-bold text-paper transition hover:bg-ink/90 disabled:opacity-40"
               title="ส่งคำถามแบบส่วนตัวถึงครู"
             >
               <Send className="h-3.5 w-3.5" />
@@ -966,18 +1081,18 @@ export function StudentPage() {
         })()}
 
         {/* Traffic Light Understanding Selector */}
-        <section className="rounded-3xl border border-slate-800 bg-slate-900/75 p-5 shadow-xl">
+        <section className="rounded-3xl border border-line bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold text-white">
+            <h2 className="font-display text-lg font-bold text-ink">
               สัญญาณไฟความเข้าใจ
             </h2>
             {selectedVote && (
-              <span className="rounded-full bg-slate-800 px-2.5 py-1 text-[11px] text-slate-300">
+              <span className="rounded-full border border-line bg-paper px-2.5 py-1 text-[11px] font-bold text-ink">
                 ส่งสถานะแล้ว
               </span>
             )}
           </div>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-muted">
             กดบอกครูได้ตลอดเวลาว่าตอนนี้เข้าใจเนื้อหาแค่ไหน เพื่อนในห้องและจอใหญ่จะไม่เห็นชื่อของคุณ (เห็นเฉพาะคุณครู)
           </p>
 
@@ -986,47 +1101,48 @@ export function StudentPage() {
               [
                 {
                   vote: 'green',
-                  emoji: '🟢',
+                  icon: CheckCircle2,
                   title: 'เข้าใจดีมาก (Green)',
                   desc: 'ไปต่อได้เลย ทำความเข้าใจทัน',
-                  activeCls: 'border-emerald-400 bg-emerald-500/25 text-emerald-100 ring-2 ring-emerald-400/40',
-                  idleCls: 'border-emerald-500/30 bg-emerald-950/30 text-emerald-200 hover:bg-emerald-900/40',
+                  activeCls: 'border-mint bg-mint text-ink ring-2 ring-mint/40 shadow-sm',
+                  idleCls: 'border-mint/50 bg-mint-soft/75 text-ink hover:bg-mint-soft',
                 },
                 {
                   vote: 'yellow',
-                  emoji: '🟡',
+                  icon: HelpCircle,
                   title: 'เริ่มงง (Yellow)',
                   desc: 'ขอให้ครูอธิบายช้าลงหรือทบทวนอีกนิด',
-                  activeCls: 'border-amber-400 bg-amber-500/25 text-amber-100 ring-2 ring-amber-400/40',
-                  idleCls: 'border-amber-500/30 bg-amber-950/30 text-amber-200 hover:bg-amber-900/40',
+                  activeCls: 'border-sun bg-sun text-ink ring-2 ring-sun/40 shadow-sm',
+                  idleCls: 'border-sun/60 bg-sun-soft/75 text-ink hover:bg-sun-soft',
                 },
                 {
                   vote: 'red',
-                  emoji: '🔴',
+                  icon: AlertCircle,
                   title: 'ไม่เข้าใจ (Red)',
                   desc: 'ยังไม่เข้าใจจุดนี้ ขอความช่วยเหลือด่วน',
-                  activeCls: 'border-rose-400 bg-rose-500/25 text-rose-100 ring-2 ring-rose-400/40',
-                  idleCls: 'border-rose-500/30 bg-rose-950/30 text-rose-200 hover:bg-rose-900/40',
+                  activeCls: 'border-coral bg-coral text-ink ring-2 ring-coral/40 shadow-sm',
+                  idleCls: 'border-coral/50 bg-coral-soft/75 text-ink hover:bg-coral-soft',
                 },
               ] as const
             ).map((btn) => {
               const selected = selectedVote === btn.vote;
+              const Icon = btn.icon;
               return (
                 <button
                   key={btn.vote}
                   type="button"
                   disabled={isLocked}
                   onClick={() => void handleVoteTrafficLight(btn.vote)}
-                  className={`flex items-center gap-4 rounded-2xl border p-4 text-left transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 ${
+                  className={`flex min-h-[56px] items-center gap-4 rounded-2xl border p-4 text-left transition active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-45 ${
                     selected ? btn.activeCls : btn.idleCls
                   }`}
                 >
-                  <span className="text-3xl">{btn.emoji}</span>
+                  <Icon className="h-7 w-7 shrink-0 text-ink" />
                   <div className="flex-1">
-                    <div className="font-display text-base font-bold">{btn.title}</div>
-                    <div className="text-xs opacity-80">{btn.desc}</div>
+                    <div className="font-display text-base font-bold text-ink">{btn.title}</div>
+                    <div className="text-xs text-ink/80">{btn.desc}</div>
                   </div>
-                  {selected && <CheckCircle2 className="h-5 w-5 shrink-0" />}
+                  {selected && <CheckCircle2 className="h-5 w-5 shrink-0 text-ink" />}
                 </button>
               );
             })}
@@ -1034,8 +1150,8 @@ export function StudentPage() {
         </section>
 
         {/* Live Stage Activity Companion Card */}
-        <section className="rounded-3xl border border-slate-800 bg-slate-900/60 p-5">
-          <div className="text-xs font-semibold uppercase tracking-wider text-cyan-300">
+        <section className="rounded-3xl border border-line bg-white p-5 shadow-sm">
+          <div className="text-xs font-bold uppercase tracking-wider text-muted">
             กิจกรรมบนกระดานหน้าห้องตอนนี้
           </div>
 

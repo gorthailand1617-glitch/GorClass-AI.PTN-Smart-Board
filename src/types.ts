@@ -606,6 +606,27 @@ export type PresenterCommand =
   | { kind: 'dice'; itemId: string; nonce: number }
   | { kind: 'yt'; itemId: string; action: 'play' | 'pause'; nonce: number };
 
+export type LessonFlowPhaseId = 'warm_up' | 'teach' | 'practice' | 'wrap_up';
+
+export interface LessonFlowState {
+  activePhase: LessonFlowPhaseId;
+  phaseStartedAtMs: number;
+  durationsSec: Record<LessonFlowPhaseId, number>;
+}
+
+export interface ExitTicketConfig {
+  active: boolean;
+  title: string;
+  question: string;
+  options: string[];
+  /**
+   * Security rule: MUST be stripped by sanitizeStageForPublic unless isRevealed === true.
+   */
+  correctIndex?: number;
+  isRevealed: boolean;
+  nonce: number;
+}
+
 export interface CanvasBoardPayload {
   pages: CanvasPage[];
   activePageIndex: number;
@@ -614,6 +635,8 @@ export interface CanvasBoardPayload {
   presenter?: StudentPresenterRef | null;
   coBoard?: CoBoardConfig;
   allowStudentTakeaway?: boolean;
+  lessonFlow?: LessonFlowState;
+  exitTicket?: ExitTicketConfig;
 }
 
 export interface TeacherSettings {

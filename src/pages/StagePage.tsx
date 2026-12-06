@@ -298,25 +298,25 @@ export function StagePage() {
   // Pairing Gate when no PIN and not in Offline Standby
   if (!activePin && !offlineStandby) {
     return (
-      <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col justify-between p-6">
+      <div className="min-h-screen bg-paper text-ink flex flex-col justify-between p-6">
         <header className="mx-auto flex w-full max-w-5xl items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5 text-slate-200 hover:text-white">
-            <Sparkles className="h-5 w-5 text-cyan-400" />
+          <Link to="/" className="flex items-center gap-2.5 text-ink hover:opacity-80">
+            <Sparkles className="h-5 w-5 text-coral" />
             <span className="font-display font-bold">GorClass AI • Stage Display</span>
           </Link>
           <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
         </header>
 
         <main className="mx-auto my-auto w-full max-w-md">
-          <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-8 shadow-2xl backdrop-blur-xl">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-400/30">
+          <div className="rounded-3xl border border-line bg-white p-8 shadow-sm">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-mint-soft text-ink">
               <Monitor className="h-7 w-7" />
             </div>
-            <h1 className="font-display mt-5 text-center text-2xl font-bold text-white">
+            <h1 className="font-display mt-5 text-center text-2xl font-bold text-ink">
               เชื่อมต่อจอใหญ่หน้าห้อง (Stage)
             </h1>
-            <p className="mt-2 text-center text-sm text-slate-400">
-              กรอกรหัส PIN 4 หลักจากหน้าจอ iPad ครู (โหมด Read-Only ปลอดภัย 100%)
+            <p className="mt-2 text-center text-sm text-muted">
+              กรอกรหัส PIN 4 หลักจากหน้าจอครู (โหมด Read-Only ปลอดภัย 100%)
             </p>
 
             <form onSubmit={handlePairSubmit} className="mt-6 space-y-4">
@@ -327,12 +327,12 @@ export function StagePage() {
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4))}
                 placeholder="0000"
-                className="w-full rounded-2xl border border-slate-700 bg-slate-950 py-4 text-center font-mono text-4xl font-extrabold tracking-[0.35em] text-cyan-300 outline-none focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30"
+                className="min-h-[56px] w-full rounded-2xl border border-line bg-paper py-4 text-center font-mono text-4xl font-extrabold tracking-[0.35em] text-ink outline-none focus:border-ink"
               />
               <button
                 type="submit"
                 disabled={pinInput.length !== 4}
-                className="w-full rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-600 py-3.5 font-bold text-white shadow-lg shadow-cyan-500/20 transition hover:brightness-110 disabled:opacity-40"
+                className="min-h-[52px] w-full rounded-2xl bg-ink py-3.5 font-bold text-paper shadow-sm transition hover:bg-ink/90 disabled:opacity-40"
               >
                 เชื่อมต่อจอ Stage
               </button>
@@ -343,16 +343,16 @@ export function StagePage() {
               onSyncConfigChanged={handleSyncConfigChanged}
             />
 
-            <div className="my-5 flex items-center gap-3 text-xs text-slate-500">
-              <span className="h-px flex-1 bg-slate-800" />
+            <div className="my-5 flex items-center gap-3 text-xs text-muted">
+              <span className="h-px flex-1 bg-line" />
               หรือกรณีเน็ตโรงเรียนล่ม
-              <span className="h-px flex-1 bg-slate-800" />
+              <span className="h-px flex-1 bg-line" />
             </div>
 
             <button
               type="button"
               onClick={() => setOfflineStandby(true)}
-              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 py-3 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-sun bg-sun-soft py-3 text-sm font-bold text-ink transition hover:bg-sun"
             >
               <WifiOff className="h-4 w-4" />
               โหมดสำรองออฟไลน์ (Offline Standby)
@@ -619,7 +619,10 @@ export function StagePage() {
               <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-4 py-1.5 text-xs font-bold uppercase tracking-wider text-cyan-300">
                 STAGE DISPLAY • READ-ONLY
               </div>
-              <h1 className="font-display mt-5 text-4xl font-extrabold leading-tight text-white md:text-6xl">
+              <h1
+                style={{ fontSize: 'clamp(2.25rem, 4.5vw, 4rem)' }}
+                className="font-display mt-5 font-extrabold leading-tight text-white"
+              >
                 {stage.payload.data.title}
               </h1>
               <p className="mt-4 text-lg text-slate-300">{stage.payload.data.subtitle}</p>
@@ -814,7 +817,7 @@ export function StagePage() {
         )}
 
         {stage.payload.kind === 'canvas' && (
-          <div className="w-full max-w-[min(100%,calc((100vh-5.5rem)*16/9))]">
+          <div className="relative w-full max-w-[min(100%,calc((100vh-5.5rem)*16/9))]">
             <SmartBoardCanvas
               page={
                 stage.payload.data.pages[stage.payload.data.activePageIndex] ??
@@ -832,6 +835,46 @@ export function StagePage() {
               nowMs={nowMs}
               stageSoundMeter={soundMeter}
             />
+            {stage.payload.data.exitTicket?.active && (() => {
+              const et = stage.payload.data.exitTicket!;
+              return (
+                <div className="animate-spotlight absolute inset-x-4 bottom-4 z-30 rounded-3xl border border-sun/60 bg-ink/95 p-5 text-paper shadow-2xl backdrop-blur-md">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="rounded-full bg-coral px-3 py-0.5 text-xs font-extrabold text-ink">
+                      {et.title}
+                    </span>
+                    <span className="text-xs font-semibold text-sun">
+                      {et.isRevealed ? 'เฉลยแล้ว' : 'ตอบบนมือถือนักเรียนได้เลย'}
+                    </span>
+                  </div>
+                  <h2
+                    style={{ fontSize: 'clamp(1.25rem, 2.2vw, 2rem)' }}
+                    className="font-display mt-2 font-extrabold text-paper"
+                  >
+                    {et.question}
+                  </h2>
+                  {et.options.length > 0 && (
+                    <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                      {et.options.map((opt, idx) => {
+                        const isCorrect = et.isRevealed && et.correctIndex === idx;
+                        return (
+                          <div
+                            key={idx}
+                            className={`rounded-2xl border px-4 py-2.5 text-sm font-bold ${
+                              isCorrect
+                                ? 'border-mint bg-mint text-ink'
+                                : 'border-paper/20 bg-paper/10 text-paper'
+                            }`}
+                          >
+                            {idx + 1}. {opt}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
       </main>

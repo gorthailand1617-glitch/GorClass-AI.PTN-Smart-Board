@@ -4,6 +4,9 @@ import WebSocket from 'ws';
 // @ts-expect-error ESM JS server module without d.ts
 import { createLanServer } from '../../server/lanServer.mjs';
 import { parseBoardProject, serializeBoardProject } from '../lib/boardStorage';
+import { computeExitTicketSummary, transitionLessonPhase } from '../lib/lessonFlow';
+import { buildSheetsExportPayload, formatSheetsTsv } from '../lib/sheetsExport';
+import { buildBalancedTeams } from '../lib/teamGrouping';
 import {
   createBroadcastSigner,
   isValidBroadcastStage,
@@ -2414,5 +2417,85 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
       }),
     );
     expect(parsed?.board.pages[0].items[0]?.type).toBe('drawing');
+  });
+
+  it('tracks Lesson Flow durations, strips unrevealed Exit Ticket correctIndex, and computes team/sheets exports', () => {
+    const flow1 = transitionLessonPhase(undefined, 'teach', 10000);
+    expect(flow1.activePhase).toBe('teach');
+    const flow2 = transitionLessonPhase(flow1, 'practice', 45000);
+    expect(flow2.activePhase).toBe('practice');
+    expect(flow2.durationsSec.teach).toBe(35);
+
+    const board = createDefaultCanvasBoard();
+    board.exitTicket = {
+      active: true,
+      title: 'Quiz 1',
+      question: '2 + 2 = ?',
+      options: ['3', '4', '5'],
+      correctIndex: 1,
+      isRevealed: false,
+      nonce: 1,
+    };
+
+    const hiddenStage = sanitizeStageForPublic({
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: false,
+      trafficResetNonce: 0,
+      updatedAt: 0,
+      payload: { kind: 'canvas', data: board },
+    });
+    if (hiddenStage.payload.kind === 'canvas') {
+      expect(hiddenStage.payload.data.exitTicket?.correctIndex).toBeUndefined();
+    }
+
+    board.exitTicket.isRevealed = true;
+    const revealedStage = sanitizeStageForPublic({
+      widget: 'canvas',
+      isBlackout: false,
+      blackoutMessage: '',
+      isRevealed: true,
+      trafficResetNonce: 0,
+      updatedAt: 0,
+      payload: { kind: 'canvas', data: board },
+    });
+    if (revealedStage.payload.kind === 'canvas') {
+      expect(revealedStage.payload.data.exitTicket?.correctIndex).toBe(1);
+    }
+
+    const summary = computeExitTicketSummary(board.exitTicket, [
+      { actId: 'exit_ticket', sid: 's1', answer: '1', isApproved: true, resetNonce: 1, ts: 100 },
+      { actId: 'exit_ticket', sid: 's2', answer: '0', isApproved: true, resetNonce: 1, ts: 101 },
+    ]);
+    expect(summary.totalResponses).toBe(2);
+    expect(summary.optionCounts).toEqual([1, 1, 0]);
+    expect(summary.correctCount).toBe(1);
+
+    const teams = buildBalancedTeams(
+      [
+        { sid: 's1', no: '1', nickname: 'ต้น' },
+        { sid: 's2', no: '2', nickname: 'น้ำ' },
+        { sid: 's3', no: '3', nickname: 'ฟ้า' },
+        { sid: 's4', no: '4', nickname: 'ดิน' },
+      ],
+      [],
+      2,
+      () => 0.5,
+    );
+    expect(teams).toHaveLength(2);
+    expect(teams[0].members.length + teams[1].members.length).toBe(4);
+
+    const payload = buildSheetsExportPayload(
+      '1234',
+      'คาบ 1',
+      [{ sid: 's1', no: '1', nickname: 'ต้น', joinedAt: 1000, status: 'present' }],
+      { s1: 3 },
+      [{ actId: 'exit_ticket', sid: 's1', answer: '1', isApproved: true, resetNonce: 1, ts: 100 }],
+      1,
+    );
+    const tsv = formatSheetsTsv(payload);
+    expect(tsv).toContain('ต้น');
+    expect(tsv).toContain('\t3\t');
   });
 });

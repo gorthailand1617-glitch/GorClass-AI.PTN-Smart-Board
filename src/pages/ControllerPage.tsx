@@ -80,14 +80,18 @@ import { BrandFooter } from '../components/BrandFooter';
 import { CoBoardControlPopover } from '../components/CoBoardControlPopover';
 import { CameraControlBar } from '../components/CameraControlBar';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { ExitTicketModal } from '../components/ExitTicketModal';
 import { HandwritingToFontModal } from '../components/HandwritingToFontModal';
 import { LayerManagerPopover } from '../components/LayerManagerPopover';
+import { LessonFlowBar } from '../components/LessonFlowBar';
 import { OutlineDiagramModal } from '../components/OutlineDiagramModal';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { ShareBoardModal } from '../components/ShareBoardModal';
+import { SheetsExportModal } from '../components/SheetsExportModal';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
 import { StemElementPicker } from '../components/StemElementPicker';
 import { TabletTextComposerModal } from '../components/TabletTextComposerModal';
+import { TeamGroupingModal } from '../components/TeamGroupingModal';
 import { TextFormatFloatingBar } from '../components/TextFormatFloatingBar';
 import { TeacherEdgeDrawers, type DrawerTab } from '../components/TeacherEdgeDrawers';
 import {
@@ -135,8 +139,10 @@ import {
   parseMediaUrl,
 } from '../lib/mediaParser';
 import { loadTeacherRoster, pickNextStudent, saveTeacherRoster } from '../lib/namePicker';
+import { transitionLessonPhase } from '../lib/lessonFlow';
 import { renderPdfToSlides } from '../lib/pdfSlides';
 import { computeParticipationSummary, printBrainstormReportPdf } from '../lib/reportExport';
+import { speakThaiAnnouncement } from '../lib/ttsAnnounce';
 import { getTrafficVoteLabel, detectTrafficVoteChanges } from '../lib/trafficLightDiff';
 import { popUndo, pushUndo } from '../lib/undoStack';
 import { exportBoardPageToPng } from '../lib/whiteboardEngine';
@@ -301,6 +307,9 @@ export function ControllerPage() {
   const [stylusOnly, setStylusOnly] = useState(false);
   const [showOutlineModal, setShowOutlineModal] = useState(false);
   const [showHandwritingModal, setShowHandwritingModal] = useState(false);
+  const [showExitTicketModal, setShowExitTicketModal] = useState(false);
+  const [showTeamGroupingModal, setShowTeamGroupingModal] = useState(false);
+  const [showSheetsExportModal, setShowSheetsExportModal] = useState(false);
   const [tabletComposerItemId, setTabletComposerItemId] = useState<string | null>(null);
   const [showLayerManager, setShowLayerManager] = useState(false);
   const [showWebImageModal, setShowWebImageModal] = useState(false);
@@ -2408,7 +2417,7 @@ export function ControllerPage() {
   const isLocked = session?.isLocked ?? false;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+    <div className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
@@ -2441,40 +2450,40 @@ export function ControllerPage() {
       />
 
       {/* TOP COMMAND BAR */}
-      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-slate-800/90 bg-slate-950/95 px-2 py-1 backdrop-blur-xl">
+      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line bg-white/95 px-2.5 py-1.5 text-ink backdrop-blur-xl">
         <div className="flex items-center gap-1.5">
           <Link
             to="/"
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-600 text-slate-950 shadow"
+            className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink text-paper shadow-sm"
             title="กลับหน้าหลัก"
           >
-            <Sparkles className="h-4 w-4" />
+            <Sparkles className="h-4 w-4 text-sun" />
           </Link>
           <div className="hidden items-center gap-2 sm:flex">
-            <span className="hidden font-display text-sm font-bold text-white 2xl:inline">
+            <span className="hidden font-display text-sm font-bold text-ink 2xl:inline">
               GorClass Canvas
             </span>
             <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
             <span
-              className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted"
               title={stageConnected ? 'จอใหญ่ Stage เชื่อมต่อแล้ว' : 'รอจอ Stage'}
             >
               <span
-                className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-emerald-400' : 'bg-slate-600'}`}
+                className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-mint' : 'bg-line'}`}
               />
               <span className="hidden xl:inline">{stageConnected ? 'ทีวีพร้อม' : 'รอจอ Stage'}</span>
             </span>
             <span
-              className="inline-flex items-center gap-1 text-[11px] text-cyan-300"
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-ink"
               title="นักเรียนที่เช็กชื่อแล้ว"
             >
-              <Users className="h-3 w-3" /> {attendance.length}
+              <Users className="h-3 w-3 text-mint" /> {attendance.length}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5">
-            <span className="text-[10px] font-bold text-cyan-300">PIN</span>
-            <span className="font-mono text-base font-extrabold tracking-widest text-white">
+          <div className="flex items-center gap-1.5 rounded-xl border border-line bg-paper px-2.5 py-0.5">
+            <span className="text-[10px] font-bold text-muted">PIN</span>
+            <span className="font-mono text-base font-extrabold tracking-widest text-ink">
               {pin}
             </span>
           </div>
@@ -2483,9 +2492,9 @@ export function ControllerPage() {
             type="button"
             onClick={() => setShowPrintModal(true)}
             title="QR เข้าห้องเรียน"
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-line bg-paper px-2.5 py-1 text-xs font-semibold text-ink hover:bg-line/40"
           >
-            <QrCode className="h-3.5 w-3.5 text-indigo-300" />
+            <QrCode className="h-3.5 w-3.5 text-ink" />
             <span className="hidden 2xl:inline">QR</span>
           </button>
 
@@ -2931,22 +2940,22 @@ export function ControllerPage() {
 
       {/* MAIN FREEFORM WORKSPACE: Left Dock + Center Canvas + Right Edge Drawers */}
       <div className="relative flex flex-1 overflow-hidden">
-        {/* LEFT DOCK: Compact Categorized & Searchable Tools */}
-        <aside className="flex w-24 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-slate-800 bg-slate-950/95 px-1.5 py-2 sm:w-28">
+        {/* LEFT DOCK: Compact Categorized & Searchable Tools (Paper Theme) */}
+        <aside className="flex w-24 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-line bg-white/90 px-1.5 py-2 text-ink sm:w-28">
           <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-slate-500" />
+            <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted" />
             <input
               type="text"
               value={dockSearch}
               onChange={(e) => setDockSearch(e.target.value)}
               placeholder="ค้นหา..."
-              className="w-full rounded-lg border border-slate-800 bg-slate-900/90 py-1 pr-5 pl-6 text-[10px] text-slate-100 placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
+              className="w-full rounded-lg border border-line bg-paper py-1 pr-5 pl-6 text-[10px] font-medium text-ink placeholder:text-muted focus:border-ink focus:outline-none"
             />
             {dockSearch && (
               <button
                 type="button"
                 onClick={() => setDockSearch('')}
-                className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
+                className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ink"
                 title="ล้างคำค้น"
               >
                 <X className="h-2.5 w-2.5" />
@@ -2969,8 +2978,8 @@ export function ControllerPage() {
                 onClick={() => setDockCategory(cat.id)}
                 className={`rounded-lg px-1 py-1 text-[10px] font-bold transition ${
                   dockCategory === cat.id
-                    ? 'bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/60'
-                    : 'bg-slate-900/70 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                    ? 'bg-ink text-paper'
+                    : 'bg-paper text-muted hover:bg-line/50 hover:text-ink'
                 }`}
               >
                 {cat.label}
@@ -3080,7 +3089,7 @@ export function ControllerPage() {
               if (items.length === 0) return null;
               return (
                 <div key={grp.id} className="space-y-1">
-                  <div className="border-t border-slate-800/80 pt-1 text-center text-[9px] font-bold tracking-wide text-slate-500">
+                  <div className="border-t border-line pt-1 text-center text-[9px] font-bold tracking-wide text-muted">
                     {grp.title}
                   </div>
                   <div className="grid grid-cols-2 gap-1">
@@ -3098,13 +3107,13 @@ export function ControllerPage() {
                           }}
                           onClick={tool.onClick}
                           title={tool.title ?? tool.label}
-                          className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[9px] font-semibold transition ${
+                          className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[9px] font-bold transition ${
                             tool.active
-                              ? 'border-cyan-400 bg-cyan-500/20 text-white'
-                              : 'border-slate-800/80 bg-slate-900/75 text-slate-200 hover:border-cyan-400/50 hover:bg-slate-800'
+                              ? 'border-ink bg-ink text-paper'
+                              : 'border-line bg-paper text-ink hover:border-ink/60 hover:bg-line/40'
                           }`}
                         >
-                          <Icon className={`h-3.5 w-3.5 shrink-0 ${tool.cls}`} />
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
                           <span className="w-full truncate text-center leading-tight">{tool.label}</span>
                         </button>
                       );
@@ -3117,9 +3126,30 @@ export function ControllerPage() {
         </aside>
 
         {/* CENTER FREEFORM BOARD + BOTTOM DRAWING BAR */}
-        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-slate-950 p-1.5 sm:p-2">
+        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-paper p-1.5 sm:p-2">
+          <LessonFlowBar
+            lessonFlow={board.lessonFlow}
+            exitTicketActive={Boolean(board.exitTicket?.active)}
+            exitTicketResponseCount={
+              board.exitTicket
+                ? activityResponses.filter(
+                    (r) =>
+                      r.actId === 'exit_ticket' && (r.resetNonce ?? 0) === board.exitTicket?.nonce,
+                  ).length
+                : 0
+            }
+            onSelectPhase={(phaseId) => {
+              const nextFlow = transitionLessonPhase(boardRef.current.lessonFlow, phaseId);
+              void commitBoard({ ...boardRef.current, lessonFlow: nextFlow }, 'เปลี่ยนช่วงเวลาสอน');
+            }}
+            onOpenExitTicket={() => setShowExitTicketModal(true)}
+            onOpenTeamGrouping={() => setShowTeamGroupingModal(true)}
+            onExportSheets={() => setShowSheetsExportModal(true)}
+            onAnnouncePhase={(msg) => speakThaiAnnouncement(msg)}
+          />
+
           {(statusBanner || recorder.error) && (
-            <div className="mb-1 rounded-full border border-cyan-400/30 bg-cyan-500/15 px-4 py-1 text-xs font-semibold text-cyan-200">
+            <div className="mb-1 rounded-full border border-mint bg-mint-soft px-4 py-1 text-xs font-bold text-ink">
               {recorder.error ?? statusBanner}
             </div>
           )}
@@ -4021,6 +4051,69 @@ export function ControllerPage() {
           />
         );
       })()}
+
+      <ExitTicketModal
+        open={showExitTicketModal}
+        exitTicket={board.exitTicket}
+        responses={activityResponses}
+        onClose={() => setShowExitTicketModal(false)}
+        onUpdateExitTicket={(nextEt) => {
+          void commitBoard(
+            { ...boardRef.current, exitTicket: nextEt },
+            nextEt?.active ? 'อัปเดต Exit Ticket' : 'ปิด Exit Ticket',
+          );
+        }}
+        onAnnounce={(msg) => speakThaiAnnouncement(msg)}
+      />
+
+      <TeamGroupingModal
+        open={showTeamGroupingModal}
+        roster={roster}
+        attendance={attendance}
+        scores={scores}
+        onAwardPoint={handleAwardPoint}
+        onPlaceTeamsSticky={(teams) => {
+          const colors = ['mint', 'yellow', 'sky', 'pink', 'lavender'] as const;
+          const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 10);
+          const created = teams
+            .filter((t) => t.members.length > 0)
+            .map((t, idx) =>
+              createCanvasItem('sticky', {
+                x: 0.05 + (idx % 4) * 0.23,
+                y: 0.1 + Math.floor(idx / 4) * 0.34,
+                w: 0.21,
+                h: 0.28,
+                zIndex: maxZ + 1 + idx,
+                data: {
+                  kind: 'sticky',
+                  data: {
+                    text: `${t.name}\n${t.members.map((m) => `• #${m.no} ${m.nickname}`).join('\n')}`,
+                    color: colors[idx % colors.length],
+                    votes: 0,
+                  },
+                },
+              }),
+            );
+          if (created.length > 0) {
+            updateActivePage(
+              (p) => ({ ...p, items: [...p.items, ...created] }),
+              'วางผังกลุ่มบนกระดาน',
+            );
+          }
+        }}
+        onClose={() => setShowTeamGroupingModal(false)}
+      />
+
+      <SheetsExportModal
+        open={showSheetsExportModal}
+        pin={pin}
+        sessionTitle={session?.title ?? 'GorClass AI'}
+        attendance={attendance}
+        scores={scores}
+        responses={activityResponses}
+        exitTicketNonce={board.exitTicket?.nonce}
+        onClose={() => setShowSheetsExportModal(false)}
+      />
 
       <CoBoardControlPopover
         open={showCoBoardMenu}

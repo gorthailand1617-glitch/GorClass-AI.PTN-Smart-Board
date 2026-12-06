@@ -1,10 +1,5 @@
 @import "tailwindcss";
-
-@theme {
-  --font-sans: "Noto Sans Thai", system-ui, -apple-system, sans-serif;
-  --font-display: "Prompt", "Noto Sans Thai", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-}
+@import "./styles/theme.css";
 
 @layer base {
   body {
