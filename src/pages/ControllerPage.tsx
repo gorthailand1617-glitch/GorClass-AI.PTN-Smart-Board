@@ -2528,6 +2528,19 @@ export function ControllerPage() {
           )}
         </div>
 
+        {/* Phase 5 Presentation Frame Navigator (placed in top bar to maximize board area) */}
+        <FrameNavigatorBar
+          inHeader
+          frames={activePage.frames ?? []}
+          activeFrameId={activePage.activeFrameId ?? null}
+          previewZoom={previewFrameZoom}
+          onSelectFrame={(id) =>
+            updateActivePage((p) => ({ ...p, activeFrameId: id }))
+          }
+          onAddFrame={handleAddPresentationFrame}
+          onTogglePreviewZoom={() => setPreviewFrameZoom((v) => !v)}
+        />
+
         {/* Record / Save / Tactical / Settings */}
         <div className="flex flex-wrap items-center gap-1">
           {/* Recording Indicator or Save Menu */}
@@ -2854,54 +2867,47 @@ export function ControllerPage() {
             </div>
           )}
 
-          {/* Compact single context row: Brainstorm controls + Presentation Frame navigator */}
-          <div className="mb-1 flex w-full flex-wrap items-center justify-center gap-1.5 [&>*]:!mb-0">
-            {(() => {
-              const stickies = activePage.items.filter((it) => it.data.kind === 'sticky');
-              const bsCfg = activePage.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG;
-              const isBrainstormTemplate =
-                activePage.background === 'swot' ||
-                activePage.background === 'fishbone' ||
-                activePage.background === 'empathy' ||
-                activePage.background === 'exit_ticket';
-              if (
-                !isBrainstormTemplate &&
-                stickies.length === 0 &&
-                !bsCfg.allowStudentStickies &&
-                !bsCfg.votingOpen
-              ) {
-                return null;
-              }
-              return (
-                <BrainstormControlBar
-                  stickyCount={stickies.length}
-                  unlockedStickyCount={stickies.filter((it) => !it.locked).length}
-                  config={bsCfg}
-                  onAddSticky={handleAddSticky}
-                  onUpdateConfig={handleUpdateBrainstorm}
-                  onResetVotes={handleResetBrainstormVotes}
-                  onClusterByColor={handleClusterStickiesByColor}
-                  onSortByVotes={handleSortStickiesByVotes}
-                />
-              );
-            })()}
+          {/* Brainstorm context row (only shown when active to maximize board space) */}
+          {(() => {
+            const stickies = activePage.items.filter((it) => it.data.kind === 'sticky');
+            const bsCfg = activePage.brainstorm ?? DEFAULT_BRAINSTORM_CONFIG;
+            const isBrainstormTemplate =
+              activePage.background === 'swot' ||
+              activePage.background === 'fishbone' ||
+              activePage.background === 'empathy' ||
+              activePage.background === 'exit_ticket';
+            const showBrainstormBar =
+              isBrainstormTemplate ||
+              stickies.length > 0 ||
+              bsCfg.allowStudentStickies ||
+              bsCfg.votingOpen;
 
-            {/* Phase 5 Presentation Frame Navigator */}
-            <FrameNavigatorBar
-              frames={activePage.frames ?? []}
-              activeFrameId={activePage.activeFrameId ?? null}
-              previewZoom={previewFrameZoom}
-              onSelectFrame={(id) =>
-                updateActivePage((p) => ({ ...p, activeFrameId: id }))
-              }
-              onAddFrame={handleAddPresentationFrame}
-              onTogglePreviewZoom={() => setPreviewFrameZoom((v) => !v)}
-            />
-          </div>
+            return (
+              <>
+                {showBrainstormBar && (
+                  <div className="mb-1 flex w-full flex-wrap items-center justify-center gap-1.5 [&>*]:!mb-0">
+                    <BrainstormControlBar
+                      stickyCount={stickies.length}
+                      unlockedStickyCount={stickies.filter((it) => !it.locked).length}
+                      config={bsCfg}
+                      onAddSticky={handleAddSticky}
+                      onUpdateConfig={handleUpdateBrainstorm}
+                      onResetVotes={handleResetBrainstormVotes}
+                      onClusterByColor={handleClusterStickiesByColor}
+                      onSortByVotes={handleSortStickiesByVotes}
+                    />
+                  </div>
+                )}
 
-          {/* 16:9 Canvas Container */}
-          <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
-            <div className="w-full max-w-[min(100%,calc((100vh-8.25rem)*16/9),120rem)]">
+                {/* 16:9 Canvas Container */}
+                <div className="flex w-full flex-1 items-center justify-center overflow-hidden">
+                  <div
+                    className={`w-full ${
+                      showBrainstormBar
+                        ? 'max-w-[min(100%,calc((100vh-8.25rem)*16/9),120rem)]'
+                        : 'max-w-[min(100%,calc((100vh-6.25rem)*16/9),120rem)]'
+                    }`}
+                  >
               <SmartBoardCanvas
                 page={activePage}
                 laser={board.laser}
@@ -3015,8 +3021,11 @@ export function ControllerPage() {
                 onDropTool={handleDockClickOrDrop}
                 onDropExternal={(payload) => void handleDropExternal(payload)}
               />
-            </div>
-          </div>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
 
           {/* FLOATING CONTEXTUAL TEXT FORMATTING TOOLBAR */}
           <TextFormatFloatingBar
