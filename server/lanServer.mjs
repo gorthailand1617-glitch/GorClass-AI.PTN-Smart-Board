@@ -1161,7 +1161,18 @@ export function createLanServer(options = {}) {
             }
           }
         }
-        const answer = typeof msg.answer === 'string' ? msg.answer.slice(0, 500) : '';
+        let answer = '';
+        if (actId === 'mini_board' && typeof msg.answer === 'string') {
+          const trimmed = msg.answer.trim();
+          if (
+            /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed) &&
+            trimmed.length <= 45000
+          ) {
+            answer = trimmed;
+          }
+        } else {
+          answer = typeof msg.answer === 'string' ? msg.answer.slice(0, 500) : '';
+        }
         const key = `${actId}:${sid}`;
         if (entry.responsesMap.size >= MAX_STUDENTS_PER_SESSION * 10 && !entry.responsesMap.has(key)) {
           replyErr('CAPACITY_REACHED', 'Activity responses capacity reached');

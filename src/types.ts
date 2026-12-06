@@ -211,7 +211,8 @@ export type CanvasItemType =
   | 'table'
   | 'geometry'
   | 'calculator'
-  | 'formula';
+  | 'formula'
+  | 'facecam';
 
 export type StemElementId =
   | 'coord_xy'
@@ -473,6 +474,11 @@ export interface FormulaData {
   color?: string;
 }
 
+export interface FaceCamData {
+  shape: 'circle' | 'rounded';
+  mirrored: boolean;
+}
+
 export type CanvasItemData =
   | ({ kind: 'image' | 'pdf_slide' | 'youtube' | 'embed' } & MediaPayload)
   | { kind: 'browser'; data: WebBrowserData }
@@ -491,7 +497,8 @@ export type CanvasItemData =
   | { kind: 'table'; data: TableData }
   | { kind: 'geometry'; data: GeometryToolData }
   | { kind: 'calculator'; data: CalculatorData }
-  | { kind: 'formula'; data: FormulaData };
+  | { kind: 'formula'; data: FormulaData }
+  | { kind: 'facecam'; data: FaceCamData };
 
 export interface CanvasItem {
   id: string;

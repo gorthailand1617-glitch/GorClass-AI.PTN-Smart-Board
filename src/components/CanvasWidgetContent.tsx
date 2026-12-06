@@ -60,6 +60,7 @@ import type {
 } from '../types';
 import { CalculatorWidget } from './CalculatorWidget';
 import { Dice3DCube } from './Dice3DCube';
+import { FaceCamWidget } from './FaceCamWidget';
 import { FormulaWidget } from './FormulaWidget';
 import { GeometryToolWidget } from './GeometryToolWidget';
 import { StemElementWidget } from './StemElementWidget';
@@ -542,6 +543,21 @@ export function CanvasWidgetContent({
         onChange={
           interactive
             ? (nextFormula) => onUpdateData(item.id, { kind: 'formula', data: nextFormula })
+            : undefined
+        }
+      />
+    );
+  }
+
+  // 4.12 TEACHER FACE-CAM BUBBLE
+  if (data.kind === 'facecam') {
+    return (
+      <FaceCamWidget
+        data={data.data}
+        interactive={interactive}
+        onChange={
+          interactive
+            ? (nextCam) => onUpdateData(item.id, { kind: 'facecam', data: nextCam })
             : undefined
         }
       />

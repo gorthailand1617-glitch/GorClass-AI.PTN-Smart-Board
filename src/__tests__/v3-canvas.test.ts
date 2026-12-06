@@ -2324,4 +2324,29 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
       'formula',
     ]);
   });
+
+  it('supports Phase 9 facecam widget creation and storage round-trip', () => {
+    const board = createDefaultCanvasBoard();
+    const cam = createCanvasItem('facecam', {
+      data: { kind: 'facecam', data: { shape: 'rounded', mirrored: false } },
+    });
+    expect(cam.type).toBe('facecam');
+    expect(cam.data).toEqual({ kind: 'facecam', data: { shape: 'rounded', mirrored: false } });
+    board.pages[0].items.push(cam);
+
+    const parsed = parseBoardProject(
+      serializeBoardProject({
+        title: 'Phase 9 FaceCam',
+        board,
+        notes: '',
+        answerKey: '',
+        roster: [],
+      }),
+    );
+    expect(parsed?.board.pages[0].items.map((i) => i.type)).toEqual(['facecam']);
+    expect(parsed?.board.pages[0].items[0]?.data).toEqual({
+      kind: 'facecam',
+      data: { shape: 'rounded', mirrored: false },
+    });
+  });
 });

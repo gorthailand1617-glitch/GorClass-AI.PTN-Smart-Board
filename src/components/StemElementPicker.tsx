@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Atom, Award, BookOpenText, BrainCircuit, Calculator, Compass, GitBranch, Shapes, Smile, X } from 'lucide-react';
 import { STEM_ELEMENT_CATALOG, type StemElementMeta } from '../lib/connectorEngine';
 import type { StemElementId } from '../types';
 
 interface StemElementPickerProps {
   open: boolean;
+  initialFilter?: 'all' | StemElementMeta['category'];
   onClose: () => void;
   onSelectElement: (id: StemElementId) => void;
 }
@@ -26,8 +27,19 @@ const CATEGORY_INFO: ReadonlyArray<{
   { key: 'stamp', label: 'ตราประทับ', shortLabel: 'ตราประทับ', icon: Award },
 ];
 
-export function StemElementPicker({ open, onClose, onSelectElement }: StemElementPickerProps) {
-  const [filter, setFilter] = useState<'all' | StemElementMeta['category']>('all');
+export function StemElementPicker({
+  open,
+  initialFilter = 'all',
+  onClose,
+  onSelectElement,
+}: StemElementPickerProps) {
+  const [filter, setFilter] = useState<'all' | StemElementMeta['category']>(initialFilter);
+
+  useEffect(() => {
+    if (open) {
+      setFilter(initialFilter);
+    }
+  }, [open, initialFilter]);
 
   if (!open) return null;
 

@@ -6,16 +6,19 @@ import {
   ExternalLink,
   FileText,
   Hand,
+  Image as ImageIcon,
   Link2,
+  MessageSquare,
   Monitor,
   RotateCcw,
   Send,
   TrafficCone,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { downloadAttendanceCsv } from '../lib/csvExport';
-import { isSafeExternalResourceUrl } from '../lib/mediaParser';
+import { isSafeExternalResourceUrl, isSafeMediaImageSrc } from '../lib/mediaParser';
 import { formatRosterText, parseRosterText } from '../lib/namePicker';
 import type {
   AttendanceDoc,
@@ -26,7 +29,16 @@ import type {
 } from '../types';
 import { TrafficLightPrivatePanel } from './TrafficLightPrivatePanel';
 
-export type DrawerTab = 'traffic' | 'hands' | 'attendance' | 'scores' | 'notes' | 'resource' | null;
+export type DrawerTab =
+  | 'traffic'
+  | 'hands'
+  | 'attendance'
+  | 'scores'
+  | 'notes'
+  | 'resource'
+  | 'boards'
+  | 'qa'
+  | null;
 
 interface TeacherEdgeDrawersProps {
   activeDrawer: DrawerTab;
@@ -56,6 +68,9 @@ interface TeacherEdgeDrawersProps {
   participationBonus?: Record<string, number>;
   onSyncParticipationScores?: () => void;
   onPrintReportPdf?: () => void;
+  onShowcaseMiniBoard?: (dataUrl: string, title: string) => void;
+  onPinPrivateQuestion?: (text: string) => void;
+  onClearActivityResponse?: (actId: string, sid?: string) => void;
 }
 
 export function TeacherEdgeDrawers({
@@ -86,6 +101,9 @@ export function TeacherEdgeDrawers({
   participationBonus,
   onSyncParticipationScores,
   onPrintReportPdf,
+  onShowcaseMiniBoard,
+  onPinPrivateQuestion,
+  onClearActivityResponse,
 }: TeacherEdgeDrawersProps) {
   const [attQuery, setAttQuery] = useState('');
   const [showRosterEdit, setShowRosterEdit] = useState(false);
@@ -98,6 +116,12 @@ export function TeacherEdgeDrawers({
   const handQueue = activityResponses
     .filter((r) => r.actId === 'hand_raise')
     .sort((a, b) => a.ts - b.ts);
+  const miniBoards = activityResponses
+    .filter((r) => r.actId === 'mini_board' && isSafeMediaImageSrc(r.answer))
+    .sort((a, b) => b.ts - a.ts);
+  const privateQuestions = activityResponses
+    .filter((r) => r.actId === 'private_qa' && r.answer.trim().length > 0)
+    .sort((a, b) => b.ts - a.ts);
   const attMap = new Map(attendance.map((a) => [a.sid, a]));
 
   const filteredAttendance = attendance.filter((a) => {
@@ -214,6 +238,38 @@ export function TeacherEdgeDrawers({
         >
           <Link2 className="h-4 w-4" />
           <span className="text-[9px] leading-none">ส่งลิงก์</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'boards' ? null : 'boards')}
+          title="แกลเลอรีกระดานคำตอบนักเรียน"
+          className={`flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'boards'
+              ? 'bg-purple-500 text-white'
+              : miniBoards.length > 0
+                ? 'bg-purple-500/20 text-purple-200 ring-1 ring-purple-400/50'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <ImageIcon className="h-4 w-4" />
+          <span className="font-mono text-[9px] leading-none">{miniBoards.length}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectDrawer(activeDrawer === 'qa' ? null : 'qa')}
+          title="คำถามส่วนตัวจากนักเรียน"
+          className={`flex flex-col items-center gap-0.5 rounded-2xl p-2 text-[10px] font-bold transition ${
+            activeDrawer === 'qa'
+              ? 'bg-rose-500 text-white'
+              : privateQuestions.length > 0
+                ? 'bg-rose-500/20 text-rose-200 ring-1 ring-rose-400/50'
+                : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <MessageSquare className="h-4 w-4" />
+          <span className="font-mono text-[9px] leading-none">{privateQuestions.length}</span>
         </button>
       </div>
 
@@ -631,6 +687,135 @@ export function TeacherEdgeDrawers({
                     >
                       {sharedResource.title} <ExternalLink className="h-3 w-3 shrink-0" />
                     </a>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeDrawer === 'boards' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-purple-300">
+                    แกลเลอรีกระดานนักเรียน ({miniBoards.length})
+                  </h3>
+                  {miniBoards.length > 0 && onClearActivityResponse && (
+                    <button
+                      type="button"
+                      onClick={() => onClearActivityResponse('mini_board')}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-rose-300"
+                    >
+                      ล้างทั้งหมด
+                    </button>
+                  )}
+                </div>
+                {miniBoards.length === 0 ? (
+                  <p className="rounded-2xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+                    ยังไม่มีนักเรียนส่งภาพวาดจากกระดานส่วนตัว
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3">
+                    {miniBoards.map((mb) => {
+                      const stu = attMap.get(mb.sid);
+                      const label = stu ? `#${stu.no} ${stu.nickname}` : `นักเรียน`;
+                      return (
+                        <div
+                          key={mb.sid}
+                          className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 p-2"
+                        >
+                          <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-200">
+                            <span>{label}</span>
+                            <div className="flex items-center gap-1">
+                              {onShowcaseMiniBoard && (
+                                <button
+                                  type="button"
+                                  onClick={() => onShowcaseMiniBoard(mb.answer, `ผลงาน: ${label}`)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-2 py-1 text-[11px] font-bold text-slate-950 hover:bg-cyan-400"
+                                >
+                                  <Monitor className="h-3 w-3" /> โชว์ขึ้นจอใหญ่
+                                </button>
+                              )}
+                              {onClearActivityResponse && (
+                                <button
+                                  type="button"
+                                  onClick={() => onClearActivityResponse('mini_board', mb.sid)}
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-300"
+                                  title="ลบ"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <img
+                            src={mb.answer}
+                            alt={label}
+                            className="aspect-video w-full rounded-xl border border-slate-800 bg-[#090D16] object-contain"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeDrawer === 'qa' && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-rose-300">
+                    คำถามส่วนตัวจากนักเรียน ({privateQuestions.length})
+                  </h3>
+                  {privateQuestions.length > 0 && onClearActivityResponse && (
+                    <button
+                      type="button"
+                      onClick={() => onClearActivityResponse('private_qa')}
+                      className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-rose-300"
+                    >
+                      ล้างทั้งหมด
+                    </button>
+                  )}
+                </div>
+                {privateQuestions.length === 0 ? (
+                  <p className="rounded-2xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+                    ยังไม่มีคำถามส่วนตัว (เพื่อนในห้องจะมองไม่เห็นคำถามเหล่านี้)
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {privateQuestions.map((pq) => {
+                      const stu = attMap.get(pq.sid);
+                      const label = stu ? `#${stu.no} ${stu.nickname}` : `นักเรียน`;
+                      return (
+                        <div
+                          key={pq.sid}
+                          className="rounded-2xl border border-slate-800 bg-slate-900 p-3 text-xs"
+                        >
+                          <div className="mb-1 flex items-center justify-between text-[11px] font-bold text-rose-300">
+                            <span>{label}</span>
+                            <div className="flex items-center gap-1">
+                              {onPinPrivateQuestion && (
+                                <button
+                                  type="button"
+                                  onClick={() => onPinPrivateQuestion(pq.answer)}
+                                  className="rounded-lg bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-200 hover:bg-cyan-500/35"
+                                >
+                                  ปักหมุดขึ้นกระดาน
+                                </button>
+                              )}
+                              {onClearActivityResponse && (
+                                <button
+                                  type="button"
+                                  onClick={() => onClearActivityResponse('private_qa', pq.sid)}
+                                  className="rounded p-1 text-slate-400 hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <p className="whitespace-pre-wrap text-slate-100">{pq.answer}</p>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

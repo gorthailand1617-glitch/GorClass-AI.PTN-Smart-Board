@@ -47,6 +47,7 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'geometry',
   'calculator',
   'formula',
+  'facecam',
 ]);
 
 const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
@@ -398,6 +399,14 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
           ? { title: itemData.data.title.trim().slice(0, 60) }
           : {}),
         color: fc,
+      },
+    };
+  } else if (itemData.kind === 'facecam') {
+    nextItem.data = {
+      kind: 'facecam',
+      data: {
+        shape: itemData.data.shape === 'rounded' ? 'rounded' : 'circle',
+        mirrored: itemData.data.mirrored !== false,
       },
     };
   } else if (itemData.kind === 'dice') {

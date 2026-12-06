@@ -521,6 +521,23 @@ export function createCanvasItem(
     };
   }
 
+  if (type === 'facecam') {
+    return {
+      id,
+      type,
+      x: 0.76,
+      y: 0.62,
+      w: 0.2,
+      h: 0.3,
+      zIndex,
+      data: {
+        kind: 'facecam',
+        data: { shape: 'circle', mirrored: true },
+      },
+      ...overrides,
+    };
+  }
+
   if (type === 'note') {
     return {
       id,

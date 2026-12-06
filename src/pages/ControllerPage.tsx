@@ -52,6 +52,7 @@ import {
   Share2,
   Shuffle,
   Sigma,
+  Smile,
   Snowflake,
   Sparkles,
   Square,
@@ -300,6 +301,7 @@ export function ControllerPage() {
   const [showWebImageModal, setShowWebImageModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
   const [showStemPicker, setShowStemPicker] = useState(false);
+  const [stemPickerFilter, setStemPickerFilter] = useState<'all' | 'sticker'>('all');
   const [showCoBoardMenu, setShowCoBoardMenu] = useState(false);
   const [localCameraByPage, setLocalCameraByPage] = useState<
     Record<string, { zoom: number; panX: number; panY: number; syncToStage?: boolean }>
@@ -2954,9 +2956,12 @@ export function ControllerPage() {
 
           <button
             type="button"
-            onClick={() => setShowStemPicker((v) => !v)}
+            onClick={() => {
+              setStemPickerFilter('all');
+              setShowStemPicker((v) => !(v && stemPickerFilter === 'all'));
+            }}
             className={`flex w-full flex-col items-center gap-0.5 rounded-xl border px-1 py-2 text-[10px] font-semibold transition ${
-              showStemPicker
+              showStemPicker && stemPickerFilter === 'all'
                 ? 'border-cyan-400 bg-cyan-500/20 text-white'
                 : 'border-slate-800/80 bg-slate-900/75 text-slate-200 hover:border-cyan-400/50 hover:bg-slate-800'
             }`}
@@ -2964,6 +2969,33 @@ export function ControllerPage() {
           >
             <Shapes className="h-4 w-4 text-emerald-300" />
             <span className="truncate">สอนคิด/8สาระ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setStemPickerFilter('sticker');
+              setShowStemPicker((v) => !(v && stemPickerFilter === 'sticker'));
+            }}
+            className={`flex w-full flex-col items-center gap-0.5 rounded-xl border px-1 py-2 text-[10px] font-semibold transition ${
+              showStemPicker && stemPickerFilter === 'sticker'
+                ? 'border-amber-400 bg-amber-500/20 text-white'
+                : 'border-slate-800/80 bg-slate-900/75 text-slate-200 hover:border-amber-400/50 hover:bg-slate-800'
+            }`}
+            title="สติกเกอร์ให้กำลังใจ & อีโมจิการสอน"
+          >
+            <Smile className="h-4 w-4 text-amber-300" />
+            <span className="truncate">สติกเกอร์</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => addItemToBoard('facecam')}
+            className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
+            title="เปิดกล้องหน้าครู (Face-Cam Bubble) บนกระดาน"
+          >
+            <Video className="h-4 w-4 text-rose-300" />
+            <span className="truncate">กล้องหน้า</span>
           </button>
 
           <button
@@ -3792,11 +3824,38 @@ export function ControllerPage() {
           participationBonus={unsyncedParticipationBonus}
           onSyncParticipationScores={handleSyncParticipationScores}
           onPrintReportPdf={handlePrintReportPdf}
+          onShowcaseMiniBoard={(dataUrl, title) => {
+            addItemToBoard('image', undefined, undefined, {
+              data: {
+                kind: 'image',
+                mediaType: 'image',
+                url: dataUrl,
+                title,
+                annotations: [],
+              },
+            });
+          }}
+          onPinPrivateQuestion={(questionText) => {
+            addItemToBoard('sticky', undefined, undefined, {
+              data: {
+                kind: 'sticky',
+                data: {
+                  text: `❓ ${questionText}`,
+                  color: 'lavender',
+                  votes: 0,
+                },
+              },
+            });
+          }}
+          onClearActivityResponse={(actId, targetSid) =>
+            void sync.clearActivityResponses(pin, actId, targetSid)
+          }
         />
       </div>
 
       <StemElementPicker
         open={showStemPicker}
+        initialFilter={stemPickerFilter}
         onClose={() => setShowStemPicker(false)}
         onSelectElement={handleAddStemElement}
       />

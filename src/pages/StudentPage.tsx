@@ -10,6 +10,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  PenTool,
   Send,
   ShieldCheck,
   Sparkles,
@@ -21,6 +22,7 @@ import {
 import { BrandFooter } from '../components/BrandFooter';
 import { ConnectionBadge } from '../components/ConnectionBadge';
 import { StudentCoBoardPad } from '../components/StudentCoBoardPad';
+import { StudentMiniBoardPad } from '../components/StudentMiniBoardPad';
 import { StudentPresenterDeck } from '../components/StudentPresenterDeck';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { extractActiveStudentActivities, hashStudentPresenter, STICKY_NOTE_COLORS } from '../lib/canvasHelpers';
@@ -89,6 +91,11 @@ export function StudentPage() {
   const [stickyCooldownUntil, setStickyCooldownUntil] = useState(0);
   const [dotVotesByKey, setDotVotesByKey] = useState<Record<string, string[]>>({});
   const [activityFeedback, setActivityFeedback] = useState<string | null>(null);
+  const [showMiniBoard, setShowMiniBoard] = useState(false);
+  const [miniBoardSent, setMiniBoardSent] = useState(false);
+  const [privateQuestion, setPrivateQuestion] = useState('');
+  const [privateQuestionSending, setPrivateQuestionSending] = useState(false);
+  const [privateQuestionSent, setPrivateQuestionSent] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [isJoining, setIsJoining] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -222,6 +229,32 @@ export function StudentPage() {
       setHandRaised(!next);
       setActivityFeedback('ไม่สามารถส่งสัญญาณยกมือได้ในขณะนี้');
       window.setTimeout(() => setActivityFeedback(null), 2200);
+    }
+  };
+
+  const handleSubmitMiniBoard = async (dataUrl: string) => {
+    if (!joined || !session) return;
+    await sync.submitActivityResponse(joined.pin, 'mini_board', joined.sid, dataUrl);
+    setMiniBoardSent(true);
+    window.setTimeout(() => setMiniBoardSent(false), 2600);
+  };
+
+  const handleSubmitPrivateQuestion = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!joined || !session) return;
+    const trimmed = privateQuestion.trim();
+    if (!trimmed) return;
+    setPrivateQuestionSending(true);
+    try {
+      await sync.submitActivityResponse(joined.pin, 'private_qa', joined.sid, trimmed);
+      setPrivateQuestion('');
+      setPrivateQuestionSent(true);
+      window.setTimeout(() => setPrivateQuestionSent(false), 2600);
+    } catch {
+      setActivityFeedback('ไม่สามารถส่งคำถามถึงครูได้ในขณะนี้');
+      window.setTimeout(() => setActivityFeedback(null), 2200);
+    } finally {
+      setPrivateQuestionSending(false);
     }
   };
 
@@ -588,6 +621,46 @@ export function StudentPage() {
             <Hand className="h-4 w-4 text-amber-300" />
             {handRaised ? 'กำลังยกมือถามครู (กดซ้ำเพื่อเอาลง)' : 'ยกมือดิจิทัล (ขอถาม/ให้ครูมาดู)'}
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowMiniBoard((v) => !v)}
+            className={`mt-2 flex w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              showMiniBoard
+                ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
+                : 'border-slate-700 bg-slate-950/60 text-slate-200 hover:border-cyan-500/40'
+            }`}
+          >
+            <PenTool className="h-4 w-4 text-cyan-300" />
+            {showMiniBoard ? 'ซ่อนกระดานมินิวาดส่งครู' : 'กระดานมินิ (วาดวิธีทำส่งครู)'}
+            {miniBoardSent && <span className="text-emerald-300">· ส่งแล้ว!</span>}
+          </button>
+
+          {showMiniBoard && (
+            <div className="mt-2.5">
+              <StudentMiniBoardPad onSubmitDrawing={handleSubmitMiniBoard} />
+            </div>
+          )}
+
+          <form onSubmit={(e) => void handleSubmitPrivateQuestion(e)} className="mt-2.5 flex gap-1.5">
+            <input
+              type="text"
+              value={privateQuestion}
+              onChange={(e) => setPrivateQuestion(e.target.value)}
+              maxLength={400}
+              placeholder="ถามครูแบบส่วนตัว (เพื่อนไม่เห็น)..."
+              className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950/70 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-violet-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={privateQuestionSending || !privateQuestion.trim()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-violet-500 disabled:opacity-40"
+              title="ส่งคำถามแบบส่วนตัวถึงครู"
+            >
+              <Send className="h-3.5 w-3.5" />
+              {privateQuestionSent ? 'ส่งแล้ว' : 'ถามครู'}
+            </button>
+          </form>
         </div>
 
         {session?.stage.payload.kind === 'canvas' &&
