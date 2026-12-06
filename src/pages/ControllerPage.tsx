@@ -2798,10 +2798,10 @@ export function ControllerPage() {
                 ? 'border-cyan-400 bg-cyan-500/20 text-white'
                 : 'border-slate-800/80 bg-slate-900/75 text-slate-200 hover:border-cyan-400/50 hover:bg-slate-800'
             }`}
-            title="คลังสื่อ STEM / คณิต / วิทย์ / ผังงาน / ตราประทับ"
+            title="คลังสื่อสอนคิด Thinking School & 8 กลุ่มสาระ"
           >
             <Shapes className="h-4 w-4 text-emerald-300" />
-            <span className="truncate">สื่อ STEM</span>
+            <span className="truncate">สอนคิด/8สาระ</span>
           </button>
 
           <div className="mt-1 border-t border-slate-800 pt-1.5 text-[9px] font-bold uppercase tracking-wider text-slate-500">
@@ -2875,7 +2875,19 @@ export function ControllerPage() {
               activePage.background === 'swot' ||
               activePage.background === 'fishbone' ||
               activePage.background === 'empathy' ||
-              activePage.background === 'exit_ticket';
+              activePage.background === 'exit_ticket' ||
+              activePage.background === 'circle_map' ||
+              activePage.background === 'bubble_map' ||
+              activePage.background === 'double_bubble' ||
+              activePage.background === 'tree_map' ||
+              activePage.background === 'brace_map' ||
+              activePage.background === 'flow_map' ||
+              activePage.background === 'multi_flow' ||
+              activePage.background === 'bridge_map' ||
+              activePage.background === 'six_hats' ||
+              activePage.background === 'pmi' ||
+              activePage.background === 'frayer' ||
+              activePage.background === 'story_map';
             const showBrainstormBar =
               isBrainstormTemplate ||
               stickies.length > 0 ||

@@ -372,6 +372,457 @@ function drawBackgroundTemplate(
       ctx.font = `${Math.max(11, Math.round(width * 0.011))}px sans-serif`;
       ctx.fillText(c.hint, cx + colW / 2, padY + 56);
     });
+  } else if (background === 'circle_map') {
+    const padX = width * 0.06;
+    const padY = height * 0.07;
+    ctx.strokeStyle = lineCol;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(padX, padY, width - padX * 2, height - padY * 2);
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(12, Math.round(width * 0.013))}px sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.fillText('Frame of Reference (แหล่งที่มา / มุมมองอ้างอิง)', padX + 14, padY + 24);
+
+    const cx = width * 0.5;
+    const cy = height * 0.53;
+    const outerR = Math.min(width, height) * 0.36;
+    const innerR = outerR * 0.36;
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = isDark ? 'rgba(34, 211, 238, 0.14)' : 'rgba(14, 165, 233, 0.10)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = labelCol;
+    ctx.textAlign = 'center';
+    ctx.fillText('หัวข้อ / มโนทัศน์', cx, cy + 4);
+    ctx.font = `${Math.max(11, Math.round(width * 0.011))}px sans-serif`;
+    ctx.fillText('Circle Map — นิยามในบริบท / ระดมสมองรอบวง', cx, cy - outerR + 24);
+  } else if (background === 'bubble_map') {
+    const cx = width * 0.5;
+    const cy = height * 0.52;
+    const centerR = Math.min(width, height) * 0.125;
+    const satR = Math.min(width, height) * 0.095;
+    const dist = Math.min(width, height) * 0.31;
+    for (let i = 0; i < 6; i++) {
+      const ang = (i * Math.PI) / 3 - Math.PI / 6;
+      const sx = cx + Math.cos(ang) * dist * 1.2;
+      const sy = cy + Math.sin(ang) * dist * 0.92;
+      ctx.strokeStyle = lineCol;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+
+      ctx.fillStyle = safeColor ?? (isDark ? '#0f172a' : '#f8fafc');
+      ctx.strokeStyle = accentCol;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(sx, sy, satR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(14, 165, 233, 0.16)';
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, centerR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('สิ่งที่บรรยาย', cx, cy + 5);
+    ctx.fillText('Bubble Map — บรรยายคุณลักษณะ (Adjectives)', cx, height * 0.07);
+  } else if (background === 'double_bubble') {
+    const leftX = width * 0.28;
+    const rightX = width * 0.72;
+    const cy = height * 0.53;
+    const mainR = Math.min(width, height) * 0.11;
+    const subR = Math.min(width, height) * 0.068;
+    const sharedYs = [height * 0.28, height * 0.53, height * 0.78];
+    const outerLeft = [
+      [width * 0.11, height * 0.28],
+      [width * 0.09, height * 0.53],
+      [width * 0.11, height * 0.78],
+    ];
+    const outerRight = [
+      [width * 0.89, height * 0.28],
+      [width * 0.91, height * 0.53],
+      [width * 0.89, height * 0.78],
+    ];
+    ctx.lineWidth = 2;
+    for (const sy of sharedYs) {
+      ctx.strokeStyle = accentCol;
+      ctx.beginPath();
+      ctx.moveTo(leftX, cy);
+      ctx.lineTo(width * 0.5, sy);
+      ctx.lineTo(rightX, cy);
+      ctx.stroke();
+      ctx.fillStyle = safeColor ?? (isDark ? '#0f172a' : '#f8fafc');
+      ctx.beginPath();
+      ctx.arc(width * 0.5, sy, subR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const [ox, oy] of outerLeft) {
+      ctx.strokeStyle = lineCol;
+      ctx.beginPath();
+      ctx.moveTo(leftX, cy);
+      ctx.lineTo(ox, oy);
+      ctx.stroke();
+      ctx.fillStyle = safeColor ?? (isDark ? '#0f172a' : '#f8fafc');
+      ctx.beginPath();
+      ctx.arc(ox, oy, subR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const [ox, oy] of outerRight) {
+      ctx.strokeStyle = lineCol;
+      ctx.beginPath();
+      ctx.moveTo(rightX, cy);
+      ctx.lineTo(ox, oy);
+      ctx.stroke();
+      ctx.fillStyle = safeColor ?? (isDark ? '#0f172a' : '#f8fafc');
+      ctx.beginPath();
+      ctx.arc(ox, oy, subR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const [bx, txt] of [[leftX, 'หัวข้อ A'], [rightX, 'หัวข้อ B']] as const) {
+      ctx.fillStyle = isDark ? 'rgba(167, 139, 250, 0.22)' : 'rgba(139, 92, 246, 0.14)';
+      ctx.strokeStyle = accentCol;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(bx, cy, mainR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = labelCol;
+      ctx.font = `bold ${Math.max(13, Math.round(width * 0.014))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, bx, cy + 5);
+    }
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Double Bubble Map — เปรียบเทียบความเหมือน (กลาง) และความต่าง (ซ้าย/ขวา)', width * 0.5, height * 0.08);
+  } else if (background === 'tree_map') {
+    const topX = width * 0.34;
+    const topY = height * 0.1;
+    const topW = width * 0.32;
+    const topH = height * 0.1;
+    ctx.fillStyle = isDark ? 'rgba(52, 211, 153, 0.16)' : 'rgba(16, 185, 129, 0.12)';
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(topX, topY, topW, topH, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Tree Map — หัวข้อหลัก / จัดหมวดหมู่', width * 0.5, topY + topH * 0.62);
+
+    const branchY = height * 0.27;
+    const cols = [width * 0.19, width * 0.5, width * 0.81];
+    ctx.strokeStyle = accentCol;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.5, topY + topH);
+    ctx.lineTo(width * 0.5, branchY);
+    ctx.moveTo(cols[0], branchY);
+    ctx.lineTo(cols[2], branchY);
+    ctx.stroke();
+
+    cols.forEach((cx, idx) => {
+      ctx.strokeStyle = accentCol;
+      ctx.beginPath();
+      ctx.moveTo(cx, branchY);
+      ctx.lineTo(cx, height * 0.34);
+      ctx.stroke();
+      const boxW = width * 0.24;
+      const boxX = cx - boxW / 2;
+      ctx.strokeStyle = lineCol;
+      ctx.beginPath();
+      ctx.roundRect(boxX, height * 0.34, boxW, height * 0.56, 12);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(boxX, height * 0.43);
+      ctx.lineTo(boxX + boxW, height * 0.43);
+      ctx.stroke();
+      ctx.fillStyle = labelCol;
+      ctx.font = `bold ${Math.max(12, Math.round(width * 0.013))}px sans-serif`;
+      ctx.fillText(`หมวดหมู่ ${idx + 1}`, cx, height * 0.395);
+    });
+  } else if (background === 'brace_map') {
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Brace Map — วิเคราะห์ส่วนประกอบ (Part-to-Whole)', width * 0.5, height * 0.08);
+
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(width * 0.07, height * 0.4, width * 0.2, height * 0.2, 12);
+    ctx.stroke();
+    ctx.fillText('วัตถุ / ระบบรวม', width * 0.17, height * 0.51);
+
+    // Big brace
+    ctx.beginPath();
+    ctx.moveTo(width * 0.34, height * 0.22);
+    ctx.quadraticCurveTo(width * 0.29, height * 0.22, width * 0.3, height * 0.5);
+    ctx.quadraticCurveTo(width * 0.29, height * 0.78, width * 0.34, height * 0.78);
+    ctx.stroke();
+
+    const partYs = [height * 0.24, height * 0.5, height * 0.76];
+    partYs.forEach((py, idx) => {
+      ctx.strokeStyle = lineCol;
+      ctx.beginPath();
+      ctx.roundRect(width * 0.37, py - height * 0.07, width * 0.2, height * 0.14, 10);
+      ctx.stroke();
+      ctx.fillStyle = labelCol;
+      ctx.fillText(`ส่วนหลัก ${idx + 1}`, width * 0.47, py + 5);
+
+      ctx.strokeStyle = accentCol;
+      ctx.beginPath();
+      ctx.moveTo(width * 0.62, py - height * 0.06);
+      ctx.quadraticCurveTo(width * 0.59, py, width * 0.62, py + height * 0.06);
+      ctx.stroke();
+
+      ctx.strokeStyle = lineCol;
+      ctx.beginPath();
+      ctx.roundRect(width * 0.65, py - height * 0.06, width * 0.27, height * 0.12, 8);
+      ctx.stroke();
+    });
+  } else if (background === 'flow_map') {
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Flow Map — ลำดับขั้นตอน / เหตุการณ์ (Sequencing)', width * 0.5, height * 0.09);
+    const boxW = width * 0.19;
+    const boxH = height * 0.36;
+    const topY = height * 0.24;
+    for (let i = 0; i < 4; i++) {
+      const bx = width * 0.05 + i * width * 0.235;
+      ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(59, 130, 246, 0.09)';
+      ctx.strokeStyle = accentCol;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.roundRect(bx, topY, boxW, boxH, 12);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = labelCol;
+      ctx.fillText(`ขั้นที่ ${i + 1}`, bx + boxW / 2, topY + 28);
+
+      // Sub-step box below
+      ctx.strokeStyle = lineCol;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(bx + 10, topY + boxH + height * 0.06, boxW - 20, height * 0.22, 10);
+      ctx.stroke();
+
+      if (i < 3) {
+        ctx.strokeStyle = accentCol;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(bx + boxW + 4, topY + boxH / 2);
+        ctx.lineTo(bx + width * 0.235 - 6, topY + boxH / 2);
+        ctx.stroke();
+      }
+    }
+  } else if (background === 'multi_flow') {
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Multi-Flow Map — วิเคราะห์สาเหตุ (ซ้าย) และผลลัพธ์ (ขวา)', width * 0.5, height * 0.08);
+    const evX = width * 0.39;
+    const evY = height * 0.32;
+    const evW = width * 0.22;
+    const evH = height * 0.38;
+    ctx.fillStyle = isDark ? 'rgba(244, 114, 182, 0.16)' : 'rgba(236, 72, 153, 0.10)';
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(evX, evY, evW, evH, 16);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = labelCol;
+    ctx.fillText('เหตุการณ์สำคัญ', width * 0.5, height * 0.52);
+
+    const rowYs = [height * 0.18, height * 0.42, height * 0.66];
+    rowYs.forEach((ry, idx) => {
+      // Cause left
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(width * 0.05, ry, width * 0.24, height * 0.18, 10);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(width * 0.29, ry + height * 0.09);
+      ctx.lineTo(evX, height * 0.51);
+      ctx.stroke();
+      ctx.fillStyle = labelCol;
+      ctx.fillText(`สาเหตุ ${idx + 1}`, width * 0.17, ry + 26);
+
+      // Effect right
+      ctx.strokeStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.roundRect(width * 0.71, ry, width * 0.24, height * 0.18, 10);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(evX + evW, height * 0.51);
+      ctx.lineTo(width * 0.71, ry + height * 0.09);
+      ctx.stroke();
+      ctx.fillText(`ผลที่ตามมา ${idx + 1}`, width * 0.83, ry + 26);
+    });
+  } else if (background === 'bridge_map') {
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Bridge Map — เชื่อมโยงความสัมพันธ์แบบอุปมา (Relating Factor)', width * 0.5, height * 0.09);
+    const pairs = [width * 0.2, width * 0.5, width * 0.8];
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 3;
+    pairs.forEach((px, idx) => {
+      ctx.beginPath();
+      ctx.moveTo(px - width * 0.09, height * 0.52);
+      ctx.lineTo(px + width * 0.09, height * 0.52);
+      ctx.stroke();
+      ctx.strokeStyle = lineCol;
+      ctx.strokeRect(px - width * 0.09, height * 0.28, width * 0.18, height * 0.16);
+      ctx.strokeRect(px - width * 0.09, height * 0.6, width * 0.18, height * 0.16);
+      ctx.strokeStyle = accentCol;
+      if (idx < 2) {
+        ctx.fillStyle = accentCol;
+        ctx.font = `bold ${Math.max(16, Math.round(width * 0.02))}px sans-serif`;
+        ctx.fillText('as', px + width * 0.15, height * 0.53);
+      }
+    });
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(12, Math.round(width * 0.013))}px sans-serif`;
+    ctx.fillText('ความสัมพันธ์ (Relating Factor): ........................', width * 0.22, height * 0.86);
+  } else if (background === 'six_hats') {
+    const padX = width * 0.04;
+    const padY = height * 0.07;
+    const gap = Math.max(10, Math.round(width * 0.012));
+    const colW = (width - padX * 2 - gap * 2) / 3;
+    const rowH = (height - padY * 2 - gap) / 2;
+    const hats = [
+      { title: 'หมวกขาว — ข้อมูล/ข้อเท็จจริง', hint: 'เรารู้อะไร? มีหลักฐานอะไร?', stroke: '#e2e8f0', tint: isDark ? 'rgba(226, 232, 240, 0.12)' : 'rgba(148, 163, 184, 0.14)' },
+      { title: 'หมวกแดง — ความรู้สึก/สัญชาตญาณ', hint: 'ชอบ/ไม่ชอบ รู้สึกอย่างไร?', stroke: '#f43f5e', tint: 'rgba(244, 63, 94, 0.13)' },
+      { title: 'หมวกดำ — ข้อควรระวัง/จุดเสี่ยง', hint: 'มีข้อเสียหรือความเสี่ยงอะไร?', stroke: '#64748b', tint: isDark ? 'rgba(51, 65, 85, 0.35)' : 'rgba(51, 65, 85, 0.14)' },
+      { title: 'หมวกเหลือง — ข้อดี/คุณค่า', hint: 'เกิดประโยชน์และโอกาสอะไร?', stroke: '#eab308', tint: 'rgba(234, 179, 8, 0.13)' },
+      { title: 'หมวกเขียว — ความคิดสร้างสรรค์', hint: 'มีทางเลือกใหม่ๆ อะไรอีก?', stroke: '#22c55e', tint: 'rgba(34, 197, 94, 0.13)' },
+      { title: 'หมวกฟ้า — สรุป/บริหารจัดการ', hint: 'ข้อสรุปและขั้นต่อไปคืออะไร?', stroke: '#38bdf8', tint: 'rgba(56, 189, 248, 0.13)' },
+    ];
+    hats.forEach((h, i) => {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const hx = padX + col * (colW + gap);
+      const hy = padY + row * (rowH + gap);
+      ctx.fillStyle = h.tint;
+      ctx.strokeStyle = h.stroke;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(hx, hy, colW, rowH, 14);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = h.stroke;
+      ctx.font = `bold ${Math.max(12, Math.round(width * 0.0135))}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(h.title, hx + 14, hy + 28);
+      ctx.fillStyle = isDark ? 'rgba(226, 232, 240, 0.68)' : 'rgba(51, 65, 85, 0.78)';
+      ctx.font = `${Math.max(10, Math.round(width * 0.01))}px sans-serif`;
+      ctx.fillText(h.hint, hx + 14, hy + 48);
+    });
+  } else if (background === 'pmi') {
+    const padX = width * 0.04;
+    const padY = height * 0.08;
+    const gap = Math.max(12, Math.round(width * 0.015));
+    const colW = (width - padX * 2 - gap * 2) / 3;
+    const colH = height - padY * 1.8;
+    const cols = [
+      { title: 'P — Plus (ข้อดี / จุดเด่น)', tint: 'rgba(16, 185, 129, 0.12)', stroke: '#10b981' },
+      { title: 'M — Minus (ข้อเสีย / ข้อจำกัด)', tint: 'rgba(244, 63, 94, 0.12)', stroke: '#f43f5e' },
+      { title: 'I — Interesting (ประเด็นน่าสนใจ)', tint: 'rgba(245, 158, 11, 0.12)', stroke: '#f59e0b' },
+    ];
+    cols.forEach((c, idx) => {
+      const cx = padX + idx * (colW + gap);
+      ctx.fillStyle = c.tint;
+      ctx.strokeStyle = c.stroke;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(cx, padY, colW, colH, 16);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = c.stroke;
+      ctx.font = `bold ${Math.max(13, Math.round(width * 0.015))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText(c.title, cx + colW / 2, padY + 34);
+    });
+  } else if (background === 'frayer') {
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.05, height * 0.5);
+    ctx.lineTo(width * 0.95, height * 0.5);
+    ctx.moveTo(width * 0.5, height * 0.07);
+    ctx.lineTo(width * 0.5, height * 0.93);
+    ctx.stroke();
+
+    const rw = width * 0.22;
+    const rh = height * 0.16;
+    ctx.fillStyle = safeColor ?? (isDark ? '#0f172a' : '#f8fafc');
+    ctx.strokeStyle = accentCol;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(width * 0.5 - rw / 2, height * 0.5 - rh / 2, rw, rh, 14);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = labelCol;
+    ctx.font = `bold ${Math.max(13, Math.round(width * 0.014))}px sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('คำศัพท์ / มโนทัศน์', width * 0.5, height * 0.5 + 5);
+
+    const labels = [
+      { x: width * 0.07, y: height * 0.12, t: '1. นิยาม / ความหมาย (Definition)' },
+      { x: width * 0.53, y: height * 0.12, t: '2. ลักษณะสำคัญ (Characteristics)' },
+      { x: width * 0.07, y: height * 0.56, t: '3. ตัวอย่าง (Examples)' },
+      { x: width * 0.53, y: height * 0.56, t: '4. ไม่ใช่ตัวอย่าง (Non-Examples)' },
+    ];
+    ctx.textAlign = 'left';
+    for (const l of labels) {
+      ctx.fillText(l.t, l.x, l.y);
+    }
+  } else if (background === 'story_map') {
+    const padX = width * 0.04;
+    const gap = Math.max(10, Math.round(width * 0.012));
+    const topW = (width - padX * 2 - gap) / 2;
+    const botW = (width - padX * 2 - gap * 2) / 3;
+    const boxes = [
+      { x: padX, y: height * 0.07, w: topW, h: height * 0.36, t: 'ตัวละคร & ฉาก (Characters & Setting)', s: '#38bdf8' },
+      { x: padX + topW + gap, y: height * 0.07, w: topW, h: height * 0.36, t: 'ปมปัญหา (Problem / Conflict)', s: '#f43f5e' },
+      { x: padX, y: height * 0.48, w: botW, h: height * 0.44, t: 'จุดเริ่มต้น (Beginning)', s: '#22c55e' },
+      { x: padX + botW + gap, y: height * 0.48, w: botW, h: height * 0.44, t: 'จุดพีค / เหตุการณ์สำคัญ (Climax)', s: '#f59e0b' },
+      { x: padX + (botW + gap) * 2, y: height * 0.48, w: botW, h: height * 0.44, t: 'จุดจบ & ข้อคิด (Resolution)', s: '#a78bfa' },
+    ];
+    for (const b of boxes) {
+      ctx.strokeStyle = b.s;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 14);
+      ctx.stroke();
+      ctx.fillStyle = b.s;
+      ctx.font = `bold ${Math.max(12, Math.round(width * 0.0135))}px sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.fillText(b.t, b.x + 14, b.y + 28);
+    }
   }
 
   ctx.restore();

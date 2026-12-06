@@ -41,7 +41,26 @@ const BRAINSTORM_TEMPLATE_OPTIONS: Array<{ id: WhiteboardBackground; label: stri
   { id: 'exit_ticket', label: 'Exit Ticket' },
 ];
 
-const TEMPLATE_OPTIONS = [...BASIC_TEMPLATE_OPTIONS, ...BRAINSTORM_TEMPLATE_OPTIONS];
+const THINKING_SCHOOL_TEMPLATE_OPTIONS: Array<{ id: WhiteboardBackground; label: string }> = [
+  { id: 'circle_map', label: 'Circle Map' },
+  { id: 'bubble_map', label: 'Bubble Map' },
+  { id: 'double_bubble', label: 'Double Bubble' },
+  { id: 'tree_map', label: 'Tree Map' },
+  { id: 'brace_map', label: 'Brace Map' },
+  { id: 'flow_map', label: 'Flow Map' },
+  { id: 'multi_flow', label: 'Multi-Flow' },
+  { id: 'bridge_map', label: 'Bridge Map' },
+  { id: 'six_hats', label: 'หมวก 6 ใบ' },
+  { id: 'pmi', label: 'PMI Chart' },
+  { id: 'frayer', label: 'Frayer Model' },
+  { id: 'story_map', label: 'Story Map' },
+];
+
+const TEMPLATE_OPTIONS = [
+  ...BASIC_TEMPLATE_OPTIONS,
+  ...BRAINSTORM_TEMPLATE_OPTIONS,
+  ...THINKING_SCHOOL_TEMPLATE_OPTIONS,
+];
 
 const BOARD_COLOR_PRESETS: Array<{ color: string; label: string }> = [
   { color: '#090D16', label: 'ดำสนิท' },
@@ -309,6 +328,29 @@ export function BoardBackgroundPopover({
                         active
                           ? 'border-amber-400 bg-amber-500/20 text-amber-100'
                           : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-amber-400/40 hover:bg-slate-800'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 mb-1.5 text-[11px] font-bold text-emerald-300">
+                ผังสอนคิด Thinking School & 8 กลุ่มสาระ
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {THINKING_SCHOOL_TEMPLATE_OPTIONS.map((opt) => {
+                  const active = background === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeBackground({ background: opt.id })}
+                      className={`rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        active
+                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-100'
+                          : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-emerald-400/40 hover:bg-slate-800'
                       }`}
                     >
                       {opt.label}

@@ -1,4 +1,5 @@
-import { Atom, Award, Calculator, GitBranch, X } from 'lucide-react';
+import { useState } from 'react';
+import { Atom, Award, BookOpenText, BrainCircuit, Calculator, Compass, GitBranch, X } from 'lucide-react';
 import { STEM_ELEMENT_CATALOG, type StemElementMeta } from '../lib/connectorEngine';
 import type { StemElementId } from '../types';
 
@@ -11,21 +12,32 @@ interface StemElementPickerProps {
 const CATEGORY_INFO: ReadonlyArray<{
   key: StemElementMeta['category'];
   label: string;
+  shortLabel: string;
   icon: typeof Calculator;
 }> = [
-  { key: 'math', label: 'คณิตศาสตร์', icon: Calculator },
-  { key: 'science', label: 'วิทยาศาสตร์', icon: Atom },
-  { key: 'flowchart', label: 'ผังงาน', icon: GitBranch },
-  { key: 'stamp', label: 'ตราประทับ', icon: Award },
+  { key: 'thinking', label: 'Thinking School (สอนคิด)', shortLabel: 'สอนคิด', icon: BrainCircuit },
+  { key: 'math', label: 'คณิตศาสตร์', shortLabel: 'คณิต', icon: Calculator },
+  { key: 'science', label: 'วิทยาศาสตร์', shortLabel: 'วิทย์', icon: Atom },
+  { key: 'flowchart', label: 'เทคโนโลยี/ผังงาน', shortLabel: 'ผังงาน', icon: GitBranch },
+  { key: 'language', label: 'ภาษาไทย & ต่างประเทศ', shortLabel: 'ภาษา', icon: BookOpenText },
+  { key: 'humanities', label: 'สังคม/ศิลป์/สุขฯ/การงาน', shortLabel: 'สังคม/ศิลป์ฯ', icon: Compass },
+  { key: 'stamp', label: 'ตราประทับ', shortLabel: 'ตราประทับ', icon: Award },
 ];
 
 export function StemElementPicker({ open, onClose, onSelectElement }: StemElementPickerProps) {
+  const [filter, setFilter] = useState<'all' | StemElementMeta['category']>('all');
+
   if (!open) return null;
 
+  const visibleCategories =
+    filter === 'all' ? CATEGORY_INFO : CATEGORY_INFO.filter((c) => c.key === filter);
+
   return (
-    <div className="fixed left-20 bottom-20 z-50 w-72 rounded-2xl border border-cyan-500/40 bg-slate-950/95 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
+    <div className="fixed left-20 bottom-20 z-50 w-80 sm:w-96 rounded-2xl border border-cyan-500/40 bg-slate-950/95 p-3 text-slate-100 shadow-2xl backdrop-blur-md">
       <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2">
-        <span className="text-xs font-bold text-cyan-300">คลังสื่อ STEM และผังงาน</span>
+        <span className="text-xs font-bold text-cyan-300">
+          คลังสื่อสอนคิด Thinking School & 8 กลุ่มสาระ
+        </span>
         <button
           type="button"
           onClick={onClose}
@@ -35,8 +47,37 @@ export function StemElementPicker({ open, onClose, onSelectElement }: StemElemen
         </button>
       </div>
 
+      {/* Category filter pills */}
+      <div className="mb-2 flex flex-wrap gap-1">
+        <button
+          type="button"
+          onClick={() => setFilter('all')}
+          className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+            filter === 'all'
+              ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
+              : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+          }`}
+        >
+          ทั้งหมด ({STEM_ELEMENT_CATALOG.length})
+        </button>
+        {CATEGORY_INFO.map((c) => (
+          <button
+            key={c.key}
+            type="button"
+            onClick={() => setFilter(c.key)}
+            className={`rounded-lg px-2 py-0.5 text-[10px] font-bold transition ${
+              filter === c.key
+                ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
+                : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+            }`}
+          >
+            {c.shortLabel}
+          </button>
+        ))}
+      </div>
+
       <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
-        {CATEGORY_INFO.map(({ key, label, icon: Icon }) => {
+        {visibleCategories.map(({ key, label, icon: Icon }) => {
           const entries = STEM_ELEMENT_CATALOG.filter((e) => e.category === key);
           return (
             <div key={key}>

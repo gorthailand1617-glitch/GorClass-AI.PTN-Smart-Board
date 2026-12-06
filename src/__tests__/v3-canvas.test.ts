@@ -36,6 +36,7 @@ import {
 } from '../lib/canvasHelpers';
 import { buildAttendanceCsv } from '../lib/csvExport';
 import {
+  STEM_ELEMENT_CATALOG,
   computeConnectorGeometry,
   computeFrameCameraTransform,
   sanitizeCoBoardConfig,
@@ -2018,5 +2019,50 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     });
     expect(csvWithBonus).toContain('คะแนนมีส่วนร่วม,รวมคะแนน ปถ.05');
     expect(csvWithBonus).toContain(',5,2,7,1234,Test');
+  });
+
+  it('supports all Thinking School templates and 8-subject element catalog entries across storage', () => {
+    const thinkingTemplates = [
+      'circle_map',
+      'bubble_map',
+      'double_bubble',
+      'tree_map',
+      'brace_map',
+      'flow_map',
+      'multi_flow',
+      'bridge_map',
+      'six_hats',
+      'pmi',
+      'frayer',
+      'story_map',
+    ] as const;
+
+    for (const bg of thinkingTemplates) {
+      const board = createDefaultCanvasBoard();
+      board.pages[0].background = bg;
+      const json = serializeBoardProject({
+        title: 'Thinking Test',
+        board,
+        notes: { title: '', question: '', answerKey: '' },
+        roster: [],
+      });
+      const parsed = parseBoardProject(json);
+      expect(parsed?.board.pages[0].background).toBe(bg);
+    }
+
+    const categories = new Set(STEM_ELEMENT_CATALOG.map((e) => e.category));
+    expect(categories).toEqual(
+      new Set(['thinking', 'math', 'science', 'flowchart', 'language', 'humanities', 'stamp']),
+    );
+    expect(STEM_ELEMENT_CATALOG.length).toBe(40);
+
+    for (const entry of STEM_ELEMENT_CATALOG) {
+      const sanitized = sanitizeStemElementData({
+        elementId: entry.id,
+        accentColor: entry.defaultAccent,
+      });
+      expect(sanitized.elementId).toBe(entry.id);
+      expect(sanitized.accentColor).toBe(entry.defaultAccent);
+    }
   });
 });

@@ -58,6 +58,18 @@ const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
   'fishbone',
   'empathy',
   'exit_ticket',
+  'circle_map',
+  'bubble_map',
+  'double_bubble',
+  'tree_map',
+  'brace_map',
+  'flow_map',
+  'multi_flow',
+  'bridge_map',
+  'six_hats',
+  'pmi',
+  'frayer',
+  'story_map',
 ]);
 
 const ALLOWED_TOOLS = new Set<WhiteboardTool>([
