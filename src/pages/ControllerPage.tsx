@@ -19,6 +19,7 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  Hand,
   Highlighter,
   Image as ImageIcon,
   Lasso,
@@ -63,8 +64,8 @@ import { BoardSettingsModal } from '../components/BoardSettingsModal';
 import { BrainstormControlBar } from '../components/BrainstormControlBar';
 import { BrandFooter } from '../components/BrandFooter';
 import { CoBoardControlPopover } from '../components/CoBoardControlPopover';
+import { CameraControlBar } from '../components/CameraControlBar';
 import { ConnectionBadge } from '../components/ConnectionBadge';
-import { FrameNavigatorBar } from '../components/FrameNavigatorBar';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
 import { StemElementPicker } from '../components/StemElementPicker';
@@ -88,8 +89,10 @@ import {
   DEFAULT_BRAINSTORM_CONFIG,
   STICKY_NOTE_COLORS,
   aggregateDotVotes,
+  clampBoardCamera,
   cloneCanvasItemData,
   clusterStickyNotesByColor,
+  computeFitAllBoardCamera,
   createCanvasItem,
   createDefaultCanvasBoard,
   createEmptyCanvasPage,
@@ -129,7 +132,6 @@ import type {
   CoBoardConfig,
   ControllerUndoSnapshot,
   PickedStudentRef,
-  PresentationFrame,
   StemElementId,
   PresenceDoc,
   ResponseDoc,
@@ -274,7 +276,9 @@ export function ControllerPage() {
   const [velocityInk, setVelocityInk] = useState(true);
   const [showStemPicker, setShowStemPicker] = useState(false);
   const [showCoBoardMenu, setShowCoBoardMenu] = useState(false);
-  const [previewFrameZoom, setPreviewFrameZoom] = useState(false);
+  const [localCameraByPage, setLocalCameraByPage] = useState<
+    Record<string, { zoom: number; panX: number; panY: number; syncToStage?: boolean }>
+  >({});
   const [syncedBonusBySid, setSyncedBonusBySid] = useState<Record<string, number>>(() => {
     try {
       const raw = window.localStorage.getItem(`gorclass_synced_bonus_v1:${pin}`);
@@ -2129,29 +2133,6 @@ export function ControllerPage() {
     setInteractionMode('select');
   };
 
-  const handleAddPresentationFrame = () => {
-    const existing = activePage.frames ?? [];
-    const idx = existing.length;
-    const newFrame: PresentationFrame = {
-      id: `frm-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      title: `เฟรม ${idx + 1}`,
-      x: Math.min(0.5, 0.05 + (idx % 3) * 0.14),
-      y: Math.min(0.45, 0.08 + Math.floor(idx / 3) * 0.14),
-      w: 0.44,
-      h: 0.44,
-      order: idx,
-    };
-    setPreviewFrameZoom(false);
-    updateActivePage(
-      (p) => ({
-        ...p,
-        frames: [...(p.frames ?? []), newFrame].slice(0, 20),
-        activeFrameId: newFrame.id,
-      }),
-      'เพิ่มเฟรมนำเสนอ',
-    );
-  };
-
   const handleSpinStudent = (itemId: string) => {
     const res = pickNextStudent(roster, pickedStudentIds);
     if (!res.picked) return;
@@ -2528,18 +2509,83 @@ export function ControllerPage() {
           )}
         </div>
 
-        {/* Phase 5 Presentation Frame Navigator (placed in top bar to maximize board area) */}
-        <FrameNavigatorBar
-          inHeader
-          frames={activePage.frames ?? []}
-          activeFrameId={activePage.activeFrameId ?? null}
-          previewZoom={previewFrameZoom}
-          onSelectFrame={(id) =>
-            updateActivePage((p) => ({ ...p, activeFrameId: id }))
-          }
-          onAddFrame={handleAddPresentationFrame}
-          onTogglePreviewZoom={() => setPreviewFrameZoom((v) => !v)}
-        />
+        {/* Infinite Board Camera & Stage Sync Controls */}
+        {(() => {
+          const baseCam = clampBoardCamera(activePage.camera);
+          const stageSynced = baseCam.syncToStage !== false;
+          const uiCam = stageSynced ? baseCam : (localCameraByPage[activePage.id] ?? baseCam);
+          const applyCam = (next: {
+            zoom: number;
+            panX: number;
+            panY: number;
+            syncToStage?: boolean;
+          }) => {
+            if (next.syncToStage === false) {
+              setLocalCameraByPage((prev) => ({ ...prev, [activePage.id]: next }));
+            } else {
+              const curr = boardRef.current;
+              const nextPages = curr.pages.map((p, idx) =>
+                idx === curr.activePageIndex ? { ...p, camera: next } : p,
+              );
+              void commitBoard({ ...curr, pages: nextPages });
+            }
+          };
+          return (
+            <CameraControlBar
+              camera={uiCam}
+              onZoomStep={(factor) => {
+                const nextZoom = Math.max(
+                  0.25,
+                  Math.min(4, Math.round(uiCam.zoom * factor * 1000) / 1000),
+                );
+                const wx = (0.5 - uiCam.panX) / Math.max(0.25, uiCam.zoom);
+                const wy = (0.5 - uiCam.panY) / Math.max(0.25, uiCam.zoom);
+                applyCam(
+                  clampBoardCamera({
+                    zoom: nextZoom,
+                    panX: 0.5 - wx * nextZoom,
+                    panY: 0.5 - wy * nextZoom,
+                    syncToStage: stageSynced,
+                  }),
+                );
+              }}
+              onResetCamera={() =>
+                applyCam({ zoom: 1, panX: 0, panY: 0, syncToStage: stageSynced })
+              }
+              onFitAll={() =>
+                applyCam({
+                  ...computeFitAllBoardCamera(activePage),
+                  syncToStage: stageSynced,
+                })
+              }
+              onToggleSyncToStage={() => {
+                const curr = boardRef.current;
+                if (stageSynced) {
+                  setLocalCameraByPage((prev) => ({ ...prev, [activePage.id]: baseCam }));
+                  const nextPages = curr.pages.map((p, idx) =>
+                    idx === curr.activePageIndex
+                      ? { ...p, camera: { ...baseCam, syncToStage: false } }
+                      : p,
+                  );
+                  void commitBoard({ ...curr, pages: nextPages });
+                } else {
+                  const target = localCameraByPage[activePage.id] ?? baseCam;
+                  setLocalCameraByPage((prev) => {
+                    const copy = { ...prev };
+                    delete copy[activePage.id];
+                    return copy;
+                  });
+                  const nextPages = curr.pages.map((p, idx) =>
+                    idx === curr.activePageIndex
+                      ? { ...p, camera: { ...target, syncToStage: true } }
+                      : p,
+                  );
+                  void commitBoard({ ...curr, pages: nextPages });
+                }
+              }}
+            />
+          );
+        })()}
 
         {/* Record / Save / Tactical / Settings */}
         <div className="flex flex-wrap items-center gap-1">
@@ -2930,7 +2976,27 @@ export function ControllerPage() {
                 activeColor={activeColor}
                 activeWidth={activeWidth}
                 velocityInk={velocityInk}
-                previewFrameZoom={previewFrameZoom}
+                localCameraOverride={
+                  activePage.camera?.syncToStage === false
+                    ? (localCameraByPage[activePage.id] ?? clampBoardCamera(activePage.camera))
+                    : null
+                }
+                onCameraChange={(nextCam) => {
+                  if (activePage.camera?.syncToStage === false) {
+                    setLocalCameraByPage((prev) => ({
+                      ...prev,
+                      [activePage.id]: { ...nextCam, syncToStage: false },
+                    }));
+                  } else {
+                    const curr = boardRef.current;
+                    const nextPages = curr.pages.map((p, idx) =>
+                      idx === curr.activePageIndex
+                        ? { ...p, camera: { ...nextCam, syncToStage: true } }
+                        : p,
+                    );
+                    void commitBoard({ ...curr, pages: nextPages });
+                  }
+                }}
                 pin={pin}
                 joinUrl={joinUrl}
                 roster={roster}
@@ -3086,6 +3152,22 @@ export function ControllerPage() {
                 }`}
               >
                 <MousePointer2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLassoSelection(null);
+                  setInteractionMode('pan');
+                }}
+                title="เลื่อนกระดานอิสระ (Pan / ลาก Space+เมาส์ หรือ 2 นิ้ว)"
+                aria-label="เลื่อนกระดาน (Pan)"
+                className={`rounded-xl p-2 transition ${
+                  interactionMode === 'pan'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'bg-slate-950 text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <Hand className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"

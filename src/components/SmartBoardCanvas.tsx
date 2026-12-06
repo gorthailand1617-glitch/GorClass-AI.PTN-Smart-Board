@@ -18,7 +18,14 @@ import {
   type LassoSelectionState,
   type NormalizedBox,
 } from '../lib/lassoEngine';
-import { isDarkHexColor, sanitizeHexColor } from '../lib/canvasHelpers';
+import {
+  clampBoardCamera,
+  computeBoardCameraTransform,
+  computeBoardPinchCamera,
+  computeBoardWheelCamera,
+  isDarkHexColor,
+  sanitizeHexColor,
+} from '../lib/canvasHelpers';
 import {
   computeConnectorGeometry,
   computeFrameCameraTransform,
@@ -36,6 +43,7 @@ import {
 import type {
   ApprovedCommentItem,
   AttendanceDoc,
+  BoardCameraState,
   CanvasConnector,
   CanvasItem,
   CanvasItemData,
@@ -57,7 +65,14 @@ import { CanvasWidgetContent } from './CanvasWidgetContent';
 const VIRTUAL_BOARD_W = 1280;
 const VIRTUAL_BOARD_H = 720;
 
-export type BoardInteractionMode = 'select' | 'draw' | 'text' | 'lasso' | 'laser' | 'connect';
+export type BoardInteractionMode =
+  | 'select'
+  | 'pan'
+  | 'draw'
+  | 'text'
+  | 'lasso'
+  | 'laser'
+  | 'connect';
 
 interface BoardCommentPopup {
   key: string;
@@ -129,6 +144,8 @@ interface SmartBoardCanvasProps {
   onDeleteConnector?: (id: string) => void;
   previewFrameZoom?: boolean;
   disableFrameCamera?: boolean;
+  localCameraOverride?: BoardCameraState | null;
+  onCameraChange?: (next: BoardCameraState) => void;
   onUpdateFrames?: (frames: PresentationFrame[]) => void;
   onSelectActiveFrame?: (frameId: string | null) => void;
   canvasElementRef?: React.MutableRefObject<HTMLCanvasElement | null>;
@@ -185,6 +202,8 @@ export function SmartBoardCanvas({
   onDeleteConnector,
   previewFrameZoom = false,
   disableFrameCamera = false,
+  localCameraOverride = null,
+  onCameraChange,
   onUpdateFrames,
   onSelectActiveFrame,
   canvasElementRef,
@@ -202,6 +221,29 @@ export function SmartBoardCanvas({
   const lastWidthFactorRef = useRef<number>(1);
   const lastFrameDragSyncRef = useRef<number>(0);
   const [previewFrameOverride, setPreviewFrameOverride] = useState<PresentationFrame | null>(null);
+  const [previewCamera, setPreviewCamera] = useState<BoardCameraState | null>(null);
+  const [spacePressed, setSpacePressed] = useState(false);
+  const [isBoardPanning, setIsBoardPanning] = useState(false);
+  const spacePressedRef = useRef(false);
+  const lastCameraSyncRef = useRef<number>(0);
+  const boardWheelSettleRef = useRef<number | null>(null);
+  const boardTouchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const boardPinchRef = useRef<{
+    id1: number;
+    id2: number;
+    startP1: { x: number; y: number };
+    startP2: { x: number; y: number };
+    origCamera: BoardCameraState;
+    latest: BoardCameraState;
+  } | null>(null);
+  const boardPanRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origPanX: number;
+    origPanY: number;
+    latest: BoardCameraState;
+  } | null>(null);
   const frameDragRef = useRef<{
     id: string;
     mode: 'move' | 'resize';
@@ -286,6 +328,38 @@ export function SmartBoardCanvas({
     }
   }, [page.items]);
 
+  const committedCamera = interactive
+    ? localCameraOverride ?? clampBoardCamera(page.camera)
+    : clampBoardCamera(page.camera);
+  const activeCamera = previewCamera ?? committedCamera;
+  const activeCameraRef = useRef<BoardCameraState>(activeCamera);
+  activeCameraRef.current = activeCamera;
+  const onCameraChangeRef = useRef(onCameraChange);
+  onCameraChangeRef.current = onCameraChange;
+
+  const safeFrames = sanitizePresentationFrames(page.frames).map((f) =>
+    previewFrameOverride && previewFrameOverride.id === f.id ? previewFrameOverride : f,
+  );
+  const activeFrame =
+    page.activeFrameId && !disableFrameCamera && (!interactive || previewFrameZoom)
+      ? safeFrames.find((f) => f.id === page.activeFrameId) ?? null
+      : null;
+  const cameraTransform = activeFrame
+    ? computeFrameCameraTransform(activeFrame, VIRTUAL_BOARD_W, VIRTUAL_BOARD_H)
+    : computeBoardCameraTransform(activeCamera, VIRTUAL_BOARD_W, VIRTUAL_BOARD_H);
+
+  const normalizeWorldPoint = useCallback((clientX: number, clientY: number): [number, number] => {
+    const el = boardRef.current;
+    if (!el) return [0.5, 0.5];
+    const rect = el.getBoundingClientRect();
+    const sx = (clientX - rect.left) / Math.max(1, rect.width);
+    const sy = (clientY - rect.top) / Math.max(1, rect.height);
+    const cam = activeCameraRef.current;
+    const wx = Math.max(-4, Math.min(5, (sx - cam.panX) / Math.max(0.25, cam.zoom)));
+    const wy = Math.max(-4, Math.min(5, (sy - cam.panY) / Math.max(0.25, cam.zoom)));
+    return [Math.round(wx * 10000) / 10000, Math.round(wy * 10000) / 10000];
+  }, []);
+
   const paintLayers = useCallback(() => {
     const bgCanvas = bgCanvasRef.current;
     const inkCanvas = inkCanvasRef.current;
@@ -310,7 +384,16 @@ export function SmartBoardCanvas({
     if (bgCtx) {
       bgCtx.save();
       bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      renderWhiteboardCanvas(bgCtx, width, height, [], page.background, false, page.backgroundColor);
+      renderWhiteboardCanvas(
+        bgCtx,
+        width,
+        height,
+        [],
+        page.background,
+        false,
+        page.backgroundColor,
+        cameraTransform,
+      );
       bgCtx.restore();
     }
 
@@ -321,14 +404,105 @@ export function SmartBoardCanvas({
       const combined = draftRef.current
         ? upsertStroke(page.strokes, draftRef.current)
         : page.strokes;
-      renderWhiteboardCanvas(inkCtx, width, height, combined, page.background, true);
+      renderWhiteboardCanvas(
+        inkCtx,
+        width,
+        height,
+        combined,
+        page.background,
+        true,
+        undefined,
+        cameraTransform,
+      );
       inkCtx.restore();
     }
-  }, [page.background, page.backgroundColor, page.strokes, canvasElementRef]);
+  }, [
+    page.background,
+    page.backgroundColor,
+    page.strokes,
+    canvasElementRef,
+    cameraTransform.tx,
+    cameraTransform.ty,
+    cameraTransform.scale,
+  ]);
 
   useEffect(() => {
     paintLayers();
   }, [paintLayers, draftStroke]);
+
+  useEffect(() => {
+    if (!interactive) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (!spacePressedRef.current) {
+        spacePressedRef.current = true;
+        setSpacePressed(true);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code !== 'Space') return;
+      if (spacePressedRef.current) {
+        spacePressedRef.current = false;
+        setSpacePressed(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [interactive]);
+
+  useEffect(() => {
+    const outerEl = outerRef.current;
+    if (!outerEl || !interactive) return;
+    const onWheel = (e: WheelEvent) => {
+      const commitCam = onCameraChangeRef.current;
+      const boardEl = boardRef.current;
+      if (!commitCam || !boardEl || e.deltaY === 0) return;
+      e.preventDefault();
+      const rect = boardEl.getBoundingClientRect();
+      const fx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const fy = (e.clientY - rect.top) / Math.max(1, rect.height);
+      const next = computeBoardWheelCamera(activeCameraRef.current, e.deltaY, fx, fy, {
+        deltaMode: e.deltaMode,
+      });
+      activeCameraRef.current = next;
+      setPreviewCamera(next);
+      const now = Date.now();
+      if (now - lastCameraSyncRef.current >= 45) {
+        lastCameraSyncRef.current = now;
+        commitCam(next);
+      }
+      if (boardWheelSettleRef.current !== null) {
+        window.clearTimeout(boardWheelSettleRef.current);
+      }
+      boardWheelSettleRef.current = window.setTimeout(() => {
+        boardWheelSettleRef.current = null;
+        commitCam(activeCameraRef.current);
+        setPreviewCamera(null);
+      }, 130);
+    };
+    outerEl.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      outerEl.removeEventListener('wheel', onWheel);
+      if (boardWheelSettleRef.current !== null) {
+        window.clearTimeout(boardWheelSettleRef.current);
+      }
+    };
+  }, [interactive]);
 
   useEffect(() => {
     const el = outerRef.current;
@@ -345,19 +519,17 @@ export function SmartBoardCanvas({
   }, []);
 
   const handleInkPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!interactive || !inkCanvasRef.current || e.button !== 0) return;
+    if (!interactive || !inkCanvasRef.current || e.button !== 0 || spacePressedRef.current) return;
     if (interactionMode === 'text') {
       e.preventDefault();
-      const rect = inkCanvasRef.current.getBoundingClientRect();
-      const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+      const [nx, ny] = normalizeWorldPoint(e.clientX, e.clientY);
       onPlaceText?.(nx, ny);
       return;
     }
     if (interactionMode === 'lasso') {
       e.preventDefault();
       inkCanvasRef.current.setPointerCapture(e.pointerId);
-      const rect = inkCanvasRef.current.getBoundingClientRect();
-      const pt = normalizePoint(e.clientX, e.clientY, rect);
+      const pt = normalizeWorldPoint(e.clientX, e.clientY);
       onLassoSelectionChange?.(null);
       isDrawingRef.current = true;
       lassoPathRef.current = [pt];
@@ -367,8 +539,7 @@ export function SmartBoardCanvas({
     if (interactionMode === 'laser') {
       e.preventDefault();
       inkCanvasRef.current.setPointerCapture(e.pointerId);
-      const rect = inkCanvasRef.current.getBoundingClientRect();
-      const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+      const [nx, ny] = normalizeWorldPoint(e.clientX, e.clientY);
       isDrawingRef.current = true;
       onLaserChange?.({ x: nx, y: ny, active: true, ts: Date.now() });
       return;
@@ -376,8 +547,7 @@ export function SmartBoardCanvas({
 
     if (interactionMode !== 'draw') return;
     e.preventDefault();
-    const rect = inkCanvasRef.current.getBoundingClientRect();
-    const pt = normalizePoint(e.clientX, e.clientY, rect);
+    const pt = normalizeWorldPoint(e.clientX, e.clientY);
     const useVelocity = velocityInk && activeTool === 'pen';
     const nextStroke: WhiteboardStroke = {
       id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -403,8 +573,7 @@ export function SmartBoardCanvas({
   const handleInkPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!interactive || !isDrawingRef.current || !inkCanvasRef.current) return;
     e.preventDefault();
-    const rect = inkCanvasRef.current.getBoundingClientRect();
-    const pt = normalizePoint(e.clientX, e.clientY, rect);
+    const pt = normalizeWorldPoint(e.clientX, e.clientY);
 
     if (interactionMode === 'lasso') {
       const next = appendPointIfFarEnough(lassoPathRef.current, pt, 0.008);
@@ -626,8 +795,7 @@ export function SmartBoardCanvas({
     if (!interactive || !onBoardContextMenu || !boardRef.current) return;
     if (e.target instanceof Element && e.target.closest('input, textarea, select')) return;
     e.preventDefault();
-    const rect = boardRef.current.getBoundingClientRect();
-    const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+    const [nx, ny] = normalizeWorldPoint(e.clientX, e.clientY);
     onBoardContextMenu({
       kind: 'canvas',
       clientX: e.clientX,
@@ -665,8 +833,7 @@ export function SmartBoardCanvas({
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     setIsExternalDragOver(false);
     if (!interactive || !boardRef.current) return;
-    const rect = boardRef.current.getBoundingClientRect();
-    const [nx, ny] = normalizePoint(e.clientX, e.clientY, rect);
+    const [nx, ny] = normalizeWorldPoint(e.clientX, e.clientY);
     const rawType = e.dataTransfer.getData('application/x-gorclass-tool') as CanvasItemType;
     if (rawType && onDropTool) {
       e.preventDefault();
@@ -685,14 +852,6 @@ export function SmartBoardCanvas({
     }
   };
 
-  const safeFrames = sanitizePresentationFrames(page.frames).map((f) =>
-    previewFrameOverride && previewFrameOverride.id === f.id ? previewFrameOverride : f,
-  );
-  const activeFrame =
-    page.activeFrameId && !disableFrameCamera && (!interactive || previewFrameZoom)
-      ? safeFrames.find((f) => f.id === page.activeFrameId) ?? null
-      : null;
-  const cameraTransform = computeFrameCameraTransform(activeFrame, VIRTUAL_BOARD_W, VIRTUAL_BOARD_H);
   const validItemMap = new Map(page.items.map((it) => [it.id, it]));
   const safeConnectors = sanitizeConnectors(page.connectors, new Set(validItemMap.keys()));
   const selectedConnector = selectedConnectorId
@@ -773,16 +932,147 @@ export function SmartBoardCanvas({
     : 0;
   const showLaserDot = Boolean(laser?.active && Date.now() - laser.ts < 4000);
 
+  const handleOuterPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!interactive || !onCameraChangeRef.current || !boardRef.current) return;
+
+    if (e.pointerType === 'touch') {
+      boardTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (boardTouchPointersRef.current.size === 2) {
+        const entries = Array.from(boardTouchPointersRef.current.entries());
+        const [id1, p1] = entries[0];
+        const [id2, p2] = entries[1];
+        boardPanRef.current = null;
+        setIsBoardPanning(false);
+        boardPinchRef.current = {
+          id1,
+          id2,
+          startP1: p1,
+          startP2: p2,
+          origCamera: activeCameraRef.current,
+          latest: activeCameraRef.current,
+        };
+        return;
+      }
+    }
+
+    const wantPan =
+      interactionMode === 'pan' ||
+      e.button === 1 ||
+      (e.button === 0 && spacePressedRef.current);
+    if (!wantPan) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setIsBoardPanning(true);
+    boardPanRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: activeCameraRef.current.panX,
+      origPanY: activeCameraRef.current.panY,
+      latest: activeCameraRef.current,
+    };
+  };
+
+  const handleOuterPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!interactive || !onCameraChangeRef.current || !boardRef.current) return;
+
+    if (e.pointerType === 'touch' && boardTouchPointersRef.current.has(e.pointerId)) {
+      boardTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const pinch = boardPinchRef.current;
+      if (pinch) {
+        const currP1 = boardTouchPointersRef.current.get(pinch.id1);
+        const currP2 = boardTouchPointersRef.current.get(pinch.id2);
+        if (currP1 && currP2) {
+          e.preventDefault();
+          const rect = boardRef.current.getBoundingClientRect();
+          const next = computeBoardPinchCamera(
+            pinch.origCamera,
+            pinch.startP1,
+            pinch.startP2,
+            currP1,
+            currP2,
+            rect.width,
+            rect.height,
+          );
+          pinch.latest = next;
+          activeCameraRef.current = next;
+          setPreviewCamera(next);
+          const now = Date.now();
+          if (now - lastCameraSyncRef.current >= 45) {
+            lastCameraSyncRef.current = now;
+            onCameraChangeRef.current(next);
+          }
+          return;
+        }
+      }
+    }
+
+    const pan = boardPanRef.current;
+    if (!pan || pan.pointerId !== e.pointerId) return;
+    e.preventDefault();
+    const rect = boardRef.current.getBoundingClientRect();
+    const dx = (e.clientX - pan.startX) / Math.max(1, rect.width);
+    const dy = (e.clientY - pan.startY) / Math.max(1, rect.height);
+    const next = clampBoardCamera({
+      ...activeCameraRef.current,
+      panX: pan.origPanX + dx,
+      panY: pan.origPanY + dy,
+    });
+    pan.latest = next;
+    activeCameraRef.current = next;
+    setPreviewCamera(next);
+    const now = Date.now();
+    if (now - lastCameraSyncRef.current >= 45) {
+      lastCameraSyncRef.current = now;
+      onCameraChangeRef.current(next);
+    }
+  };
+
+  const handleOuterPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      boardTouchPointersRef.current.delete(e.pointerId);
+      const pinch = boardPinchRef.current;
+      if (pinch && (pinch.id1 === e.pointerId || pinch.id2 === e.pointerId)) {
+        boardPinchRef.current = null;
+        onCameraChangeRef.current?.(pinch.latest);
+        setPreviewCamera(null);
+      }
+    }
+
+    const pan = boardPanRef.current;
+    if (pan && pan.pointerId === e.pointerId) {
+      boardPanRef.current = null;
+      setIsBoardPanning(false);
+      if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) {
+        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+      }
+      onCameraChangeRef.current?.(pan.latest);
+      setPreviewCamera(null);
+    }
+  };
+
   return (
     <div
       ref={(el) => {
         outerRef.current = el;
         if (boardContainerRef) boardContainerRef.current = el;
       }}
+      onPointerDown={handleOuterPointerDown}
+      onPointerMove={handleOuterPointerMove}
+      onPointerUp={handleOuterPointerUp}
+      onPointerCancel={handleOuterPointerUp}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className="relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none"
+      className={`relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none ${
+        isBoardPanning
+          ? 'cursor-grabbing'
+          : interactionMode === 'pan' || spacePressed
+            ? 'cursor-grab'
+            : ''
+      }`}
     >
       {isExternalDragOver && (
         <div className="pointer-events-none absolute inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-cyan-400 bg-cyan-950/35 backdrop-blur-[2px]">
@@ -820,7 +1110,9 @@ export function SmartBoardCanvas({
         }}
         className="relative overflow-hidden"
       >
-        {/* Phase 5 Presentation Camera Viewport Wrapper */}
+        {/* Layer 1: Infinite Background & Educational Templates */}
+        <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
+        {/* Infinite Camera Viewport Wrapper */}
         <div
           onPointerDown={(e) => {
             if (interactive && (interactionMode === 'select' || interactionMode === 'connect')) {
@@ -838,10 +1130,8 @@ export function SmartBoardCanvas({
             transform: `translate(${cameraTransform.tx}px, ${cameraTransform.ty}px) scale(${cameraTransform.scale})`,
             transformOrigin: 'top left',
           }}
-          className="relative h-full w-full transition-transform duration-700 ease-in-out"
+          className="relative z-10 h-full w-full"
         >
-          {/* Layer 1: Background & Educational Templates */}
-          <canvas ref={bgCanvasRef} className="pointer-events-none absolute inset-0 z-0 h-full w-full" />
           {page.backgroundImage && isSafeMediaImageSrc(page.backgroundImage) && (
             <img
               src={page.backgroundImage}
@@ -1133,11 +1423,17 @@ export function SmartBoardCanvas({
                     key={item.id}
                     item={item}
                     interactive={interactive}
-                    passThroughPointer={inkCaptureActive || (interactive && previewFrameZoom)}
+                    passThroughPointer={
+                      inkCaptureActive ||
+                      interactionMode === 'pan' ||
+                      spacePressed ||
+                      (interactive && previewFrameZoom)
+                    }
                     autoHideChrome={autoHideChrome}
                     frameless={isFramelessItem}
                     isLightBoard={isLightBoard}
                     selected={isSelectedOrConnectSource}
+                    boardZoom={activeCamera.zoom}
                     boardRef={boardRef}
                     onChangeGeometry={(id, patch) => onUpdateItemGeometry?.(id, patch)}
                     onChangeViewport={(id, patch) => onUpdateItemViewport?.(id, patch)}
@@ -1159,8 +1455,7 @@ export function SmartBoardCanvas({
                   onDuplicate={isFramelessItem && onDuplicateItem ? (id) => onDuplicateItem(id) : undefined}
                   onContextMenu={(id, ev) => {
                     if (!onBoardContextMenu || !boardRef.current) return;
-                    const rect = boardRef.current.getBoundingClientRect();
-                    const [nx, ny] = normalizePoint(ev.clientX, ev.clientY, rect);
+                    const [nx, ny] = normalizeWorldPoint(ev.clientX, ev.clientY);
                     onBoardContextMenu({
                       kind: 'item',
                       itemId: id,
@@ -1221,20 +1516,6 @@ export function SmartBoardCanvas({
           ))}
         </div>
       )}
-
-      {/* Layer 3: Full-Board Ink Drawing + Shapes + Laser Pointer */}
-      <canvas
-        ref={inkCanvasRef}
-        onPointerDown={handleInkPointerDown}
-        onPointerMove={handleInkPointerMove}
-        onPointerUp={handleInkPointerUp}
-        onPointerCancel={handleInkPointerUp}
-        className={`absolute inset-0 z-20 h-full w-full ${
-          inkCaptureActive
-            ? `pointer-events-auto ${interactionMode === 'text' ? 'cursor-text' : 'cursor-crosshair'} touch-none`
-            : 'pointer-events-none'
-        }`}
-      />
 
       {/* Live Lasso Polygon Preview (Controller Only) */}
       {interactive && lassoDraftPath.length >= 2 && (
@@ -1396,6 +1677,20 @@ export function SmartBoardCanvas({
         </div>
         )}
         </div>
+
+        {/* Layer 3: Full-Viewport Ink Drawing + Shapes + Laser Pointer (screen-locked for crisp zoom & infinite pan) */}
+        <canvas
+          ref={inkCanvasRef}
+          onPointerDown={handleInkPointerDown}
+          onPointerMove={handleInkPointerMove}
+          onPointerUp={handleInkPointerUp}
+          onPointerCancel={handleInkPointerUp}
+          className={`absolute inset-0 z-20 h-full w-full ${
+            inkCaptureActive
+              ? `pointer-events-auto ${interactionMode === 'text' ? 'cursor-text' : 'cursor-crosshair'} touch-none`
+              : 'pointer-events-none'
+          }`}
+        />
       </div>
     </div>
   );

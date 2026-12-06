@@ -288,6 +288,13 @@ export interface PresentationFrame {
   order: number;
 }
 
+export interface BoardCameraState {
+  zoom: number;
+  panX: number;
+  panY: number;
+  syncToStage?: boolean;
+}
+
 export type RandomizerMode = 'students' | 'options' | 'roles';
 
 export interface PollOption {
@@ -476,6 +483,7 @@ export interface CanvasPage {
   connectors?: CanvasConnector[];
   frames?: PresentationFrame[];
   activeFrameId?: string | null;
+  camera?: BoardCameraState;
   shade: ScreenShadeState;
   brainstorm?: BrainstormPageConfig;
 }

@@ -1,4 +1,5 @@
 import type {
+  BoardCameraState,
   BrainstormPageConfig,
   BuzzerData,
   CanvasBoardPayload,
@@ -1306,4 +1307,155 @@ export function aggregateDotVotes(
     }
   }
   return counts;
+}
+
+export const BOARD_MIN_ZOOM = 0.25;
+export const BOARD_MAX_ZOOM = 4.0;
+export const BOARD_PAN_LIMIT = 5.0;
+
+export function clampBoardCamera(raw?: Partial<BoardCameraState> | null): BoardCameraState {
+  const zoom =
+    typeof raw?.zoom === 'number' && Number.isFinite(raw.zoom)
+      ? Math.max(BOARD_MIN_ZOOM, Math.min(BOARD_MAX_ZOOM, Math.round(raw.zoom * 1000) / 1000))
+      : 1;
+  const panX =
+    typeof raw?.panX === 'number' && Number.isFinite(raw.panX)
+      ? Math.max(-BOARD_PAN_LIMIT, Math.min(BOARD_PAN_LIMIT, Math.round(raw.panX * 10000) / 10000))
+      : 0;
+  const panY =
+    typeof raw?.panY === 'number' && Number.isFinite(raw.panY)
+      ? Math.max(-BOARD_PAN_LIMIT, Math.min(BOARD_PAN_LIMIT, Math.round(raw.panY * 10000) / 10000))
+      : 0;
+  return {
+    zoom,
+    panX,
+    panY,
+    syncToStage: raw?.syncToStage !== false,
+  };
+}
+
+export function computeBoardCameraTransform(
+  camera: BoardCameraState | undefined | null,
+  boardW: number,
+  boardH: number,
+): { tx: number; ty: number; scale: number } {
+  const safe = clampBoardCamera(camera);
+  return {
+    tx: Math.round(safe.panX * boardW * 100) / 100,
+    ty: Math.round(safe.panY * boardH * 100) / 100,
+    scale: safe.zoom,
+  };
+}
+
+export function computeBoardWheelCamera(
+  curr: BoardCameraState,
+  deltaY: number,
+  focalNormX: number,
+  focalNormY: number,
+  opts?: { deltaMode?: number },
+): BoardCameraState {
+  const safe = clampBoardCamera(curr);
+  if (!Number.isFinite(deltaY) || deltaY === 0) return safe;
+  const lineScale = opts?.deltaMode === 1 ? 16 : opts?.deltaMode === 2 ? 120 : 1;
+  const clampedDelta = Math.max(-240, Math.min(240, deltaY * lineScale));
+  const factor = Math.exp(-clampedDelta * 0.0018);
+  const nextZoom = Math.max(
+    BOARD_MIN_ZOOM,
+    Math.min(BOARD_MAX_ZOOM, Math.round(safe.zoom * factor * 1000) / 1000),
+  );
+  if (nextZoom === safe.zoom) return safe;
+
+  const fx = Number.isFinite(focalNormX) ? focalNormX : 0.5;
+  const fy = Number.isFinite(focalNormY) ? focalNormY : 0.5;
+  const wx = (fx - safe.panX) / safe.zoom;
+  const wy = (fy - safe.panY) / safe.zoom;
+  const nextPanX = fx - wx * nextZoom;
+  const nextPanY = fy - wy * nextZoom;
+
+  return clampBoardCamera({
+    zoom: nextZoom,
+    panX: nextPanX,
+    panY: nextPanY,
+    syncToStage: safe.syncToStage,
+  });
+}
+
+export function computeBoardPinchCamera(
+  orig: BoardCameraState,
+  startP1: { x: number; y: number },
+  startP2: { x: number; y: number },
+  currP1: { x: number; y: number },
+  currP2: { x: number; y: number },
+  rectW: number,
+  rectH: number,
+): BoardCameraState {
+  const safe = clampBoardCamera(orig);
+  const w = Math.max(1, rectW);
+  const h = Math.max(1, rectH);
+  const startDist = Math.hypot(startP2.x - startP1.x, startP2.y - startP1.y);
+  const currDist = Math.hypot(currP2.x - currP1.x, currP2.y - currP1.y);
+  if (startDist < 8 || currDist < 8) return safe;
+
+  const nextZoom = Math.max(
+    BOARD_MIN_ZOOM,
+    Math.min(BOARD_MAX_ZOOM, Math.round(safe.zoom * (currDist / startDist) * 1000) / 1000),
+  );
+  const startMidX = (startP1.x + startP2.x) / 2 / w;
+  const startMidY = (startP1.y + startP2.y) / 2 / h;
+  const currMidX = (currP1.x + currP2.x) / 2 / w;
+  const currMidY = (currP1.y + currP2.y) / 2 / h;
+
+  const wx = (startMidX - safe.panX) / safe.zoom;
+  const wy = (startMidY - safe.panY) / safe.zoom;
+  const nextPanX = currMidX - wx * nextZoom;
+  const nextPanY = currMidY - wy * nextZoom;
+
+  return clampBoardCamera({
+    zoom: nextZoom,
+    panX: nextPanX,
+    panY: nextPanY,
+    syncToStage: safe.syncToStage,
+  });
+}
+
+export function computeFitAllBoardCamera(page: CanvasPage): BoardCameraState {
+  const syncToStage = page.camera?.syncToStage !== false;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const it of page.items) {
+    minX = Math.min(minX, it.x);
+    minY = Math.min(minY, it.y);
+    maxX = Math.max(maxX, it.x + it.w);
+    maxY = Math.max(maxY, it.y + it.h);
+  }
+  for (const s of page.strokes) {
+    for (const [px, py] of s.points) {
+      minX = Math.min(minX, px);
+      minY = Math.min(minY, py);
+      maxX = Math.max(maxX, px);
+      maxY = Math.max(maxY, py);
+    }
+  }
+
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    return { zoom: 1, panX: 0, panY: 0, syncToStage };
+  }
+
+  const bw = Math.max(0.15, maxX - minX);
+  const bh = Math.max(0.15, maxY - minY);
+  const zoom = Math.max(
+    BOARD_MIN_ZOOM,
+    Math.min(BOARD_MAX_ZOOM, Math.round(Math.min(0.88 / bw, 0.88 / bh) * 1000) / 1000),
+  );
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  return clampBoardCamera({
+    zoom,
+    panX: 0.5 - cx * zoom,
+    panY: 0.5 - cy * zoom,
+    syncToStage,
+  });
 }

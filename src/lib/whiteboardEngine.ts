@@ -106,6 +106,7 @@ function drawBackgroundTemplate(
   height: number,
   background: WhiteboardBackground,
   customColor?: string,
+  camera?: { tx: number; ty: number; scale: number },
 ): void {
   const safeColor = sanitizeHexColor(customColor);
   const isDark = safeColor ? isDarkHexColor(safeColor) : background === 'dark';
@@ -115,6 +116,14 @@ function drawBackgroundTemplate(
   if (background === 'dark' || background === 'light') return;
 
   ctx.save();
+  if (camera) {
+    ctx.translate(camera.tx, camera.ty);
+    ctx.scale(camera.scale, camera.scale);
+  }
+  const minX = camera ? -camera.tx / Math.max(0.1, camera.scale) : 0;
+  const minY = camera ? -camera.ty / Math.max(0.1, camera.scale) : 0;
+  const maxX = camera ? (width - camera.tx) / Math.max(0.1, camera.scale) : width;
+  const maxY = camera ? (height - camera.ty) / Math.max(0.1, camera.scale) : height;
   const lineCol = isDark ? 'rgba(226, 232, 240, 0.22)' : 'rgba(100, 116, 139, 0.28)';
   const dotCol = isDark ? 'rgba(226, 232, 240, 0.34)' : 'rgba(100, 116, 139, 0.45)';
   const accentCol = isDark ? 'rgba(56, 189, 248, 0.65)' : 'rgba(14, 165, 233, 0.45)';
@@ -124,38 +133,43 @@ function drawBackgroundTemplate(
     ctx.strokeStyle = lineCol;
     ctx.lineWidth = 1;
     const step = Math.max(24, Math.round(width / 24));
-    for (let x = step; x < width; x += step) {
+    const startX = Math.floor(minX / step) * step;
+    const startY = Math.floor(minY / step) * step;
+    for (let x = startX; x <= maxX; x += step) {
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+      ctx.moveTo(x, minY);
+      ctx.lineTo(x, maxY);
       ctx.stroke();
     }
-    for (let y = step; y < height; y += step) {
+    for (let y = startY; y <= maxY; y += step) {
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
       ctx.stroke();
     }
   } else if (background === 'lined') {
     ctx.strokeStyle = lineCol;
     ctx.lineWidth = 1;
     const stepY = Math.max(26, Math.round(height / 14));
-    for (let y = stepY; y < height; y += stepY) {
+    const startY = Math.floor(minY / stepY) * stepY;
+    for (let y = startY; y <= maxY; y += stepY) {
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+      ctx.moveTo(minX, y);
+      ctx.lineTo(maxX, y);
       ctx.stroke();
     }
     ctx.strokeStyle = 'rgba(244, 63, 94, 0.45)';
     ctx.beginPath();
-    ctx.moveTo(width * 0.08, 0);
-    ctx.lineTo(width * 0.08, height);
+    ctx.moveTo(width * 0.08, minY);
+    ctx.lineTo(width * 0.08, maxY);
     ctx.stroke();
   } else if (background === 'dots') {
     ctx.fillStyle = dotCol;
     const step = Math.max(24, Math.round(width / 28));
-    for (let x = step; x < width; x += step) {
-      for (let y = step; y < height; y += step) {
+    const startX = Math.floor(minX / step) * step;
+    const startY = Math.floor(minY / step) * step;
+    for (let x = startX; x <= maxX; x += step) {
+      for (let y = startY; y <= maxY; y += step) {
         ctx.beginPath();
         ctx.arc(x, y, 1.5, 0, Math.PI * 2);
         ctx.fill();
@@ -962,11 +976,18 @@ export function renderWhiteboardCanvas(
   background: WhiteboardBackground,
   transparentOverlay = false,
   customBgColor?: string,
+  camera?: { tx: number; ty: number; scale: number },
 ): void {
   ctx.clearRect(0, 0, width, height);
 
   if (!transparentOverlay) {
-    drawBackgroundTemplate(ctx, width, height, background, customBgColor);
+    drawBackgroundTemplate(ctx, width, height, background, customBgColor, camera);
+  }
+
+  ctx.save();
+  if (camera) {
+    ctx.translate(camera.tx, camera.ty);
+    ctx.scale(camera.scale, camera.scale);
   }
 
   for (const stroke of strokes) {
@@ -1095,6 +1116,7 @@ export function renderWhiteboardCanvas(
     ctx.stroke();
     ctx.restore();
   }
+  ctx.restore();
 }
 
 export async function exportBoardPageToPng(

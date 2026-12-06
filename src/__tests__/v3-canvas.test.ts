@@ -11,10 +11,14 @@ import {
 } from '../lib/broadcastAuth';
 import {
   aggregateDotVotes,
+  clampBoardCamera,
   clampItemPan,
   clampItemZoom,
   cloneCanvasItemData,
   clusterStickyNotesByColor,
+  computeBoardPinchCamera,
+  computeBoardWheelCamera,
+  computeFitAllBoardCamera,
   computePinchViewport,
   computeResizedItemGeometry,
   computeWheelViewport,
@@ -2065,5 +2069,80 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
       expect(sanitized.elementId).toBe(entry.id);
       expect(sanitized.accentColor).toBe(entry.defaultAccent);
     }
+  });
+
+  it('computes infinite board camera wheel zoom, pinch pan/zoom, fit-all, and preserves out-of-frame coords', () => {
+    expect(clampBoardCamera({ zoom: 0.05, panX: -9, panY: 8 })).toEqual({
+      zoom: 0.25,
+      panX: -5,
+      panY: 5,
+      syncToStage: true,
+    });
+
+    const zoomedIn = computeBoardWheelCamera(
+      { zoom: 1, panX: 0, panY: 0, syncToStage: true },
+      -120,
+      0.25,
+      0.75,
+    );
+    expect(zoomedIn.zoom).toBeGreaterThan(1);
+    // Focal point (0.25, 0.75) in world coords stays pinned at screen (0.25, 0.75)
+    expect(0.25 * zoomedIn.zoom + zoomedIn.panX).toBeCloseTo(0.25, 4);
+    expect(0.75 * zoomedIn.zoom + zoomedIn.panY).toBeCloseTo(0.75, 4);
+
+    const pinched = computeBoardPinchCamera(
+      { zoom: 1, panX: 0, panY: 0, syncToStage: false },
+      { x: 100, y: 100 },
+      { x: 200, y: 100 },
+      { x: 100, y: 100 },
+      { x: 300, y: 100 },
+      1000,
+      500,
+    );
+    expect(pinched.zoom).toBeCloseTo(2, 4);
+    expect(pinched.syncToStage).toBe(false);
+
+    const board = createDefaultCanvasBoard();
+    board.pages[0].items.push({
+      ...createCanvasItem('sticky'),
+      x: 1.6,
+      y: -0.4,
+      w: 0.2,
+      h: 0.2,
+    });
+    board.pages[0].strokes.push({
+      id: 'st-inf',
+      tool: 'pen',
+      color: '#22d3ee',
+      width: 4,
+      points: [
+        [-0.3, 0.2],
+        [1.8, 1.3],
+      ],
+    });
+    board.pages[0].camera = { zoom: 0.6, panX: 0.15, panY: -0.05, syncToStage: true };
+
+    const fitCam = computeFitAllBoardCamera(board.pages[0]);
+    expect(fitCam.zoom).toBeLessThan(1);
+    expect(fitCam.zoom).toBeGreaterThanOrEqual(0.25);
+
+    const json = serializeBoardProject({
+      title: 'Infinite Board',
+      board,
+      notes: '',
+      answerKey: '',
+      roster: [],
+    });
+    const parsed = parseBoardProject(json);
+    expect(parsed?.board.pages[0].camera).toEqual({
+      zoom: 0.6,
+      panX: 0.15,
+      panY: -0.05,
+      syncToStage: true,
+    });
+    expect(parsed?.board.pages[0].items[0].x).toBeCloseTo(1.6, 4);
+    expect(parsed?.board.pages[0].items[0].y).toBeCloseTo(-0.4, 4);
+    expect(parsed?.board.pages[0].strokes[0].points[0][0]).toBeCloseTo(-0.3, 4);
+    expect(parsed?.board.pages[0].strokes[0].points[1][0]).toBeCloseTo(1.8, 4);
   });
 });

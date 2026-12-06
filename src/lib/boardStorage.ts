@@ -103,7 +103,7 @@ function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
         Number.isFinite(pt[0]) &&
         Number.isFinite(pt[1])
       ) {
-        pts.push([Math.max(0, Math.min(1, pt[0])), Math.max(0, Math.min(1, pt[1]))]);
+        pts.push([Math.max(-4, Math.min(5, pt[0])), Math.max(-4, Math.min(5, pt[1]))]);
       }
     }
     if (pts.length === 0) continue;
@@ -177,8 +177,8 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
   const nextItem: CanvasItem = {
     id: item.id.slice(0, 80),
     type: item.type,
-    x: Number.isFinite(item.x) ? Math.max(0, Math.min(0.92, item.x)) : 0.08,
-    y: Number.isFinite(item.y) ? Math.max(0, Math.min(0.92, item.y)) : 0.08,
+    x: Number.isFinite(item.x) ? Math.max(-4, Math.min(5, item.x)) : 0.08,
+    y: Number.isFinite(item.y) ? Math.max(-4, Math.min(5, item.y)) : 0.08,
     w: Number.isFinite(item.w)
       ? Math.max(
           item.type === 'text' ? 0.1 : item.type === 'sticky' ? 0.13 : 0.14,
@@ -507,6 +507,24 @@ export function parseBoardProject(rawJson: string): SavedBoardProjectV3 {
         connectors: sanitizeConnectors(p.connectors, validIds),
         frames: cleanFrames,
         activeFrameId: cleanActiveFrameId,
+        camera:
+          p.camera && typeof p.camera === 'object'
+            ? {
+                zoom:
+                  typeof p.camera.zoom === 'number' && Number.isFinite(p.camera.zoom)
+                    ? Math.max(0.25, Math.min(4, Math.round(p.camera.zoom * 1000) / 1000))
+                    : 1,
+                panX:
+                  typeof p.camera.panX === 'number' && Number.isFinite(p.camera.panX)
+                    ? Math.max(-5, Math.min(5, Math.round(p.camera.panX * 10000) / 10000))
+                    : 0,
+                panY:
+                  typeof p.camera.panY === 'number' && Number.isFinite(p.camera.panY)
+                    ? Math.max(-5, Math.min(5, Math.round(p.camera.panY * 10000) / 10000))
+                    : 0,
+                syncToStage: p.camera.syncToStage !== false,
+              }
+            : undefined,
         shade:
           p.shade && typeof p.shade.enabled === 'boolean'
             ? {

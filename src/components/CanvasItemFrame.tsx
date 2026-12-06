@@ -83,6 +83,7 @@ interface CanvasItemFrameProps {
   frameless?: boolean;
   isLightBoard?: boolean;
   selected?: boolean;
+  boardZoom?: number;
   boardRef: React.RefObject<HTMLDivElement | null>;
   onChangeGeometry: (id: string, patch: Partial<Pick<CanvasItem, 'x' | 'y' | 'w' | 'h'>>) => void;
   onChangeViewport?: (id: string, patch: { zoom?: number; panX?: number; panY?: number }) => void;
@@ -132,6 +133,7 @@ export function CanvasItemFrame({
   frameless = false,
   isLightBoard = false,
   selected = false,
+  boardZoom = 1,
   boardRef,
   onChangeGeometry,
   onChangeViewport,
@@ -239,8 +241,9 @@ export function CanvasItemFrame({
       const { itemId, onChangeViewport: commitViewport, passThroughPointer: passThrough } =
         callbacksRef.current;
       if (passThrough || !commitViewport || e.deltaY === 0) return;
+      if (e.ctrlKey || e.metaKey) return;
       if (e.target instanceof Element && e.target.closest('select')) return;
-      if (!(e.ctrlKey || e.metaKey) && hasScrollableAncestor(e.target, frameEl, e.deltaY)) return;
+      if (hasScrollableAncestor(e.target, frameEl, e.deltaY)) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -389,12 +392,13 @@ export function CanvasItemFrame({
     const board = boardRef.current;
     if (!board) return null;
     const rect = board.getBoundingClientRect();
-    const dx = (e.clientX - state.startX) / Math.max(1, rect.width);
-    const dy = (e.clientY - state.startY) / Math.max(1, rect.height);
+    const scale = Math.max(0.25, boardZoom);
+    const dx = (e.clientX - state.startX) / (Math.max(1, rect.width) * scale);
+    const dy = (e.clientY - state.startY) / (Math.max(1, rect.height) * scale);
 
     if (state.mode === 'drag') {
-      const nextX = Math.max(0, Math.min(1 - state.origW, state.origX + dx));
-      const nextY = Math.max(0, Math.min(1 - state.origH, state.origY + dy));
+      const nextX = Math.max(-4, Math.min(5 - state.origW, state.origX + dx));
+      const nextY = Math.max(-4, Math.min(5 - state.origH, state.origY + dy));
       return { kind: 'geom' as const, geom: { x: nextX, y: nextY, w: state.origW, h: state.origH } };
     }
     const minW = item.type === 'text' ? 0.1 : item.type === 'sticky' ? 0.13 : 0.16;
