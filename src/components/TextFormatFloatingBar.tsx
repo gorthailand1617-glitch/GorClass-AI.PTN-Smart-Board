@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Plus, Type, Underline } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Maximize2, Plus, Type, Underline } from 'lucide-react';
 import type { TextAlign, TextBgStyle, TextBoxData, TextFontFamily } from '../types';
 
 export interface TextFormatFloatingBarProps {
@@ -12,6 +12,7 @@ export interface TextFormatFloatingBarProps {
   presetColors: string[];
   onUpdateStyle: (patch: Partial<Omit<TextBoxData, 'text'>>) => void;
   onPlaceCenter: () => void;
+  onOpenComposer?: () => void;
   onDuplicate?: () => void;
   onDone: () => void;
 }
@@ -33,6 +34,7 @@ export function TextFormatFloatingBar({
   presetColors,
   onUpdateStyle,
   onPlaceCenter,
+  onOpenComposer,
   onDuplicate,
   onDone,
 }: TextFormatFloatingBarProps) {
@@ -334,6 +336,18 @@ export function TextFormatFloatingBar({
           </>
         ) : (
           <>
+            {onOpenComposer && (
+              <button
+                type="button"
+                onMouseDown={keepTextareaFocus}
+                onClick={onOpenComposer}
+                title="พิมพ์ในหน้าต่างใหญ่ด้านบน (เหมาะกับแท็บเล็ต ไม่บังกระดาน)"
+                className="inline-flex items-center gap-1 rounded-lg border border-indigo-400/40 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-bold text-indigo-200 hover:bg-indigo-500/35"
+              >
+                <Maximize2 className="h-3.5 w-3.5" />
+                พิมพ์เต็มตา
+              </button>
+            )}
             {onDuplicate && (
               <button
                 type="button"

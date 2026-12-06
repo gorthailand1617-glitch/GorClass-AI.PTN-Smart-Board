@@ -87,6 +87,7 @@ import { PrintablePinCard } from '../components/PrintablePinCard';
 import { ShareBoardModal } from '../components/ShareBoardModal';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
 import { StemElementPicker } from '../components/StemElementPicker';
+import { TabletTextComposerModal } from '../components/TabletTextComposerModal';
 import { TextFormatFloatingBar } from '../components/TextFormatFloatingBar';
 import { TeacherEdgeDrawers, type DrawerTab } from '../components/TeacherEdgeDrawers';
 import {
@@ -300,6 +301,7 @@ export function ControllerPage() {
   const [stylusOnly, setStylusOnly] = useState(false);
   const [showOutlineModal, setShowOutlineModal] = useState(false);
   const [showHandwritingModal, setShowHandwritingModal] = useState(false);
+  const [tabletComposerItemId, setTabletComposerItemId] = useState<string | null>(null);
   const [showLayerManager, setShowLayerManager] = useState(false);
   const [showWebImageModal, setShowWebImageModal] = useState(false);
   const [showShareModal, setShowShareModal] = useState(false);
@@ -948,7 +950,16 @@ export function ControllerPage() {
     });
     updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'เพิ่มข้อความบนกระดาน');
     setSelectedItemId(item.id);
-    setAutoFocusTextItemId(item.id);
+    const isCoarsePointer =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(pointer: coarse)').matches;
+    if (isCoarsePointer) {
+      setAutoFocusTextItemId(null);
+      setTabletComposerItemId(item.id);
+    } else {
+      setAutoFocusTextItemId(item.id);
+    }
     setLassoSelection(null);
     setInteractionMode('select');
   };
@@ -3408,6 +3419,14 @@ export function ControllerPage() {
             presetColors={PEN_PRESET_COLORS}
             onUpdateStyle={updateActiveTextStyle}
             onPlaceCenter={() => handlePlaceText(0.33, 0.38)}
+            onOpenComposer={
+              selectedTextItem
+                ? () => {
+                    setAutoFocusTextItemId(null);
+                    setTabletComposerItemId(selectedTextItem.id);
+                  }
+                : undefined
+            }
             onDuplicate={
               selectedTextItem ? () => handleDuplicateItem(selectedTextItem.id) : undefined
             }
@@ -3976,6 +3995,32 @@ export function ControllerPage() {
           setInteractionMode('select');
         }}
       />
+
+      {(() => {
+        const composerItem = tabletComposerItemId
+          ? activePage.items.find(
+              (it) => it.id === tabletComposerItemId && it.data.kind === 'text',
+            )
+          : undefined;
+        const composerData =
+          composerItem && composerItem.data.kind === 'text' ? composerItem.data.data : null;
+        return (
+          <TabletTextComposerModal
+            open={Boolean(composerItem && composerData)}
+            value={composerData}
+            onChange={(nextData) => {
+              if (!composerItem) return;
+              updateActivePage((p) => ({
+                ...p,
+                items: p.items.map((it) =>
+                  it.id === composerItem.id ? { ...it, data: { kind: 'text', data: nextData } } : it,
+                ),
+              }));
+            }}
+            onClose={() => setTabletComposerItemId(null)}
+          />
+        );
+      })()}
 
       <CoBoardControlPopover
         open={showCoBoardMenu}
