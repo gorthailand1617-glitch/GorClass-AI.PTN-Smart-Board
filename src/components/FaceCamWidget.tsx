@@ -3,6 +3,7 @@ import {
   Camera,
   Circle,
   FlipHorizontal2,
+  RefreshCw,
   RotateCcw,
   SlidersHorizontal,
   Square,
@@ -36,11 +37,33 @@ const BORDER_STYLE_OPTIONS: Array<{
   { id: 'none', label: 'ไม่มีขอบ', swatchClass: 'bg-slate-700', frameClass: 'border border-slate-700/40' },
 ];
 
+function formatCameraError(error: unknown): string {
+  const errObj = error as { name?: string; message?: string } | null;
+  const name = errObj?.name ?? '';
+  if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+    return 'เบราว์เซอร์บล็อกสิทธิ์กล้อง (กดไอคอนกล้อง/กุญแจข้าง URL แล้วเลือก อนุญาต)';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'ไม่พบอุปกรณ์กล้องบนเครื่องนี้ (ลองเสียบกล้องแล้วกดเชื่อมต่อใหม่)';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'กล้องกำลังถูกใช้งานโดยโปรแกรมอื่น (เช่น Zoom/Meet/OBS)';
+  }
+  if (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError') {
+    return 'ความละเอียดหรือกล้องที่เลือกไม่รองรับ กำลังสลับกล้องให้อัตโนมัติ';
+  }
+  return name
+    ? `ไม่สามารถเปิดกล้องหน้าได้ (${name})`
+    : 'ไม่สามารถเปิดกล้องหน้าได้ (โปรดอนุญาตสิทธิ์กล้องหรือเลือกกล้องอื่น)';
+}
+
 export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [active, setActive] = useState(interactive);
   const [err, setErr] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
 
@@ -50,15 +73,75 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
   const zoom = data.zoom ?? 1;
   const borderColor = data.borderColor ?? 'cyan';
 
-  const refreshDevices = useCallback(async () => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return;
+  const refreshDevices = useCallback(async (): Promise<MediaDeviceInfo[]> => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return [];
     try {
       const list = await navigator.mediaDevices.enumerateDevices();
-      setDevices(list.filter((d) => d.kind === 'videoinput'));
+      const videoInputs = list.filter((d) => d.kind === 'videoinput');
+      setDevices(videoInputs);
+      return videoInputs;
     } catch {
-      // Ignore device enumeration errors
+      return [];
     }
   }, []);
+
+  const acquireBestStream = useCallback(
+    async (
+      preferredDeviceId: string | undefined,
+      res: 'sd' | 'hd',
+    ): Promise<MediaStream> => {
+      const idealWidth = res === 'hd' ? 1280 : 640;
+      const idealHeight = res === 'hd' ? 720 : 480;
+
+      const attempts: MediaStreamConstraints[] = [];
+      if (preferredDeviceId) {
+        attempts.push({
+          video: { deviceId: { exact: preferredDeviceId }, width: { ideal: idealWidth }, height: { ideal: idealHeight } },
+          audio: false,
+        });
+      }
+      attempts.push(
+        {
+          video: { facingMode: 'user', width: { ideal: idealWidth }, height: { ideal: idealHeight } },
+          audio: false,
+        },
+        {
+          video: { width: { ideal: idealWidth }, height: { ideal: idealHeight } },
+          audio: false,
+        },
+        { video: true, audio: false },
+      );
+
+      let lastErr: unknown = null;
+      for (const constraints of attempts) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (errTry) {
+          lastErr = errTry;
+          const errName = (errTry as { name?: string } | null)?.name;
+          if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+            throw errTry;
+          }
+        }
+      }
+
+      // Fallback: probe every enumerated videoinput individually
+      const avail = await refreshDevices();
+      for (const dev of avail) {
+        if (!dev.deviceId || dev.deviceId === preferredDeviceId) continue;
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: { deviceId: { exact: dev.deviceId } },
+            audio: false,
+          });
+        } catch (errDev) {
+          lastErr = errDev;
+        }
+      }
+      throw lastErr;
+    },
+    [refreshDevices],
+  );
 
   useEffect(() => {
     if (!interactive || !active) {
@@ -66,27 +149,19 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
       }
+      setConnecting(false);
       return;
     }
 
     let cancelled = false;
     const startCam = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        setErr('เบราว์เซอร์ไม่รองรับกล้องหน้า');
+        setErr('เบราว์เซอร์ไม่รองรับกล้องหน้า (ต้องเปิดผ่าน HTTPS หรือ localhost)');
         return;
       }
+      setConnecting(true);
       try {
-        const videoConstraints: MediaTrackConstraints = {
-          width: { ideal: resolution === 'hd' ? 1280 : 640 },
-          height: { ideal: resolution === 'hd' ? 720 : 480 },
-          ...(data.deviceId
-            ? { deviceId: { exact: data.deviceId } }
-            : { facingMode: 'user' }),
-        };
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: false,
-        });
+        const stream = await acquireBestStream(data.deviceId, resolution);
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -97,8 +172,15 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
           videoRef.current.srcObject = stream;
         }
         void refreshDevices();
-      } catch {
-        setErr('ไม่สามารถเปิดกล้องหน้าได้ (โปรดอนุญาตสิทธิ์กล้องหรือเลือกกล้องอื่น)');
+      } catch (camErr) {
+        if (!cancelled) {
+          setErr(formatCameraError(camErr));
+          void refreshDevices();
+        }
+      } finally {
+        if (!cancelled) {
+          setConnecting(false);
+        }
       }
     };
 
@@ -110,7 +192,24 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
         streamRef.current = null;
       }
     };
-  }, [interactive, active, data.deviceId, resolution, refreshDevices]);
+  }, [interactive, active, data.deviceId, resolution, retryNonce, acquireBestStream, refreshDevices]);
+
+  // Auto-detect USB webcam plug/unplug and reconnect if currently in error state
+  useEffect(() => {
+    if (!interactive || typeof navigator === 'undefined' || !navigator.mediaDevices?.addEventListener) {
+      return;
+    }
+    const handleDeviceChange = () => {
+      void refreshDevices();
+      if (active && err) {
+        setRetryNonce((n) => n + 1);
+      }
+    };
+    navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange);
+    return () => {
+      navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+    };
+  }, [interactive, active, err, refreshDevices]);
 
   useEffect(() => {
     if (showSettings) {
@@ -118,7 +217,8 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
     }
   }, [showSettings, refreshDevices]);
 
-  const shapeCls = data.shape === 'circle' ? 'rounded-full' : 'rounded-2xl';
+  const isCircle = data.shape === 'circle';
+  const shapeCls = isCircle ? 'aspect-square max-h-full max-w-full rounded-full' : 'h-full w-full rounded-2xl';
   const borderCls =
     BORDER_STYLE_OPTIONS.find((b) => b.id === borderColor)?.frameClass ??
     'border-2 border-cyan-400/80';
@@ -129,22 +229,41 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
   return (
     <div className="relative flex h-full w-full items-center justify-center p-1.5 pt-7 select-none">
       <div
-        className={`relative flex h-full w-full items-center justify-center overflow-hidden bg-slate-950 shadow-2xl ${borderCls} ${shapeCls}`}
+        className={`relative flex items-center justify-center overflow-hidden bg-slate-950 shadow-2xl ${borderCls} ${shapeCls}`}
       >
         {interactive ? (
           active && !err ? (
-            <video
-              ref={videoRef}
-              autoPlay
-              muted
-              playsInline
-              style={{ transform: videoTransform, filter: videoFilter }}
-              className="h-full w-full object-cover transition-transform duration-150"
-            />
+            <>
+              <video
+                ref={videoRef}
+                autoPlay
+                muted
+                playsInline
+                style={{ transform: videoTransform, filter: videoFilter }}
+                className="h-full w-full object-cover transition-transform duration-150"
+              />
+              {connecting && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/60 text-[11px] font-semibold text-cyan-200">
+                  กำลังเชื่อมต่อกล้องอัตโนมัติ...
+                </div>
+              )}
+            </>
           ) : (
-            <div className="flex flex-col items-center gap-1.5 p-3 text-center text-xs text-slate-400">
+            <div className="flex flex-col items-center gap-1.5 p-3 text-center text-[11px] text-slate-300">
               <Camera className="h-6 w-6 text-cyan-300" />
-              <span>{err ?? 'ปิดกล้องหน้าอยู่'}</span>
+              <span className="max-w-[190px] leading-snug">{err ?? 'ปิดกล้องหน้าอยู่'}</span>
+              {active && (
+                <button
+                  type="button"
+                  data-no-pan="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="mt-1 inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1 text-[10px] font-bold text-cyan-100 hover:bg-cyan-500/30"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  เชื่อมต่อกล้องอีกครั้ง
+                </button>
+              )}
             </div>
           )
         ) : (
@@ -213,11 +332,19 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
               data-no-pan="true"
               onPointerDown={(e) => e.stopPropagation()}
               onWheel={(e) => e.stopPropagation()}
-              className="absolute bottom-11 left-1/2 z-30 w-64 -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900/95 p-3 text-xs text-slate-200 shadow-2xl backdrop-blur-md"
+              className="absolute bottom-11 left-1/2 z-40 w-64 -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900/95 p-3 text-xs text-slate-200 shadow-2xl backdrop-blur-md"
             >
               <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-1.5">
                 <span className="font-bold text-white">ตั้งค่ากล้องหน้า</span>
                 <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((n) => n + 1)}
+                    title="เชื่อมต่อกล้องใหม่"
+                    className="rounded p-1 text-cyan-300 hover:bg-slate-800"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
                   <button
                     type="button"
                     onClick={() =>
@@ -251,7 +378,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
               <div className="space-y-2.5">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-slate-400">
-                    เลือกอุปกรณ์กล้อง
+                    เลือกอุปกรณ์กล้อง ({devices.length} ตัว)
                   </label>
                   <select
                     value={data.deviceId ?? ''}
