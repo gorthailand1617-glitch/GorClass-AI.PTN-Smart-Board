@@ -36,43 +36,43 @@ const RESIZE_HANDLES: ReadonlyArray<{
 }> = [
   {
     dir: 'n',
-    containerCls: 'inset-x-3.5 top-0 h-1 cursor-ns-resize items-start justify-center',
-    indicatorCls: 'h-1 w-8 rounded-full bg-cyan-400/75',
+    containerCls: 'inset-x-10 top-0 h-2.5 cursor-ns-resize items-start justify-center pt-[1px]',
+    indicatorCls: 'h-1.5 w-10 rounded-full bg-cyan-400/85',
   },
   {
     dir: 's',
-    containerCls: 'inset-x-3.5 bottom-0 h-1.5 cursor-ns-resize items-end justify-center pb-[1px]',
-    indicatorCls: 'h-1 w-8 rounded-full bg-cyan-400/75',
+    containerCls: 'inset-x-8 bottom-0 h-4 cursor-ns-resize items-end justify-center pb-[2px]',
+    indicatorCls: 'h-1.5 w-10 rounded-full bg-cyan-400/85',
   },
   {
     dir: 'w',
-    containerCls: 'inset-y-3.5 left-0 w-1.5 cursor-ew-resize items-center justify-start pl-[1px]',
-    indicatorCls: 'h-8 w-1 rounded-full bg-cyan-400/75',
+    containerCls: 'inset-y-8 left-0 w-4 cursor-ew-resize items-center justify-start pl-[2px]',
+    indicatorCls: 'h-10 w-1.5 rounded-full bg-cyan-400/85',
   },
   {
     dir: 'e',
-    containerCls: 'inset-y-3.5 right-0 w-1.5 cursor-ew-resize items-center justify-end pr-[1px]',
-    indicatorCls: 'h-8 w-1 rounded-full bg-cyan-400/75',
+    containerCls: 'inset-y-8 right-0 w-4 cursor-ew-resize items-center justify-end pr-[2px]',
+    indicatorCls: 'h-10 w-1.5 rounded-full bg-cyan-400/85',
   },
   {
     dir: 'nw',
-    containerCls: 'top-0 left-0 h-3.5 w-3.5 cursor-nwse-resize items-start justify-start p-0.5',
-    indicatorCls: 'h-2.5 w-2.5 rounded-tl border-t-2 border-l-2 border-cyan-400/85',
+    containerCls: 'top-0 left-0 h-7 w-7 cursor-nwse-resize items-start justify-start p-1',
+    indicatorCls: 'h-3 w-3 rounded-tl border-t-[3px] border-l-[3px] border-cyan-400/95',
   },
   {
     dir: 'ne',
-    containerCls: 'top-0 right-0 h-3.5 w-3.5 cursor-nesw-resize items-start justify-end p-0.5',
-    indicatorCls: 'h-2.5 w-2.5 rounded-tr border-t-2 border-r-2 border-cyan-400/85',
+    containerCls: 'top-0 right-0 h-7 w-7 cursor-nesw-resize items-start justify-end p-1',
+    indicatorCls: 'h-3 w-3 rounded-tr border-t-[3px] border-r-[3px] border-cyan-400/95',
   },
   {
     dir: 'sw',
-    containerCls: 'bottom-0 left-0 h-3.5 w-3.5 cursor-nesw-resize items-end justify-start p-0.5',
-    indicatorCls: 'h-2.5 w-2.5 rounded-bl border-b-2 border-l-2 border-cyan-400/85',
+    containerCls: 'bottom-0 left-0 h-7 w-7 cursor-nesw-resize items-end justify-start p-1',
+    indicatorCls: 'h-3 w-3 rounded-bl border-b-[3px] border-l-[3px] border-cyan-400/95',
   },
   {
     dir: 'se',
-    containerCls: 'bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize items-end justify-end p-0.5',
-    indicatorCls: 'h-2.5 w-2.5 rounded-br border-b-2 border-r-2 border-cyan-400/85',
+    containerCls: 'bottom-0 right-0 h-7 w-7 cursor-nwse-resize items-end justify-end p-1',
+    indicatorCls: 'h-3 w-3 rounded-br border-b-[3px] border-r-[3px] border-cyan-400/95',
   },
 ];
 
@@ -669,12 +669,12 @@ export function CanvasItemFrame({
           onPointerMove={movePointer}
           onPointerUp={endPointer}
           onPointerCancel={endPointer}
-          className={`absolute z-30 flex items-center justify-between gap-1 bg-slate-950/75 px-3.5 py-1 text-[11px] text-slate-200 backdrop-blur-md select-none transition-opacity duration-150 ${
+          className={`absolute z-30 flex min-h-[32px] items-center justify-between gap-1 bg-slate-950/80 px-3.5 py-1.5 text-[11px] text-slate-200 backdrop-blur-md select-none transition-opacity duration-150 ${
             frameless
               ? `inset-x-0 ${
                   activeGeom.y < 0.05
-                    ? '-bottom-6 rounded-b-xl border border-slate-700/80'
-                    : '-top-6 rounded-t-xl border border-slate-700/80'
+                    ? '-bottom-8 rounded-b-xl border border-slate-700/80'
+                    : '-top-8 rounded-t-xl border border-slate-700/80'
                 }`
               : 'inset-x-0 top-0 border-b border-slate-800/90'
           } ${
@@ -862,10 +862,10 @@ export function CanvasItemFrame({
         onQuickConnect &&
         (
           [
-            { port: 'top', cls: '-top-2 left-1/2 -translate-x-1/2' },
-            { port: 'right', cls: '-right-2 top-1/2 -translate-y-1/2' },
-            { port: 'bottom', cls: '-bottom-2 left-1/2 -translate-x-1/2' },
-            { port: 'left', cls: '-left-2 top-1/2 -translate-y-1/2' },
+            { port: 'top', cls: '-top-2.5 left-1/2 -translate-x-1/2' },
+            { port: 'right', cls: '-right-2.5 top-1/2 -translate-y-1/2' },
+            { port: 'bottom', cls: '-bottom-2.5 left-1/2 -translate-x-1/2' },
+            { port: 'left', cls: '-left-2.5 top-1/2 -translate-y-1/2' },
           ] as const
         ).map(({ port, cls }) => (
           <button
@@ -881,7 +881,7 @@ export function CanvasItemFrame({
               onQuickConnect(item.id, port);
             }}
             title="คลิกเพื่อโยงเส้นเชื่อมไปยังกล่องอื่น"
-            className={`absolute z-40 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-cyan-300 bg-slate-950 text-[9px] font-bold text-cyan-300 shadow transition hover:scale-125 hover:bg-cyan-400 hover:text-slate-950 ${cls} ${
+            className={`absolute z-40 flex h-5 w-5 items-center justify-center rounded-full border border-cyan-300 bg-slate-950 text-[11px] font-bold text-cyan-300 shadow transition hover:scale-110 hover:bg-cyan-400 hover:text-slate-950 touch-none ${cls} ${
               isConnectSource || selected
                 ? 'opacity-95'
                 : 'opacity-0 group-hover/frame:opacity-90'

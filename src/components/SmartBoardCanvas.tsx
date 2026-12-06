@@ -549,9 +549,23 @@ export function SmartBoardCanvas({
         setPreviewCamera(null);
       }, 130);
     };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length >= 2 || boardPinchRef.current) {
+        e.preventDefault();
+      }
+    };
+    const onGesture = (e: Event) => {
+      e.preventDefault();
+    };
     outerEl.addEventListener('wheel', onWheel, { passive: false });
+    outerEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    outerEl.addEventListener('gesturestart', onGesture, { passive: false });
+    outerEl.addEventListener('gesturechange', onGesture, { passive: false });
     return () => {
       outerEl.removeEventListener('wheel', onWheel);
+      outerEl.removeEventListener('touchmove', onTouchMove);
+      outerEl.removeEventListener('gesturestart', onGesture);
+      outerEl.removeEventListener('gesturechange', onGesture);
       if (boardWheelSettleRef.current !== null) {
         window.clearTimeout(boardWheelSettleRef.current);
       }
@@ -1048,6 +1062,7 @@ export function SmartBoardCanvas({
     if (e.pointerType === 'touch') {
       boardTouchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (boardTouchPointersRef.current.size === 2) {
+        e.preventDefault();
         const entries = Array.from(boardTouchPointersRef.current.entries());
         const [id1, p1] = entries[0];
         const [id2, p2] = entries[1];
@@ -1177,6 +1192,8 @@ export function SmartBoardCanvas({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       className={`relative aspect-video w-full overflow-hidden rounded-3xl border border-slate-800 bg-[#090D16] shadow-2xl select-none ${
+        interactive ? 'touch-none' : ''
+      } ${
         isBoardPanning
           ? 'cursor-grabbing'
           : interactionMode === 'pan' || spacePressed
