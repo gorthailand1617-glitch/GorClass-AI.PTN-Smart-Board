@@ -1599,14 +1599,9 @@ export function SmartBoardCanvas({
                 ? !isDarkHexColor(safeBgHex)
                 : page.background !== 'dark';
               return page.items.map((item) => {
-                const isTextItem = item.type === 'text';
-                const isStickyItem = item.type === 'sticky';
-                const isElementItem = item.type === 'element';
-                const isDrawingItem = item.type === 'drawing';
-                const isFramelessItem = isTextItem || isStickyItem || isElementItem || isDrawingItem;
-                const autoHideChrome =
-                  isFramelessItem ||
-                  (item.data.kind === 'timer' && Boolean(item.data.data.isRunning));
+                // All board items behave as true frameless objects: chrome & handles appear on select/hover
+                const isFramelessItem = true;
+                const autoHideChrome = true;
                 const isSelectedOrConnectSource =
                   selectedItemId === item.id || connectSourceId === item.id;
                 return (

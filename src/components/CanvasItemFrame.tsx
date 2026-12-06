@@ -535,8 +535,14 @@ export function CanvasItemFrame({
       e.stopPropagation();
       return;
     }
-    if (!canPanContent || isInteractiveTarget(e.target)) return;
-    beginPointer('pan', e);
+    if (isInteractiveTarget(e.target)) return;
+    if (canPanContent) {
+      beginPointer('pan', e);
+      return;
+    }
+    if (interactive && !item.locked && !passThroughPointer) {
+      beginPointer('drag', e);
+    }
   };
 
   const handleViewportPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -806,9 +812,11 @@ export function CanvasItemFrame({
         className={`relative h-full w-full overflow-hidden ${frameless ? 'rounded-2xl p-0' : 'p-2.5'} ${
           canPanContent
             ? 'cursor-grab active:cursor-grabbing touch-none'
-            : canZoomContent
-              ? 'touch-pan-y'
-              : ''
+            : interactive && !item.locked && !passThroughPointer
+              ? 'cursor-grab active:cursor-grabbing touch-none'
+              : canZoomContent
+                ? 'touch-pan-y'
+                : ''
         }`}
       >
         <div

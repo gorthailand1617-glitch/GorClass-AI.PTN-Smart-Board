@@ -227,7 +227,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
   const videoFilter = `brightness(${brightness}%) contrast(${contrast}%)`;
 
   return (
-    <div className="relative flex h-full w-full items-center justify-center p-1.5 pt-7 select-none">
+    <div className="relative flex h-full w-full items-center justify-center p-1 select-none">
       <div
         className={`relative flex items-center justify-center overflow-hidden bg-slate-950 shadow-2xl ${borderCls} ${shapeCls}`}
       >
