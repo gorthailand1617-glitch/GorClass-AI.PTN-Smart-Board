@@ -1,4 +1,4 @@
-import { Compass, RotateCcw, RotateCw, Ruler } from 'lucide-react';
+import { RotateCcw, RotateCw } from 'lucide-react';
 import type { GeometryToolData } from '../types';
 
 interface GeometryToolWidgetProps {
@@ -36,9 +36,11 @@ export function GeometryToolWidget({
           <div className="flex items-center gap-1">
             {(
               [
-                { id: 'ruler', label: 'ไม้บรรทัด', icon: Ruler },
+                { id: 'ruler', label: 'ไม้บรรทัด' },
                 { id: 'protractor', label: 'ครึ่งวงกลม' },
-                { id: 'compass', label: 'วงเวียน', icon: Compass },
+                { id: 'compass', label: 'วงเวียน' },
+                { id: 'set_square_45', label: 'ฉาก 45°' },
+                { id: 'set_square_30', label: 'ฉาก 30-60°' },
               ] as const
             ).map((t) => (
               <button
@@ -195,6 +197,50 @@ export function GeometryToolWidget({
             <circle cx="110" cy="22" r="7" fill="#34d399" />
             <circle cx="110" cy="100" r="4" fill="#f43f5e" />
             <circle cx={110 + Math.round(radius * 360)} cy="100" r="5" fill="#22d3ee" />
+          </svg>
+        )}
+
+        {data.tool === 'set_square_45' && (
+          <svg viewBox="0 0 200 200" className="h-full w-full">
+            <polygon
+              points="20,180 20,20 180,180"
+              fill="rgba(167, 139, 250, 0.18)"
+              stroke="#a78bfa"
+              strokeWidth="2.8"
+              strokeLinejoin="round"
+            />
+            <polygon points="48,152 48,88 112,152" fill="none" stroke="#a78bfa" strokeWidth="1.6" />
+            <text x="34" y="170" fill={strokeCol} fontSize="11" fontWeight="bold">
+              90°
+            </text>
+            <text x="28" y="48" fill={strokeCol} fontSize="10" fontWeight="bold">
+              45°
+            </text>
+            <text x="148" y="172" fill={strokeCol} fontSize="10" fontWeight="bold">
+              45°
+            </text>
+          </svg>
+        )}
+
+        {data.tool === 'set_square_30' && (
+          <svg viewBox="0 0 240 160" className="h-full w-full">
+            <polygon
+              points="20,144 20,20 220,144"
+              fill="rgba(251, 146, 60, 0.18)"
+              stroke="#fb923c"
+              strokeWidth="2.8"
+              strokeLinejoin="round"
+            />
+            <polygon points="46,124 46,64 144,124" fill="none" stroke="#fb923c" strokeWidth="1.6" />
+            <text x="30" y="136" fill={strokeCol} fontSize="11" fontWeight="bold">
+              90°
+            </text>
+            <text x="26" y="44" fill={strokeCol} fontSize="10" fontWeight="bold">
+              60°
+            </text>
+            <text x="184" y="138" fill={strokeCol} fontSize="10" fontWeight="bold">
+              30°
+            </text>
           </svg>
         )}
       </div>

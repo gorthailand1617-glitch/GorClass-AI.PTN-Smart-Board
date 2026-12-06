@@ -46,6 +46,7 @@ const ALLOWED_CANVAS_TYPES = new Set<CanvasItemType>([
   'table',
   'geometry',
   'calculator',
+  'formula',
 ]);
 
 const ALLOWED_BACKGROUNDS = new Set<WhiteboardBackground>([
@@ -360,7 +361,10 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     nextItem.data = { kind: 'table', data: { rows, headerColor: hc } };
   } else if (itemData.kind === 'geometry') {
     const t = itemData.data.tool;
-    const tool = t === 'protractor' || t === 'compass' ? t : 'ruler';
+    const tool =
+      t === 'protractor' || t === 'compass' || t === 'set_square_45' || t === 'set_square_30'
+        ? t
+        : 'ruler';
     const angleDeg =
       typeof itemData.data.angleDeg === 'number' && Number.isFinite(itemData.data.angleDeg)
         ? ((itemData.data.angleDeg % 360) + 360) % 360
@@ -374,8 +378,26 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
     nextItem.data = {
       kind: 'calculator',
       data: {
-        expr: typeof itemData.data.expr === 'string' ? itemData.data.expr.slice(0, 48) : '',
+        expr: typeof itemData.data.expr === 'string' ? itemData.data.expr.slice(0, 64) : '',
         result: typeof itemData.data.result === 'string' ? itemData.data.result.slice(0, 32) : '0',
+        mode: itemData.data.mode === 'sci' ? 'sci' : 'basic',
+        angleUnit: itemData.data.angleUnit === 'RAD' ? 'RAD' : 'DEG',
+      },
+    };
+  } else if (itemData.kind === 'formula') {
+    const fc =
+      typeof itemData.data.color === 'string' &&
+      /^#[0-9a-fA-F]{6}$/.test(itemData.data.color.trim())
+        ? itemData.data.color.trim()
+        : '#38bdf8';
+    nextItem.data = {
+      kind: 'formula',
+      data: {
+        formula: typeof itemData.data.formula === 'string' ? itemData.data.formula.slice(0, 200) : 'x = (-b ± √(b² - 4ac)) / 2a',
+        ...(typeof itemData.data.title === 'string' && itemData.data.title.trim()
+          ? { title: itemData.data.title.trim().slice(0, 60) }
+          : {}),
+        color: fc,
       },
     };
   } else if (itemData.kind === 'dice') {

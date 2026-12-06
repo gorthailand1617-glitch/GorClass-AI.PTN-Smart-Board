@@ -60,6 +60,7 @@ import type {
 } from '../types';
 import { CalculatorWidget } from './CalculatorWidget';
 import { Dice3DCube } from './Dice3DCube';
+import { FormulaWidget } from './FormulaWidget';
 import { GeometryToolWidget } from './GeometryToolWidget';
 import { StemElementWidget } from './StemElementWidget';
 import { TableWidget } from './TableWidget';
@@ -525,6 +526,22 @@ export function CanvasWidgetContent({
         onChange={
           interactive
             ? (nextCalc) => onUpdateData(item.id, { kind: 'calculator', data: nextCalc })
+            : undefined
+        }
+      />
+    );
+  }
+
+  // 4.11 MATH FORMULA WIDGET
+  if (data.kind === 'formula') {
+    return (
+      <FormulaWidget
+        data={data.data}
+        interactive={interactive}
+        isLightBoard={isLightBoard}
+        onChange={
+          interactive
+            ? (nextFormula) => onUpdateData(item.id, { kind: 'formula', data: nextFormula })
             : undefined
         }
       />

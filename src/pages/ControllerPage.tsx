@@ -26,6 +26,7 @@ import {
   Hand,
   Highlighter,
   Image as ImageIcon,
+  ImagePlus,
   Lasso,
   Layers,
   Link2,
@@ -39,8 +40,10 @@ import {
   Paintbrush,
   PaintBucket,
   Pen,
+  PenTool,
   QrCode,
   Radio,
+  Redo2,
   RefreshCw,
   Save,
   Scissors,
@@ -48,6 +51,7 @@ import {
   Shapes,
   Share2,
   Shuffle,
+  Sigma,
   Snowflake,
   Sparkles,
   Square,
@@ -74,8 +78,10 @@ import { BrandFooter } from '../components/BrandFooter';
 import { CoBoardControlPopover } from '../components/CoBoardControlPopover';
 import { CameraControlBar } from '../components/CameraControlBar';
 import { ConnectionBadge } from '../components/ConnectionBadge';
+import { LayerManagerPopover } from '../components/LayerManagerPopover';
 import { OutlineDiagramModal } from '../components/OutlineDiagramModal';
 import { PrintablePinCard } from '../components/PrintablePinCard';
+import { ShareBoardModal } from '../components/ShareBoardModal';
 import { SmartBoardCanvas, type BoardInteractionMode } from '../components/SmartBoardCanvas';
 import { StemElementPicker } from '../components/StemElementPicker';
 import { TextFormatFloatingBar } from '../components/TextFormatFloatingBar';
@@ -84,6 +90,7 @@ import {
   TeacherNotificationToasts,
   type TeacherToastItem,
 } from '../components/TeacherNotificationToasts';
+import { WebImageSearchModal } from '../components/WebImageSearchModal';
 import { useLessonRecorder } from '../hooks/useLessonRecorder';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useStageSoundMeter } from '../hooks/useStageSoundMeter';
@@ -281,12 +288,17 @@ export function ControllerPage() {
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<ControllerUndoSnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<ControllerUndoSnapshot[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [toasts, setToasts] = useState<TeacherToastItem[]>([]);
   const [activePresenterSid, setActivePresenterSid] = useState<string | null>(null);
   const [velocityInk, setVelocityInk] = useState(true);
   const [smartPen, setSmartPen] = useState(false);
+  const [stylusOnly, setStylusOnly] = useState(false);
   const [showOutlineModal, setShowOutlineModal] = useState(false);
+  const [showLayerManager, setShowLayerManager] = useState(false);
+  const [showWebImageModal, setShowWebImageModal] = useState(false);
+  const [showShareModal, setShowShareModal] = useState(false);
   const [showStemPicker, setShowStemPicker] = useState(false);
   const [showCoBoardMenu, setShowCoBoardMenu] = useState(false);
   const [localCameraByPage, setLocalCameraByPage] = useState<
@@ -1188,6 +1200,7 @@ export function ControllerPage() {
       };
       preDragUndoStageRef.current = null;
       setUndoStack((prev) => pushUndo(prev, { ...snap, label }));
+      setRedoStack([]);
       updateActivePage((p) => ({ ...p, strokes: nextStrokes, items: nextItems }));
       return;
     }
@@ -1926,7 +1939,51 @@ export function ControllerPage() {
   const handleUndo = async () => {
     const { snapshot, remaining } = popUndo(undoStack);
     if (!snapshot || !session) return;
+    setRedoStack((prev) =>
+      pushUndo(prev, {
+        stage: session.stage,
+        isLocked: session.isLocked,
+        label: snapshot.label,
+        timestamp: Date.now(),
+      }),
+    );
     setUndoStack(remaining);
+    setLassoSelection(null);
+    const restoredStage =
+      snapshot.stage.payload.kind === 'canvas'
+        ? {
+            ...snapshot.stage,
+            payload: {
+              kind: 'canvas' as const,
+              data: {
+                ...snapshot.stage.payload.data,
+                presenter: boardRef.current.presenter ?? null,
+              },
+            },
+          }
+        : snapshot.stage;
+    await sync.updateStage(pin, restoredStage);
+    if (snapshot.isLocked !== session.isLocked) {
+      await sync.setLocked(pin, snapshot.isLocked);
+    }
+    if (restoredStage.payload.kind === 'canvas') {
+      boardRef.current = restoredStage.payload.data;
+      setBoard(restoredStage.payload.data);
+    }
+  };
+
+  const handleRedo = async () => {
+    const { snapshot, remaining } = popUndo(redoStack);
+    if (!snapshot || !session) return;
+    setUndoStack((prev) =>
+      pushUndo(prev, {
+        stage: session.stage,
+        isLocked: session.isLocked,
+        label: snapshot.label,
+        timestamp: Date.now(),
+      }),
+    );
+    setRedoStack(remaining);
     setLassoSelection(null);
     const restoredStage =
       snapshot.stage.payload.kind === 'canvas'
@@ -2228,6 +2285,7 @@ export function ControllerPage() {
     onPaste: () => {},
     onDuplicate: () => {},
     onUndo: () => {},
+    onRedo: () => {},
   });
   shortcutHandlersRef.current = {
     onDelete: () => {
@@ -2275,6 +2333,9 @@ export function ControllerPage() {
     onUndo: () => {
       if (undoStack.length > 0) void handleUndo();
     },
+    onRedo: () => {
+      if (redoStack.length > 0) void handleRedo();
+    },
   };
 
   useEffect(() => {
@@ -2310,6 +2371,9 @@ export function ControllerPage() {
       } else if (k === 'z' && !e.shiftKey) {
         e.preventDefault();
         shortcutHandlersRef.current.onUndo();
+      } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        shortcutHandlersRef.current.onRedo();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -2741,19 +2805,8 @@ export function ControllerPage() {
 
           <button
             type="button"
-            onClick={() => {
-              const curr = boardRef.current;
-              const nextVal = !curr.allowStudentTakeaway;
-              void commitBoard(
-                { ...curr, allowStudentTakeaway: nextVal },
-                nextVal ? 'เปิดให้นักเรียนบันทึกสรุปกระดาน' : 'ปิดการบันทึกสรุปกระดานฝั่งเด็ก',
-              );
-            }}
-            title={
-              board.allowStudentTakeaway
-                ? 'กำลังเปิดให้นักเรียนดาวน์โหลดภาพกระดาน (Takeaway) — คลิกเพื่อปิด'
-                : 'เปิดให้นักเรียนดาวน์โหลดภาพสรุปกระดานเก็บไว้ทบทวน (Lesson Takeaway)'
-            }
+            onClick={() => setShowShareModal(true)}
+            title="แชร์กระดาน / QR / ส่งสรุปให้นักเรียน"
             className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
               board.allowStudentTakeaway
                 ? 'bg-emerald-600 text-white'
@@ -2761,7 +2814,21 @@ export function ControllerPage() {
             }`}
           >
             <Share2 className="h-3.5 w-3.5 text-emerald-300" />
-            <span className="hidden 2xl:inline">ส่งสรุปเด็ก</span>
+            <span className="hidden 2xl:inline">แชร์</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowLayerManager((v) => !v)}
+            title="จัดการเลเยอร์วัตถุบนกระดาน"
+            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
+              showLayerManager
+                ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
+                : 'border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5 text-cyan-300" />
+            <span className="hidden 2xl:inline">เลเยอร์</span>
           </button>
 
           <button
@@ -2809,9 +2876,19 @@ export function ControllerPage() {
             disabled={undoStack.length === 0}
             onClick={() => void handleUndo()}
             className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-35"
-            title="Undo"
+            title="ย้อนกลับ (Ctrl+Z)"
           >
             <Undo2 className="h-3.5 w-3.5 text-cyan-300" />
+          </button>
+
+          <button
+            type="button"
+            disabled={redoStack.length === 0}
+            onClick={() => void handleRedo()}
+            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-35"
+            title="ทำซ้ำ (Ctrl+Y / Ctrl+Shift+Z)"
+          >
+            <Redo2 className="h-3.5 w-3.5 text-cyan-300" />
           </button>
 
           <button
@@ -2891,6 +2968,16 @@ export function ControllerPage() {
 
           <button
             type="button"
+            onClick={() => setShowWebImageModal(true)}
+            className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
+            title="ค้นหารูปภาพความรู้จากเว็บ (Wikimedia Commons)"
+          >
+            <ImagePlus className="h-4 w-4 text-sky-300" />
+            <span className="truncate">รูปจากเว็บ</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowOutlineModal(true)}
             className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-slate-800/80 bg-slate-900/75 px-1 py-2 text-[10px] font-semibold text-slate-200 transition hover:border-cyan-400/50 hover:bg-slate-800"
             title="พิมพ์หัวข้อสร้างผังงาน / Tree Map / Brace Map อัตโนมัติ"
@@ -2914,6 +3001,7 @@ export function ControllerPage() {
               { type: 'table', label: 'ตาราง', icon: Table2, cls: 'text-teal-300' },
               { type: 'geometry', label: 'เรขาคณิต', icon: Compass, cls: 'text-yellow-300' },
               { type: 'calculator', label: 'คิดเลข', icon: Calculator, cls: 'text-cyan-200' },
+              { type: 'formula', label: 'สูตรคณิต', icon: Sigma, cls: 'text-indigo-300' },
               { type: 'qr', label: 'QR ลอย', icon: QrCode, cls: 'text-slate-200' },
             ] as const
           ).map(({ type, label, icon: Icon, cls }) => (
@@ -3100,6 +3188,7 @@ export function ControllerPage() {
                   updateActivePage((p) => ({ ...p, spotlight }))
                 }
                 smartPen={smartPen}
+                stylusOnly={stylusOnly}
                 onSmartShapeItem={(kind, box) => {
                   const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 1);
                   const newItem = createCanvasItem('element', {
@@ -3395,6 +3484,24 @@ export function ControllerPage() {
                 }`}
               >
                 <Wand2 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStylusOnly((v) => !v)}
+                title={
+                  stylusOnly
+                    ? 'ปิดโหมดปากกาเท่านั้น (Stylus-Only)'
+                    : 'เปิดโหมดปากกาเท่านั้น (Stylus-Only: ป้องกันฝ่ามือ/นิ้วเขียนมั่วบนแท็บเล็ต)'
+                }
+                aria-label="โหมดปากกาเท่านั้น"
+                className={`rounded-lg p-1.5 transition ${
+                  stylusOnly
+                    ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/60'
+                    : 'text-slate-500 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <PenTool className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -3811,6 +3918,96 @@ export function ControllerPage() {
           );
           setInteractionMode('select');
         }}
+      />
+
+      <LayerManagerPopover
+        open={showLayerManager}
+        items={activePage.items}
+        selectedItemId={selectedItemId}
+        onClose={() => setShowLayerManager(false)}
+        onSelectItem={(id) => {
+          setSelectedItemId(id);
+          setInteractionMode('select');
+        }}
+        onReorderZ={(id, direction) => {
+          updateActivePage((p) => {
+            const sorted = [...p.items].sort((a, b) => a.zIndex - b.zIndex);
+            const idx = sorted.findIndex((it) => it.id === id);
+            if (idx < 0) return p;
+            const swapIdx = direction === 'up' ? idx + 1 : idx - 1;
+            if (swapIdx < 0 || swapIdx >= sorted.length) return p;
+            const reordered = [...sorted];
+            const tmp = reordered[idx];
+            reordered[idx] = reordered[swapIdx];
+            reordered[swapIdx] = tmp;
+            const zMap = new Map(reordered.map((it, i) => [it.id, i + 1]));
+            return {
+              ...p,
+              items: p.items.map((it) => ({ ...it, zIndex: zMap.get(it.id) ?? it.zIndex })),
+            };
+          }, 'สลับเลเยอร์');
+        }}
+        onToggleLock={(id) =>
+          updateActivePage((p) => ({
+            ...p,
+            items: p.items.map((it) => (it.id === id ? { ...it, locked: !it.locked } : it)),
+          }))
+        }
+        onDeleteItem={(id) => {
+          if (selectedItemId === id) setSelectedItemId(null);
+          updateActivePage((p) => {
+            const nextItems = p.items.filter((it) => it.id !== id);
+            return {
+              ...p,
+              items: nextItems,
+              connectors: sanitizeConnectors(p.connectors, new Set(nextItems.map((it) => it.id))),
+            };
+          }, 'ลบวัตถุ');
+        }}
+      />
+
+      <WebImageSearchModal
+        open={showWebImageModal}
+        onClose={() => setShowWebImageModal(false)}
+        onPickImage={(url, title) => {
+          const maxZ = activePage.items.reduce((m, it) => Math.max(m, it.zIndex), 1);
+          const item = createCanvasItem('image', {
+            x: 0.2,
+            y: 0.14,
+            w: 0.45,
+            h: 0.48,
+            zIndex: maxZ + 1,
+            data: {
+              kind: 'image',
+              mediaType: 'image',
+              title,
+              url,
+              annotations: [],
+            },
+          });
+          updateActivePage((p) => ({ ...p, items: [...p.items, item] }), 'วางภาพจากเว็บ');
+          setSelectedItemId(item.id);
+          setInteractionMode('select');
+        }}
+      />
+
+      <ShareBoardModal
+        open={showShareModal}
+        pin={pin}
+        joinUrl={joinUrl}
+        stageUrl={stageUrl}
+        allowStudentTakeaway={Boolean(board.allowStudentTakeaway)}
+        onClose={() => setShowShareModal(false)}
+        onToggleTakeaway={() => {
+          const curr = boardRef.current;
+          const nextVal = !curr.allowStudentTakeaway;
+          void commitBoard(
+            { ...curr, allowStudentTakeaway: nextVal },
+            nextVal ? 'เปิดให้นักเรียนบันทึกสรุปกระดาน' : 'ปิดการบันทึกสรุปกระดานฝั่งเด็ก',
+          );
+        }}
+        onExportPng={() => void exportBoardPageToPng(activePage)}
+        onExportPdf={handlePrintReportPdf}
       />
 
       <BoardContextMenu

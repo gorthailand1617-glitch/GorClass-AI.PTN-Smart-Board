@@ -210,7 +210,8 @@ export type CanvasItemType =
   | 'qr'
   | 'table'
   | 'geometry'
-  | 'calculator';
+  | 'calculator'
+  | 'formula';
 
 export type StemElementId =
   | 'coord_xy'
@@ -255,7 +256,24 @@ export type StemElementId =
   | 'stamp_excellent'
   | 'stamp_checked'
   | 'stamp_star'
-  | 'stamp_try_again';
+  | 'stamp_try_again'
+  | 'shape_pentagon'
+  | 'shape_hexagon'
+  | 'shape_star'
+  | 'shape_cube'
+  | 'shape_cylinder'
+  | 'shape_cone'
+  | 'shape_sphere'
+  | 'shape_callout'
+  | 'shape_double_arrow'
+  | 'sticker_trophy'
+  | 'sticker_medal'
+  | 'sticker_clap'
+  | 'sticker_lightbulb'
+  | 'sticker_rocket'
+  | 'sticker_heart'
+  | 'sticker_fire'
+  | 'sticker_100';
 
 export interface StemElementData {
   elementId: StemElementId;
@@ -437,7 +455,7 @@ export interface TableData {
 }
 
 export interface GeometryToolData {
-  tool: 'ruler' | 'protractor' | 'compass';
+  tool: 'ruler' | 'protractor' | 'compass' | 'set_square_45' | 'set_square_30';
   angleDeg: number;
   radius?: number;
 }
@@ -445,6 +463,14 @@ export interface GeometryToolData {
 export interface CalculatorData {
   expr: string;
   result: string;
+  mode?: 'basic' | 'sci';
+  angleUnit?: 'DEG' | 'RAD';
+}
+
+export interface FormulaData {
+  formula: string;
+  title?: string;
+  color?: string;
 }
 
 export type CanvasItemData =
@@ -464,7 +490,8 @@ export type CanvasItemData =
   | { kind: 'qr'; data: QrWidgetData }
   | { kind: 'table'; data: TableData }
   | { kind: 'geometry'; data: GeometryToolData }
-  | { kind: 'calculator'; data: CalculatorData };
+  | { kind: 'calculator'; data: CalculatorData }
+  | { kind: 'formula'; data: FormulaData };
 
 export interface CanvasItem {
   id: string;

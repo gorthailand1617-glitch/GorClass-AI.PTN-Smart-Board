@@ -132,6 +132,7 @@ interface SmartBoardCanvasProps {
   onSpotlightChange?: (spotlight: SpotlightState) => void;
   onStampCompassCircle?: (item: CanvasItem, radiusNorm: number) => void;
   smartPen?: boolean;
+  stylusOnly?: boolean;
   onSmartShapeItem?: (
     kind: 'flowchart_process' | 'flowchart_decision',
     box: { x: number; y: number; w: number; h: number },
@@ -205,6 +206,7 @@ export function SmartBoardCanvas({
   onSpotlightChange,
   onStampCompassCircle,
   smartPen = false,
+  stylusOnly = false,
   onSmartShapeItem,
   onUpdateItemGeometry,
   onUpdateItemViewport,
@@ -572,6 +574,7 @@ export function SmartBoardCanvas({
 
   const handleInkPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (!interactive || !inkCanvasRef.current || e.button !== 0 || spacePressedRef.current) return;
+    if (stylusOnly && e.pointerType === 'touch') return;
     if (interactionMode === 'text') {
       e.preventDefault();
       const [nx, ny] = normalizeWorldPoint(e.clientX, e.clientY);

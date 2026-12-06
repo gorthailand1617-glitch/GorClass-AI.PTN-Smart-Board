@@ -2063,9 +2063,19 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
 
     const categories = new Set(STEM_ELEMENT_CATALOG.map((e) => e.category));
     expect(categories).toEqual(
-      new Set(['thinking', 'math', 'science', 'flowchart', 'language', 'humanities', 'stamp']),
+      new Set([
+        'thinking',
+        'math',
+        'science',
+        'flowchart',
+        'language',
+        'humanities',
+        'shapes',
+        'sticker',
+        'stamp',
+      ]),
     );
-    expect(STEM_ELEMENT_CATALOG.length).toBe(43);
+    expect(STEM_ELEMENT_CATALOG.length).toBe(60);
 
     const decision = sanitizeStemElementData({
       elementId: 'flowchart_decision',
@@ -2290,8 +2300,11 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     };
     board.pages[0].items.push(
       createCanvasItem('table'),
-      createCanvasItem('geometry'),
+      createCanvasItem('geometry', {
+        data: { kind: 'geometry', data: { tool: 'set_square_45', angleDeg: 30, radius: 0.16 } },
+      }),
       createCanvasItem('calculator'),
+      createCanvasItem('formula'),
     );
     const parsed = parseBoardProject(
       serializeBoardProject({
@@ -2308,6 +2321,7 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
       'table',
       'geometry',
       'calculator',
+      'formula',
     ]);
   });
 });

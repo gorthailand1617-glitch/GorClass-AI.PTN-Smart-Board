@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Atom, Award, BookOpenText, BrainCircuit, Calculator, Compass, GitBranch, X } from 'lucide-react';
+import { Atom, Award, BookOpenText, BrainCircuit, Calculator, Compass, GitBranch, Shapes, Smile, X } from 'lucide-react';
 import { STEM_ELEMENT_CATALOG, type StemElementMeta } from '../lib/connectorEngine';
 import type { StemElementId } from '../types';
 
@@ -21,6 +21,8 @@ const CATEGORY_INFO: ReadonlyArray<{
   { key: 'flowchart', label: 'เทคโนโลยี/ผังงาน', shortLabel: 'ผังงาน', icon: GitBranch },
   { key: 'language', label: 'ภาษาไทย & ต่างประเทศ', shortLabel: 'ภาษา', icon: BookOpenText },
   { key: 'humanities', label: 'สังคม/ศิลป์/สุขฯ/การงาน', shortLabel: 'สังคม/ศิลป์ฯ', icon: Compass },
+  { key: 'shapes', label: 'รูปทรงเรขาคณิต 2D/3D', shortLabel: 'รูปทรง', icon: Shapes },
+  { key: 'sticker', label: 'สติกเกอร์การสอน', shortLabel: 'สติกเกอร์', icon: Smile },
   { key: 'stamp', label: 'ตราประทับ', shortLabel: 'ตราประทับ', icon: Award },
 ];
 

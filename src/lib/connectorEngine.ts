@@ -54,6 +54,23 @@ export const STEM_ELEMENT_IDS: ReadonlyArray<StemElementId> = [
   'stamp_checked',
   'stamp_star',
   'stamp_try_again',
+  'shape_pentagon',
+  'shape_hexagon',
+  'shape_star',
+  'shape_cube',
+  'shape_cylinder',
+  'shape_cone',
+  'shape_sphere',
+  'shape_callout',
+  'shape_double_arrow',
+  'sticker_trophy',
+  'sticker_medal',
+  'sticker_clap',
+  'sticker_lightbulb',
+  'sticker_rocket',
+  'sticker_heart',
+  'sticker_fire',
+  'sticker_100',
 ];
 
 const STEM_ELEMENT_ID_SET = new Set<string>(STEM_ELEMENT_IDS);
@@ -61,7 +78,16 @@ const STEM_ELEMENT_ID_SET = new Set<string>(STEM_ELEMENT_IDS);
 export interface StemElementMeta {
   id: StemElementId;
   label: string;
-  category: 'thinking' | 'math' | 'science' | 'flowchart' | 'language' | 'humanities' | 'stamp';
+  category:
+    | 'thinking'
+    | 'math'
+    | 'science'
+    | 'flowchart'
+    | 'language'
+    | 'humanities'
+    | 'shapes'
+    | 'sticker'
+    | 'stamp';
   defaultW: number;
   defaultH: number;
   defaultAccent: string;
@@ -418,6 +444,25 @@ export const STEM_ELEMENT_CATALOG: ReadonlyArray<StemElementMeta> = [
     defaultH: 0.16,
     defaultAccent: '#fb923c',
   },
+  // Shapes 2D / 3D
+  { id: 'shape_pentagon', label: 'รูปห้าเหลี่ยม', category: 'shapes', defaultW: 0.18, defaultH: 0.22, defaultAccent: '#38bdf8' },
+  { id: 'shape_hexagon', label: 'รูปหกเหลี่ยม', category: 'shapes', defaultW: 0.18, defaultH: 0.22, defaultAccent: '#818cf8' },
+  { id: 'shape_star', label: 'รูปดาว 5 แฉก', category: 'shapes', defaultW: 0.18, defaultH: 0.22, defaultAccent: '#facc15' },
+  { id: 'shape_cube', label: 'ทรงลูกบาศก์ 3D', category: 'shapes', defaultW: 0.2, defaultH: 0.24, defaultAccent: '#22d3ee' },
+  { id: 'shape_cylinder', label: 'ทรงกระบอก 3D', category: 'shapes', defaultW: 0.18, defaultH: 0.24, defaultAccent: '#34d399' },
+  { id: 'shape_cone', label: 'ทรงกรวย 3D', category: 'shapes', defaultW: 0.18, defaultH: 0.24, defaultAccent: '#fb923c' },
+  { id: 'shape_sphere', label: 'ทรงกลม 3D', category: 'shapes', defaultW: 0.18, defaultH: 0.22, defaultAccent: '#a78bfa' },
+  { id: 'shape_callout', label: 'กล่องคำพูด', category: 'shapes', defaultW: 0.24, defaultH: 0.2, defaultAccent: '#22d3ee' },
+  { id: 'shape_double_arrow', label: 'ลูกศรสองหัว', category: 'shapes', defaultW: 0.24, defaultH: 0.14, defaultAccent: '#f43f5e' },
+  // Stickers
+  { id: 'sticker_trophy', label: 'ถ้วยรางวัล 🏆', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#facc15' },
+  { id: 'sticker_medal', label: 'เหรียญทอง 🥇', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#f59e0b' },
+  { id: 'sticker_clap', label: 'ปรบมือ 👏', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#fbbf24' },
+  { id: 'sticker_lightbulb', label: 'ปิ๊งไอเดีย 💡', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#fde047' },
+  { id: 'sticker_rocket', label: 'จรวด 🚀', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#38bdf8' },
+  { id: 'sticker_heart', label: 'หัวใจ ❤️', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#f43f5e' },
+  { id: 'sticker_fire', label: 'ไฟลุก 🔥', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#fb923c' },
+  { id: 'sticker_100', label: 'เต็ม 100 💯', category: 'sticker', defaultW: 0.14, defaultH: 0.18, defaultAccent: '#ef4444' },
 ];
 
 function cleanHex(raw: unknown, fallback = '#22d3ee'): string {

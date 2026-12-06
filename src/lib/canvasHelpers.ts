@@ -492,13 +492,30 @@ export function createCanvasItem(
       id,
       type,
       x: 0.68,
-      y: 0.2,
-      w: 0.24,
-      h: 0.48,
+      y: 0.18,
+      w: 0.27,
+      h: 0.54,
       zIndex,
       data: {
         kind: 'calculator',
-        data: { expr: '', result: '0' },
+        data: { expr: '', result: '0', mode: 'sci', angleUnit: 'DEG' },
+      },
+      ...overrides,
+    };
+  }
+
+  if (type === 'formula') {
+    return {
+      id,
+      type,
+      x: 0.26,
+      y: 0.25,
+      w: 0.42,
+      h: 0.24,
+      zIndex,
+      data: {
+        kind: 'formula',
+        data: { formula: 'x = (-b ± √(b² - 4ac)) / 2a', title: 'สูตรคณิตศาสตร์', color: '#38bdf8' },
       },
       ...overrides,
     };

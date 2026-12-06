@@ -1107,6 +1107,92 @@ export function StemElementWidget({
             ))}
           </svg>
         );
+      case 'shape_pentagon':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <polygon points="90,14 166,68 136,158 44,158 14,68" fill={accent} fillOpacity="0.18" stroke={accent} strokeWidth="3.2" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'shape_hexagon':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <polygon points="90,14 158,52 158,128 90,166 22,128 22,52" fill={accent} fillOpacity="0.18" stroke={accent} strokeWidth="3.2" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'shape_star':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <polygon points="90,12 113,62 168,68 126,105 138,160 90,132 42,160 54,105 12,68 67,62" fill={accent} fillOpacity="0.24" stroke={accent} strokeWidth="3.2" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'shape_cube':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <polygon points="36,56 116,56 148,28 68,28" fill={accent} fillOpacity="0.28" stroke={accent} strokeWidth="2.6" strokeLinejoin="round" />
+            <rect x="36" y="56" width="80" height="92" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="2.6" strokeLinejoin="round" />
+            <polygon points="116,56 148,28 148,120 116,148" fill={accent} fillOpacity="0.1" stroke={accent} strokeWidth="2.6" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'shape_cylinder':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <path d="M 40 42 L 40 138 A 50 18 0 0 0 140 138 L 140 42" fill={accent} fillOpacity="0.16" stroke={accent} strokeWidth="2.8" />
+            <ellipse cx="90" cy="42" rx="50" ry="18" fill={accent} fillOpacity="0.28" stroke={accent} strokeWidth="2.8" />
+          </svg>
+        );
+      case 'shape_cone':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <path d="M 90 18 L 36 142 A 54 16 0 0 0 144 142 Z" fill={accent} fillOpacity="0.18" stroke={accent} strokeWidth="2.8" strokeLinejoin="round" />
+            <ellipse cx="90" cy="142" rx="54" ry="16" fill="none" stroke={accent} strokeWidth="2" strokeDasharray="5 4" />
+          </svg>
+        );
+      case 'shape_sphere':
+        return (
+          <svg viewBox="0 0 180 180" className="h-full w-full">
+            <circle cx="90" cy="90" r="70" fill={accent} fillOpacity="0.18" stroke={accent} strokeWidth="3" />
+            <ellipse cx="90" cy="90" rx="70" ry="22" fill="none" stroke={accent} strokeWidth="1.8" strokeDasharray="6 4" />
+            <ellipse cx="90" cy="90" rx="26" ry="70" fill="none" stroke={accent} strokeWidth="1.5" strokeDasharray="6 4" />
+          </svg>
+        );
+      case 'shape_callout':
+        return (
+          <svg viewBox="0 0 220 160" className="h-full w-full">
+            <path d="M 20 18 H 200 A 14 14 0 0 1 214 32 V 104 A 14 14 0 0 1 200 118 H 84 L 46 148 L 56 118 H 20 A 14 14 0 0 1 6 104 V 32 A 14 14 0 0 1 20 18 Z" fill={accent} fillOpacity="0.18" stroke={accent} strokeWidth="2.8" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'shape_double_arrow':
+        return (
+          <svg viewBox="0 0 240 110" className="h-full w-full">
+            <polygon points="10,55 54,20 54,40 186,40 186,20 230,55 186,90 186,70 54,70 54,90" fill={accent} fillOpacity="0.22" stroke={accent} strokeWidth="2.8" strokeLinejoin="round" />
+          </svg>
+        );
+      case 'sticker_trophy':
+      case 'sticker_medal':
+      case 'sticker_clap':
+      case 'sticker_lightbulb':
+      case 'sticker_rocket':
+      case 'sticker_heart':
+      case 'sticker_fire':
+      case 'sticker_100': {
+        const emojiMap: Record<string, string> = {
+          sticker_trophy: '🏆',
+          sticker_medal: '🥇',
+          sticker_clap: '👏',
+          sticker_lightbulb: '💡',
+          sticker_rocket: '🚀',
+          sticker_heart: '❤️',
+          sticker_fire: '🔥',
+          sticker_100: '💯',
+        };
+        return (
+          <div className="flex h-full w-full items-center justify-center">
+            <span className="text-5xl sm:text-6xl drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)]">
+              {emojiMap[data.elementId] ?? '⭐'}
+            </span>
+          </div>
+        );
+      }
       default:
         return (
           <svg viewBox="0 0 200 130" className="h-full w-full">
