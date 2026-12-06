@@ -402,11 +402,28 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
       },
     };
   } else if (itemData.kind === 'facecam') {
+    const fc = itemData.data;
+    const allowedBorders = new Set(['cyan', 'emerald', 'amber', 'rose', 'white', 'none']);
     nextItem.data = {
       kind: 'facecam',
       data: {
-        shape: itemData.data.shape === 'rounded' ? 'rounded' : 'circle',
-        mirrored: itemData.data.mirrored !== false,
+        shape: fc.shape === 'rounded' ? 'rounded' : 'circle',
+        mirrored: fc.mirrored !== false,
+        ...(typeof fc.deviceId === 'string' && fc.deviceId ? { deviceId: fc.deviceId.slice(0, 120) } : {}),
+        ...(fc.resolution === 'hd' ? { resolution: 'hd' as const } : fc.resolution === 'sd' ? { resolution: 'sd' as const } : {}),
+        ...(typeof fc.brightness === 'number' && Number.isFinite(fc.brightness)
+          ? { brightness: Math.min(150, Math.max(70, Math.round(fc.brightness))) }
+          : {}),
+        ...(typeof fc.contrast === 'number' && Number.isFinite(fc.contrast)
+          ? { contrast: Math.min(150, Math.max(70, Math.round(fc.contrast))) }
+          : {}),
+        ...(typeof fc.zoom === 'number' && Number.isFinite(fc.zoom)
+          ? { zoom: Math.min(2, Math.max(1, Number(fc.zoom.toFixed(2)))) }
+          : {}),
+        ...(typeof fc.borderColor === 'string' && allowedBorders.has(fc.borderColor)
+          ? { borderColor: fc.borderColor as typeof fc.borderColor }
+          : {}),
+        ...(typeof fc.label === 'string' && fc.label.trim() ? { label: fc.label.trim().slice(0, 40) } : {}),
       },
     };
   } else if (itemData.kind === 'dice') {

@@ -474,9 +474,18 @@ export interface FormulaData {
   color?: string;
 }
 
+export type FaceCamBorderColor = 'cyan' | 'emerald' | 'amber' | 'rose' | 'white' | 'none';
+
 export interface FaceCamData {
   shape: 'circle' | 'rounded';
   mirrored: boolean;
+  deviceId?: string;
+  resolution?: 'sd' | 'hd';
+  brightness?: number;
+  contrast?: number;
+  zoom?: number;
+  borderColor?: FaceCamBorderColor;
+  label?: string;
 }
 
 export type CanvasItemData =

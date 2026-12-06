@@ -2325,13 +2325,24 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     ]);
   });
 
-  it('supports Phase 9 facecam widget creation and storage round-trip', () => {
+  it('supports Phase 9 facecam widget creation and camera settings round-trip', () => {
     const board = createDefaultCanvasBoard();
     const cam = createCanvasItem('facecam', {
-      data: { kind: 'facecam', data: { shape: 'rounded', mirrored: false } },
+      data: {
+        kind: 'facecam',
+        data: {
+          shape: 'rounded',
+          mirrored: false,
+          resolution: 'hd',
+          brightness: 120,
+          contrast: 110,
+          zoom: 1.4,
+          borderColor: 'emerald',
+          label: 'ครูกอล์ฟ',
+        },
+      },
     });
     expect(cam.type).toBe('facecam');
-    expect(cam.data).toEqual({ kind: 'facecam', data: { shape: 'rounded', mirrored: false } });
     board.pages[0].items.push(cam);
 
     const parsed = parseBoardProject(
@@ -2346,7 +2357,16 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     expect(parsed?.board.pages[0].items.map((i) => i.type)).toEqual(['facecam']);
     expect(parsed?.board.pages[0].items[0]?.data).toEqual({
       kind: 'facecam',
-      data: { shape: 'rounded', mirrored: false },
+      data: {
+        shape: 'rounded',
+        mirrored: false,
+        resolution: 'hd',
+        brightness: 120,
+        contrast: 110,
+        zoom: 1.4,
+        borderColor: 'emerald',
+        label: 'ครูกอล์ฟ',
+      },
     });
   });
 });
