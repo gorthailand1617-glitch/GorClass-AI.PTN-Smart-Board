@@ -31,11 +31,14 @@ import {
   Layers,
   Link2,
   Lock,
+  Maximize2,
   MessageSquare,
   Mic,
+  Minimize2,
   Minus,
   Monitor,
   MonitorOff,
+  MoreHorizontal,
   MousePointer2,
   Paintbrush,
   PaintBucket,
@@ -54,7 +57,6 @@ import {
   Shuffle,
   Sigma,
   Smile,
-  Snowflake,
   Sparkles,
   Square,
   StickyNote,
@@ -318,6 +320,9 @@ export function ControllerPage() {
   const [stemPickerFilter, setStemPickerFilter] = useState<'all' | 'sticker'>('all');
   const [dockCategory, setDockCategory] = useState<'all' | 'media' | 'activity' | 'stem'>('all');
   const [dockSearch, setDockSearch] = useState('');
+  const [openRailFlyout, setOpenRailFlyout] = useState<'all' | 'media' | 'activity' | 'stem' | null>(null);
+  const [focusBoardMode, setFocusBoardMode] = useState(false);
+  const [showMoreTopMenu, setShowMoreTopMenu] = useState(false);
   const [showCoBoardMenu, setShowCoBoardMenu] = useState(false);
   const [localCameraByPage, setLocalCameraByPage] = useState<
     Record<string, { zoom: number; panX: number; panY: number; syncToStage?: boolean }>
@@ -2449,8 +2454,8 @@ export function ControllerPage() {
         className="hidden"
       />
 
-      {/* TOP COMMAND BAR */}
-      <header className="relative z-30 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line bg-white/95 px-2.5 py-1.5 text-ink backdrop-blur-xl">
+      {/* TOP COMMAND BAR (Single Slim Row) */}
+      <header className="relative z-30 flex shrink-0 flex-nowrap items-center justify-between gap-1.5 border-b border-line bg-white/95 px-2 py-1 text-ink backdrop-blur-xl">
         <div className="flex items-center gap-1.5">
           <Link
             to="/"
@@ -2801,71 +2806,37 @@ export function ControllerPage() {
 
           <button
             type="button"
-            onClick={() => {
-              setShowSaveMenu(false);
-              setShowCoBoardMenu((v) => !v);
-            }}
-            title="ตั้งค่าสิทธิ์ร่วมเขียนบนกระดาน (Co-Board) และปุ่มแช่แข็ง"
-            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
-              board.coBoard?.frozen
-                ? 'bg-rose-600 text-white'
-                : board.coBoard && board.coBoard.mode !== 'view_only'
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+            onClick={() => setFocusBoardMode((v) => !v)}
+            title={focusBoardMode ? 'แสดงแถบเครื่องมือเต็ม' : 'ซ่อนแถบข้าง/บนเพื่อขยายพื้นที่กระดานสูงสุด'}
+            aria-label="สลับโหมดพื้นที่กระดานสูงสุด"
+            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-xs font-bold transition ${
+              focusBoardMode
+                ? 'border-ink bg-ink text-paper'
+                : 'border-line bg-paper text-ink hover:bg-sun-soft/60'
             }`}
           >
-            {board.coBoard?.frozen ? (
-              <Snowflake className="h-3.5 w-3.5" />
-            ) : (
-              <Users className="h-3.5 w-3.5 text-cyan-300" />
-            )}
-            <span className="hidden 2xl:inline">
-              {board.coBoard?.frozen
-                ? 'แช่แข็ง'
-                : board.coBoard?.mode === 'all'
-                  ? 'ร่วมเขียน (ทั้งห้อง)'
-                  : board.coBoard?.mode === 'selected'
-                    ? `ร่วมเขียน (${board.coBoard.allowedHashes.length})`
-                    : 'ร่วมเขียน'}
-            </span>
+            {focusBoardMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">{focusBoardMode ? 'คืนแถบ' : 'เต็มจอ'}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setShowShareModal(true)}
-            title="แชร์กระดาน / QR / ส่งสรุปให้นักเรียน"
-            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
-              board.allowStudentTakeaway
-                ? 'bg-emerald-600 text-white'
-                : 'border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-            }`}
+            disabled={undoStack.length === 0}
+            onClick={() => void handleUndo()}
+            className="rounded-xl border border-line bg-paper p-1.5 text-ink hover:bg-line/50 disabled:opacity-35"
+            title="ย้อนกลับ (Ctrl+Z)"
           >
-            <Share2 className="h-3.5 w-3.5 text-emerald-300" />
-            <span className="hidden 2xl:inline">แชร์</span>
+            <Undo2 className="h-3.5 w-3.5" />
           </button>
 
           <button
             type="button"
-            onClick={() => setShowLayerManager((v) => !v)}
-            title="จัดการเลเยอร์วัตถุบนกระดาน"
-            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold transition ${
-              showLayerManager
-                ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50'
-                : 'border border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
-            }`}
+            disabled={redoStack.length === 0}
+            onClick={() => void handleRedo()}
+            className="rounded-xl border border-line bg-paper p-1.5 text-ink hover:bg-line/50 disabled:opacity-35"
+            title="ทำซ้ำ (Ctrl+Y / Ctrl+Shift+Z)"
           >
-            <Layers className="h-3.5 w-3.5 text-cyan-300" />
-            <span className="hidden 2xl:inline">เลเยอร์</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrintReportPdf}
-            title="พิมพ์/บันทึกสรุปผล Brainstorm + ปถ.05 เป็น PDF"
-            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-indigo-200 hover:bg-slate-800 sm:inline-flex"
-          >
-            <FileText className="h-3.5 w-3.5 text-indigo-300" />
-            <span className="hidden 2xl:inline">สรุป PDF</span>
+            <Redo2 className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -2875,12 +2846,11 @@ export function ControllerPage() {
               if (!session) return;
               void sync.setBlackout(pin, !isBlackout, 'วางปากกา มองครู');
             }}
-            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold ${
-              isBlackout ? 'bg-rose-600 text-white' : 'border border-slate-700 bg-slate-900 text-slate-200'
+            className={`inline-flex h-8 items-center gap-1 rounded-xl px-2 text-xs font-bold ${
+              isBlackout ? 'bg-coral text-ink' : 'border border-line bg-paper text-ink hover:bg-line/50'
             }`}
           >
             {isBlackout ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">พักจอ</span>
           </button>
 
           <button
@@ -2890,263 +2860,400 @@ export function ControllerPage() {
               if (!session) return;
               void sync.setLocked(pin, !isLocked);
             }}
-            className={`inline-flex items-center gap-1 rounded-xl px-2 py-1 text-xs font-bold ${
-              isLocked ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 bg-slate-900 text-slate-200'
+            className={`inline-flex h-8 items-center gap-1 rounded-xl px-2 text-xs font-bold ${
+              isLocked ? 'bg-sun text-ink' : 'border border-line bg-paper text-ink hover:bg-line/50'
             }`}
           >
             {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">ล็อก</span>
           </button>
 
-          <button
-            type="button"
-            disabled={undoStack.length === 0}
-            onClick={() => void handleUndo()}
-            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-35"
-            title="ย้อนกลับ (Ctrl+Z)"
-          >
-            <Undo2 className="h-3.5 w-3.5 text-cyan-300" />
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setShowSaveMenu(false);
+                setShowMoreTopMenu((v) => !v);
+              }}
+              title="เครื่องมือเพิ่มเติม (ร่วมเขียน, แชร์, เลเยอร์, PDF, ตั้งค่า)"
+              aria-label="เมนูเพิ่มเติม"
+              className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-xs font-bold ${
+                showMoreTopMenu
+                  ? 'border-ink bg-ink text-paper'
+                  : 'border-line bg-paper text-ink hover:bg-line/50'
+              }`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
 
-          <button
-            type="button"
-            disabled={redoStack.length === 0}
-            onClick={() => void handleRedo()}
-            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800 disabled:opacity-35"
-            title="ทำซ้ำ (Ctrl+Y / Ctrl+Shift+Z)"
-          >
-            <Redo2 className="h-3.5 w-3.5 text-cyan-300" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleRotatePin()}
-            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-300 hover:text-rose-300"
-            title="สร้างรหัส PIN ใหม่"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSettingsModal(true)}
-            className="rounded-xl border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:bg-slate-800"
-            title="ตั้งค่าและเชื่อมต่อ"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
+            {showMoreTopMenu && (
+              <div className="absolute right-0 top-10 z-50 w-60 rounded-2xl border border-line bg-white p-2 text-xs text-ink shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreTopMenu(false);
+                    setShowCoBoardMenu((v) => !v);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Users className="h-4 w-4 text-ink" />
+                    สิทธิ์ร่วมเขียน (Co-Board)
+                  </span>
+                  {board.coBoard && board.coBoard.mode !== 'view_only' && (
+                    <span className="rounded-full bg-mint-soft px-1.5 py-0.5 text-[10px] font-bold">
+                      เปิดอยู่
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreTopMenu(false);
+                    setShowShareModal(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                >
+                  <Share2 className="h-4 w-4 text-ink" />
+                  แชร์กระดาน / ส่งสรุปให้นักเรียน
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreTopMenu(false);
+                    setShowLayerManager((v) => !v);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                >
+                  <Layers className="h-4 w-4 text-ink" />
+                  จัดการเลเยอร์วัตถุ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreTopMenu(false);
+                    handlePrintReportPdf();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                >
+                  <FileText className="h-4 w-4 text-ink" />
+                  สรุปผล Brainstorm + ปถ.05 (PDF)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreTopMenu(false);
+                    void handleRotatePin();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                >
+                  <RefreshCw className="h-4 w-4 text-ink" />
+                  สร้างรหัส PIN ห้องใหม่
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMoreTopMenu(false);
+                    setShowSettingsModal(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                >
+                  <Settings className="h-4 w-4 text-ink" />
+                  ตั้งค่าและเชื่อมต่อ (Sync/AI)
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
       {/* MAIN FREEFORM WORKSPACE: Left Dock + Center Canvas + Right Edge Drawers */}
       <div className="relative flex flex-1 overflow-hidden">
-        {/* LEFT DOCK: Compact Categorized & Searchable Tools (Paper Theme) */}
-        <aside className="flex w-24 shrink-0 flex-col gap-1.5 overflow-y-auto border-r border-line bg-white/90 px-1.5 py-2 text-ink sm:w-28">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2 text-muted" />
-            <input
-              type="text"
-              value={dockSearch}
-              onChange={(e) => setDockSearch(e.target.value)}
-              placeholder="ค้นหา..."
-              className="w-full rounded-lg border border-line bg-paper py-1 pr-5 pl-6 text-[10px] font-medium text-ink placeholder:text-muted focus:border-ink focus:outline-none"
-            />
-            {dockSearch && (
-              <button
-                type="button"
-                onClick={() => setDockSearch('')}
-                className="absolute top-1/2 right-1 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ink"
-                title="ล้างคำค้น"
-              >
-                <X className="h-2.5 w-2.5" />
-              </button>
-            )}
-          </div>
-
-          <div className="grid grid-cols-2 gap-1">
+        {/* LEFT DOCK: Ultra-Slim Icon Rail + Floating Flyout Drawer */}
+        {!focusBoardMode && (
+          <aside className="relative z-20 flex w-13 shrink-0 flex-col items-center gap-1.5 border-r border-line bg-white/95 px-1 py-2 text-ink">
             {(
               [
-                { id: 'all', label: 'ทั้งหมด' },
-                { id: 'media', label: 'สื่อ/เว็บ' },
-                { id: 'activity', label: 'กิจกรรม' },
-                { id: 'stem', label: 'ผัง/คณิต' },
+                { id: 'all', label: 'ค้นหา', icon: Search, title: 'ค้นหาและดูเครื่องมือทั้งหมด' },
+                { id: 'media', label: 'สื่อ/เว็บ', icon: ImageIcon, title: 'รูปภาพ, PDF, YouTube, เว็บ, โน้ต' },
+                { id: 'activity', label: 'กิจกรรม', icon: Timer, title: 'กล้องหน้า, จับเวลา, วัดเสียง, สุ่ม, โหวต' },
+                { id: 'stem', label: 'ผัง/คณิต', icon: Shapes, title: 'สอนคิด 8 สาระ, สติกเกอร์, เรขาคณิต, สูตร' },
               ] as const
-            ).map((cat) => (
+            ).map((cat) => {
+              const Icon = cat.icon;
+              const isOpen = openRailFlyout === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  title={cat.title}
+                  onClick={() => {
+                    setDockCategory(cat.id);
+                    setOpenRailFlyout((prev) => (prev === cat.id ? null : cat.id));
+                  }}
+                  className={`flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border px-0.5 py-2 text-[9px] font-bold transition ${
+                    isOpen
+                      ? 'border-ink bg-ink text-paper shadow-sm'
+                      : 'border-line bg-paper text-ink hover:bg-sun-soft/60'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="w-full truncate text-center leading-tight">{cat.label}</span>
+                </button>
+              );
+            })}
+
+            <div className="my-0.5 h-px w-8 bg-line" />
+
+            {/* Top 4 most-used quick-drop buttons directly on the slim rail */}
+            <button
+              type="button"
+              onClick={() => handleDockClickOrDrop('sticky')}
+              title="เพิ่มโพสต์อิททันที"
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-sun-soft/60"
+            >
+              <StickyNote className="h-4 w-4" />
+              <span>โน้ต</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => addItemToBoard('facecam')}
+              title="เปิดกล้องหน้าครู"
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-coral-soft/60"
+            >
+              <Video className="h-4 w-4" />
+              <span>กล้อง</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStemPickerFilter('sticker');
+                setShowStemPicker((v) => !(v && stemPickerFilter === 'sticker'));
+              }}
+              title="สติกเกอร์ให้กำลังใจ"
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-sun-soft/60"
+            >
+              <Smile className="h-4 w-4" />
+              <span>สติก</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDockClickOrDrop('timer')}
+              title="เพิ่มนาฬิกาจับเวลา"
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-mint-soft/60"
+            >
+              <Timer className="h-4 w-4" />
+              <span>เวลา</span>
+            </button>
+          </aside>
+        )}
+
+        {/* Flyout Popover for Left Rail */}
+        {!focusBoardMode && openRailFlyout && (
+          <div className="absolute left-14 top-2 z-40 max-h-[calc(100%-1rem)] w-64 overflow-y-auto rounded-2xl border border-line bg-white p-3 text-ink shadow-2xl">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted" />
+                <input
+                  type="text"
+                  value={dockSearch}
+                  onChange={(e) => setDockSearch(e.target.value)}
+                  placeholder="ค้นหาเครื่องมือ..."
+                  autoFocus
+                  className="w-full rounded-xl border border-line bg-paper py-1.5 pr-6 pl-7 text-xs font-medium text-ink placeholder:text-muted focus:border-ink focus:outline-none"
+                />
+                {dockSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDockSearch('')}
+                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-muted hover:text-ink"
+                    title="ล้างคำค้น"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
               <button
-                key={cat.id}
                 type="button"
-                onClick={() => setDockCategory(cat.id)}
-                className={`rounded-lg px-1 py-1 text-[10px] font-bold transition ${
-                  dockCategory === cat.id
-                    ? 'bg-ink text-paper'
-                    : 'bg-paper text-muted hover:bg-line/50 hover:text-ink'
-                }`}
+                onClick={() => setOpenRailFlyout(null)}
+                className="rounded-xl border border-line bg-paper p-1.5 text-ink hover:bg-line/50"
+                title="ปิดแถบเครื่องมือ"
               >
-                {cat.label}
+                <X className="h-3.5 w-3.5" />
               </button>
-            ))}
+            </div>
+
+            <div className="mb-2 grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: 'all', label: 'ทั้งหมด' },
+                  { id: 'media', label: 'สื่อ' },
+                  { id: 'activity', label: 'กิจกรรม' },
+                  { id: 'stem', label: 'ผัง/คณิต' },
+                ] as const
+              ).map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setDockCategory(cat.id);
+                    setOpenRailFlyout(cat.id);
+                  }}
+                  className={`rounded-lg px-1 py-1 text-[10px] font-bold transition ${
+                    dockCategory === cat.id
+                      ? 'bg-ink text-paper'
+                      : 'bg-paper text-muted hover:bg-line/50 hover:text-ink'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+
+            {(() => {
+              type DockTool = {
+                key: string;
+                category: 'media' | 'activity' | 'stem';
+                label: string;
+                keywords: string;
+                title?: string;
+                icon: typeof ImageIcon;
+                dragType?: CanvasItemType;
+                active?: boolean;
+                onClick: () => void;
+              };
+
+              const tools: DockTool[] = [
+                { key: 'image', category: 'media', label: 'รูปภาพ', keywords: 'รูป image photo picture', icon: ImageIcon, dragType: 'image', onClick: () => handleDockClickOrDrop('image') },
+                { key: 'camera', category: 'media', label: 'กล้องถ่าย', keywords: 'กล้อง ถ่ายรูป camera scan', title: 'ถ่ายภาพสมุด/ใบงานด้วยกล้องแท็บเล็ต', icon: Camera, onClick: () => cameraInputRef.current?.click() },
+                { key: 'web_img', category: 'media', label: 'รูปจากเว็บ', keywords: 'ค้นหารูป เว็บ web wikimedia', title: 'ค้นหารูปภาพความรู้จากเว็บ', icon: ImagePlus, onClick: () => setShowWebImageModal(true) },
+                { key: 'pdf_slide', category: 'media', label: 'PDF/PPT', keywords: 'pdf ppt slide สไลด์', icon: FileText, dragType: 'pdf_slide', onClick: () => handleDockClickOrDrop('pdf_slide') },
+                { key: 'youtube', category: 'media', label: 'YouTube', keywords: 'youtube video คลิป วิดีโอ', icon: Youtube, dragType: 'youtube', onClick: () => handleDockClickOrDrop('youtube') },
+                { key: 'embed', category: 'media', label: 'ลิงก์สื่อ', keywords: 'link embed ลิงก์ canva', icon: Link2, dragType: 'embed', onClick: () => handleDockClickOrDrop('embed') },
+                { key: 'browser', category: 'media', label: 'เว็บในบอร์ด', keywords: 'browser เว็บ เบราว์เซอร์', icon: Globe, dragType: 'browser', onClick: () => handleDockClickOrDrop('browser') },
+                { key: 'sticky', category: 'media', label: 'โพสต์อิท', keywords: 'sticky โพสต์อิท กระดาษโน้ต', icon: StickyNote, dragType: 'sticky', onClick: () => handleDockClickOrDrop('sticky') },
+                { key: 'note', category: 'media', label: 'โน้ต/โจทย์', keywords: 'note โน้ต โจทย์ ข้อความ', icon: BookOpen, dragType: 'note', onClick: () => handleDockClickOrDrop('note') },
+
+                { key: 'facecam', category: 'activity', label: 'กล้องหน้า', keywords: 'facecam กล้องหน้า ครู webcam', title: 'เปิดกล้องหน้าครู (Face-Cam Bubble) บนกระดาน', icon: Video, dragType: 'facecam', onClick: () => addItemToBoard('facecam') },
+                { key: 'timer', category: 'activity', label: 'จับเวลา', keywords: 'timer จับเวลา นาฬิกา', icon: Timer, dragType: 'timer', onClick: () => handleDockClickOrDrop('timer') },
+                { key: 'sound', category: 'activity', label: 'วัดเสียง', keywords: 'sound mic วัดเสียง ไมค์', icon: Mic, dragType: 'sound', onClick: () => handleDockClickOrDrop('sound') },
+                { key: 'randomizer', category: 'activity', label: 'สุ่มเลือก', keywords: 'random สุ่มชื่อ วงล้อ', icon: Shuffle, dragType: 'randomizer', onClick: () => handleDockClickOrDrop('randomizer') },
+                { key: 'poll', category: 'activity', label: 'โหวตสด', keywords: 'poll vote โหวต สำรวจ', icon: Vote, dragType: 'poll', onClick: () => handleDockClickOrDrop('poll') },
+                { key: 'comment_wall', category: 'activity', label: 'คอมเมนต์', keywords: 'comment wall ความเห็น แชท', icon: MessageSquare, dragType: 'comment_wall', onClick: () => handleDockClickOrDrop('comment_wall') },
+                { key: 'buzzer', category: 'activity', label: 'แย่งตอบ', keywords: 'buzzer กดปุ่ม แย่งตอบ', icon: Zap, dragType: 'buzzer', onClick: () => handleDockClickOrDrop('buzzer') },
+                { key: 'dice', category: 'activity', label: 'ลูกเต๋า', keywords: 'dice ลูกเต๋า สุ่มแต้ม', icon: Dices, dragType: 'dice', onClick: () => handleDockClickOrDrop('dice') },
+                { key: 'qr', category: 'activity', label: 'QR ลอย', keywords: 'qr code คิวอาร์', icon: QrCode, dragType: 'qr', onClick: () => handleDockClickOrDrop('qr') },
+
+                {
+                  key: 'stem_picker',
+                  category: 'stem',
+                  label: 'สอนคิด/8สาระ',
+                  keywords: 'stem สอนคิด 8สาระ วงจร รูปทรง',
+                  title: 'คลังสื่อสอนคิด Thinking School & 8 กลุ่มสาระ',
+                  icon: Shapes,
+                  active: showStemPicker && stemPickerFilter === 'all',
+                  onClick: () => {
+                    setStemPickerFilter('all');
+                    setShowStemPicker((v) => !(v && stemPickerFilter === 'all'));
+                  },
+                },
+                {
+                  key: 'sticker_picker',
+                  category: 'stem',
+                  label: 'สติกเกอร์',
+                  keywords: 'sticker emoji สติกเกอร์ ดาว ให้กำลังใจ',
+                  title: 'สติกเกอร์ให้กำลังใจ & อีโมจิการสอน',
+                  icon: Smile,
+                  active: showStemPicker && stemPickerFilter === 'sticker',
+                  onClick: () => {
+                    setStemPickerFilter('sticker');
+                    setShowStemPicker((v) => !(v && stemPickerFilter === 'sticker'));
+                  },
+                },
+                { key: 'outline', category: 'stem', label: 'สร้างผัง', keywords: 'outline diagram ผังงาน mindmap brace tree', title: 'พิมพ์หัวข้อสร้างผังงาน / Tree Map / Brace Map อัตโนมัติ', icon: Sparkles, onClick: () => setShowOutlineModal(true) },
+                { key: 'table', category: 'stem', label: 'ตาราง', keywords: 'table ตาราง ช่อง', icon: Table2, dragType: 'table', onClick: () => handleDockClickOrDrop('table') },
+                { key: 'geometry', category: 'stem', label: 'เรขาคณิต', keywords: 'geometry ไม้บรรทัด ครึ่งวงกลม วงเวียน', icon: Compass, dragType: 'geometry', onClick: () => handleDockClickOrDrop('geometry') },
+                { key: 'calculator', category: 'stem', label: 'คิดเลข', keywords: 'calculator เครื่องคิดเลข วิทย์', icon: Calculator, dragType: 'calculator', onClick: () => handleDockClickOrDrop('calculator') },
+                { key: 'formula', category: 'stem', label: 'สูตรคณิต', keywords: 'formula math latex สูตรคณิต', icon: Sigma, dragType: 'formula', onClick: () => handleDockClickOrDrop('formula') },
+              ];
+
+              const q = dockSearch.trim().toLowerCase();
+              const filtered = tools.filter((t) => {
+                const catMatch = dockCategory === 'all' || t.category === dockCategory;
+                const qMatch =
+                  !q ||
+                  t.label.toLowerCase().includes(q) ||
+                  t.keywords.toLowerCase().includes(q);
+                return catMatch && qMatch;
+              });
+
+              if (filtered.length === 0) {
+                return (
+                  <div className="py-4 text-center text-xs text-muted">
+                    ไม่พบเครื่องมือที่ค้นหา
+                  </div>
+                );
+              }
+
+              return (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {filtered.map((tool) => {
+                    const Icon = tool.icon;
+                    return (
+                      <button
+                        key={tool.key}
+                        type="button"
+                        draggable={Boolean(tool.dragType)}
+                        onDragStart={(e) => {
+                          if (tool.dragType) {
+                            e.dataTransfer.setData('application/x-gorclass-tool', tool.dragType);
+                          }
+                        }}
+                        onClick={() => {
+                          tool.onClick();
+                          setOpenRailFlyout(null);
+                        }}
+                        title={tool.title ?? tool.label}
+                        className={`flex flex-col items-center justify-center gap-1 rounded-xl border px-1 py-2 text-[10px] font-bold transition ${
+                          tool.active
+                            ? 'border-ink bg-ink text-paper'
+                            : 'border-line bg-paper text-ink hover:border-ink/60 hover:bg-sun-soft/50'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="w-full truncate text-center leading-tight">{tool.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
-
-          {(() => {
-            type DockTool = {
-              key: string;
-              category: 'media' | 'activity' | 'stem';
-              label: string;
-              keywords: string;
-              title?: string;
-              icon: typeof ImageIcon;
-              cls: string;
-              dragType?: CanvasItemType;
-              active?: boolean;
-              onClick: () => void;
-            };
-
-            const tools: DockTool[] = [
-              // สื่อ & เนื้อหา (media)
-              { key: 'image', category: 'media', label: 'รูปภาพ', keywords: 'รูป image photo picture', icon: ImageIcon, cls: 'text-cyan-300', dragType: 'image', onClick: () => handleDockClickOrDrop('image') },
-              { key: 'camera', category: 'media', label: 'กล้องถ่าย', keywords: 'กล้อง ถ่ายรูป camera scan', title: 'ถ่ายภาพสมุด/ใบงานด้วยกล้องแท็บเล็ต', icon: Camera, cls: 'text-sky-300', onClick: () => cameraInputRef.current?.click() },
-              { key: 'web_img', category: 'media', label: 'รูปจากเว็บ', keywords: 'ค้นหารูป เว็บ web wikimedia', title: 'ค้นหารูปภาพความรู้จากเว็บ', icon: ImagePlus, cls: 'text-sky-300', onClick: () => setShowWebImageModal(true) },
-              { key: 'pdf_slide', category: 'media', label: 'PDF/PPT', keywords: 'pdf ppt slide สไลด์', icon: FileText, cls: 'text-indigo-300', dragType: 'pdf_slide', onClick: () => handleDockClickOrDrop('pdf_slide') },
-              { key: 'youtube', category: 'media', label: 'YouTube', keywords: 'youtube video คลิป วิดีโอ', icon: Youtube, cls: 'text-rose-400', dragType: 'youtube', onClick: () => handleDockClickOrDrop('youtube') },
-              { key: 'embed', category: 'media', label: 'ลิงก์สื่อ', keywords: 'link embed ลิงก์ canva', icon: Link2, cls: 'text-emerald-300', dragType: 'embed', onClick: () => handleDockClickOrDrop('embed') },
-              { key: 'browser', category: 'media', label: 'เว็บในบอร์ด', keywords: 'browser เว็บ เบราว์เซอร์', icon: Globe, cls: 'text-sky-400', dragType: 'browser', onClick: () => handleDockClickOrDrop('browser') },
-              { key: 'sticky', category: 'media', label: 'โพสต์อิท', keywords: 'sticky โพสต์อิท กระดาษโน้ต', icon: StickyNote, cls: 'text-yellow-300', dragType: 'sticky', onClick: () => handleDockClickOrDrop('sticky') },
-              { key: 'note', category: 'media', label: 'โน้ต/โจทย์', keywords: 'note โน้ต โจทย์ ข้อความ', icon: BookOpen, cls: 'text-amber-300', dragType: 'note', onClick: () => handleDockClickOrDrop('note') },
-
-              // กิจกรรมห้องเรียน & กล้องหน้า (activity)
-              { key: 'facecam', category: 'activity', label: 'กล้องหน้า', keywords: 'facecam กล้องหน้า ครู webcam', title: 'เปิดกล้องหน้าครู (Face-Cam Bubble) บนกระดาน', icon: Video, cls: 'text-rose-300', dragType: 'facecam', onClick: () => addItemToBoard('facecam') },
-              { key: 'timer', category: 'activity', label: 'จับเวลา', keywords: 'timer จับเวลา นาฬิกา', icon: Timer, cls: 'text-cyan-300', dragType: 'timer', onClick: () => handleDockClickOrDrop('timer') },
-              { key: 'sound', category: 'activity', label: 'วัดเสียง', keywords: 'sound mic วัดเสียง ไมค์', icon: Mic, cls: 'text-emerald-300', dragType: 'sound', onClick: () => handleDockClickOrDrop('sound') },
-              { key: 'randomizer', category: 'activity', label: 'สุ่มเลือก', keywords: 'random สุ่มชื่อ วงล้อ', icon: Shuffle, cls: 'text-indigo-300', dragType: 'randomizer', onClick: () => handleDockClickOrDrop('randomizer') },
-              { key: 'poll', category: 'activity', label: 'โหวตสด', keywords: 'poll vote โหวต สำรวจ', icon: Vote, cls: 'text-amber-300', dragType: 'poll', onClick: () => handleDockClickOrDrop('poll') },
-              { key: 'comment_wall', category: 'activity', label: 'คอมเมนต์', keywords: 'comment wall ความเห็น แชท', icon: MessageSquare, cls: 'text-sky-300', dragType: 'comment_wall', onClick: () => handleDockClickOrDrop('comment_wall') },
-              { key: 'buzzer', category: 'activity', label: 'แย่งตอบ', keywords: 'buzzer กดปุ่ม แย่งตอบ', icon: Zap, cls: 'text-rose-300', dragType: 'buzzer', onClick: () => handleDockClickOrDrop('buzzer') },
-              { key: 'dice', category: 'activity', label: 'ลูกเต๋า', keywords: 'dice ลูกเต๋า สุ่มแต้ม', icon: Dices, cls: 'text-purple-300', dragType: 'dice', onClick: () => handleDockClickOrDrop('dice') },
-              { key: 'qr', category: 'activity', label: 'QR ลอย', keywords: 'qr code คิวอาร์', icon: QrCode, cls: 'text-slate-200', dragType: 'qr', onClick: () => handleDockClickOrDrop('qr') },
-
-              // ผังความคิด & คณิต/STEM (stem)
-              {
-                key: 'stem_picker',
-                category: 'stem',
-                label: 'สอนคิด/8สาระ',
-                keywords: 'stem สอนคิด 8สาระ วงจร รูปทรง',
-                title: 'คลังสื่อสอนคิด Thinking School & 8 กลุ่มสาระ',
-                icon: Shapes,
-                cls: 'text-emerald-300',
-                active: showStemPicker && stemPickerFilter === 'all',
-                onClick: () => {
-                  setStemPickerFilter('all');
-                  setShowStemPicker((v) => !(v && stemPickerFilter === 'all'));
-                },
-              },
-              {
-                key: 'sticker_picker',
-                category: 'stem',
-                label: 'สติกเกอร์',
-                keywords: 'sticker emoji สติกเกอร์ ดาว ให้กำลังใจ',
-                title: 'สติกเกอร์ให้กำลังใจ & อีโมจิการสอน',
-                icon: Smile,
-                cls: 'text-amber-300',
-                active: showStemPicker && stemPickerFilter === 'sticker',
-                onClick: () => {
-                  setStemPickerFilter('sticker');
-                  setShowStemPicker((v) => !(v && stemPickerFilter === 'sticker'));
-                },
-              },
-              { key: 'outline', category: 'stem', label: 'สร้างผัง', keywords: 'outline diagram ผังงาน mindmap brace tree', title: 'พิมพ์หัวข้อสร้างผังงาน / Tree Map / Brace Map อัตโนมัติ', icon: Sparkles, cls: 'text-cyan-300', onClick: () => setShowOutlineModal(true) },
-              { key: 'table', category: 'stem', label: 'ตาราง', keywords: 'table ตาราง ช่อง', icon: Table2, cls: 'text-teal-300', dragType: 'table', onClick: () => handleDockClickOrDrop('table') },
-              { key: 'geometry', category: 'stem', label: 'เรขาคณิต', keywords: 'geometry ไม้บรรทัด ครึ่งวงกลม วงเวียน', icon: Compass, cls: 'text-yellow-300', dragType: 'geometry', onClick: () => handleDockClickOrDrop('geometry') },
-              { key: 'calculator', category: 'stem', label: 'คิดเลข', keywords: 'calculator เครื่องคิดเลข วิทย์', icon: Calculator, cls: 'text-cyan-200', dragType: 'calculator', onClick: () => handleDockClickOrDrop('calculator') },
-              { key: 'formula', category: 'stem', label: 'สูตรคณิต', keywords: 'formula math latex สูตรคณิต', icon: Sigma, cls: 'text-indigo-300', dragType: 'formula', onClick: () => handleDockClickOrDrop('formula') },
-            ];
-
-            const q = dockSearch.trim().toLowerCase();
-            const filtered = tools.filter((t) => {
-              const catMatch = dockCategory === 'all' || t.category === dockCategory;
-              const qMatch =
-                !q ||
-                t.label.toLowerCase().includes(q) ||
-                t.keywords.toLowerCase().includes(q);
-              return catMatch && qMatch;
-            });
-
-            const groups: Array<{ id: 'media' | 'activity' | 'stem'; title: string }> = [
-              { id: 'media', title: 'สื่อ & โน้ต' },
-              { id: 'activity', title: 'กิจกรรม & กล้อง' },
-              { id: 'stem', title: 'ผัง & คณิต/สติก' },
-            ];
-
-            if (filtered.length === 0) {
-              return (
-                <div className="py-6 text-center text-[10px] text-slate-500">
-                  ไม่พบเครื่องมือที่ค้นหา
-                </div>
-              );
-            }
-
-            return groups.map((grp) => {
-              const items = filtered.filter((t) => t.category === grp.id);
-              if (items.length === 0) return null;
-              return (
-                <div key={grp.id} className="space-y-1">
-                  <div className="border-t border-line pt-1 text-center text-[9px] font-bold tracking-wide text-muted">
-                    {grp.title}
-                  </div>
-                  <div className="grid grid-cols-2 gap-1">
-                    {items.map((tool) => {
-                      const Icon = tool.icon;
-                      return (
-                        <button
-                          key={tool.key}
-                          type="button"
-                          draggable={Boolean(tool.dragType)}
-                          onDragStart={(e) => {
-                            if (tool.dragType) {
-                              e.dataTransfer.setData('application/x-gorclass-tool', tool.dragType);
-                            }
-                          }}
-                          onClick={tool.onClick}
-                          title={tool.title ?? tool.label}
-                          className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[9px] font-bold transition ${
-                            tool.active
-                              ? 'border-ink bg-ink text-paper'
-                              : 'border-line bg-paper text-ink hover:border-ink/60 hover:bg-line/40'
-                          }`}
-                        >
-                          <Icon className="h-3.5 w-3.5 shrink-0" />
-                          <span className="w-full truncate text-center leading-tight">{tool.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            });
-          })()}
-        </aside>
+        )}
 
         {/* CENTER FREEFORM BOARD + BOTTOM DRAWING BAR */}
-        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-paper p-1.5 sm:p-2">
-          <LessonFlowBar
-            lessonFlow={board.lessonFlow}
-            exitTicketActive={Boolean(board.exitTicket?.active)}
-            exitTicketResponseCount={
-              board.exitTicket
-                ? activityResponses.filter(
-                    (r) =>
-                      r.actId === 'exit_ticket' && (r.resetNonce ?? 0) === board.exitTicket?.nonce,
-                  ).length
-                : 0
-            }
-            onSelectPhase={(phaseId) => {
-              const nextFlow = transitionLessonPhase(boardRef.current.lessonFlow, phaseId);
-              void commitBoard({ ...boardRef.current, lessonFlow: nextFlow }, 'เปลี่ยนช่วงเวลาสอน');
-            }}
-            onOpenExitTicket={() => setShowExitTicketModal(true)}
-            onOpenTeamGrouping={() => setShowTeamGroupingModal(true)}
-            onExportSheets={() => setShowSheetsExportModal(true)}
-            onAnnouncePhase={(msg) => speakThaiAnnouncement(msg)}
-          />
+        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-paper p-1 sm:p-1.5">
+          {!focusBoardMode && (
+            <LessonFlowBar
+              lessonFlow={board.lessonFlow}
+              exitTicketActive={Boolean(board.exitTicket?.active)}
+              exitTicketResponseCount={
+                board.exitTicket
+                  ? activityResponses.filter(
+                      (r) =>
+                        r.actId === 'exit_ticket' && (r.resetNonce ?? 0) === board.exitTicket?.nonce,
+                    ).length
+                  : 0
+              }
+              onSelectPhase={(phaseId) => {
+                const nextFlow = transitionLessonPhase(boardRef.current.lessonFlow, phaseId);
+                void commitBoard({ ...boardRef.current, lessonFlow: nextFlow }, 'เปลี่ยนช่วงเวลาสอน');
+              }}
+              onOpenExitTicket={() => setShowExitTicketModal(true)}
+              onOpenTeamGrouping={() => setShowTeamGroupingModal(true)}
+              onExportSheets={() => setShowSheetsExportModal(true)}
+              onAnnouncePhase={(msg) => speakThaiAnnouncement(msg)}
+            />
+          )}
 
           {(statusBanner || recorder.error) && (
             <div className="mb-1 rounded-full border border-mint bg-mint-soft px-4 py-1 text-xs font-bold text-ink">
@@ -3466,8 +3573,8 @@ export function ControllerPage() {
             }}
           />
 
-          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR */}
-          <div className="mt-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-slate-800 bg-slate-900/95 px-2.5 py-1.5 text-xs shadow-xl">
+          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR (Single Slim Row) */}
+          <div className="mt-1 flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/95 px-2 py-1 text-xs shadow-xl">
             {/* Interaction Modes */}
             <div className="flex items-center gap-1">
               <button
