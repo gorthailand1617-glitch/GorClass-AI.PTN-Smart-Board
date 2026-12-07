@@ -20,6 +20,16 @@ interface FaceCamWidgetProps {
   onChange?: (next: FaceCamData) => void;
 }
 
+// Singleton active stream so switching pages or creating a new FaceCam never locks Windows camera drivers
+let activeGlobalFaceCamStream: MediaStream | null = null;
+
+function stopGlobalFaceCamStream() {
+  if (activeGlobalFaceCamStream) {
+    activeGlobalFaceCamStream.getTracks().forEach((t) => t.stop());
+    activeGlobalFaceCamStream = null;
+  }
+}
+
 const BORDER_STYLE_OPTIONS: Array<{
   id: FaceCamBorderColor;
   label: string;
@@ -205,6 +215,9 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
     if (!interactive || !active) {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
+        if (activeGlobalFaceCamStream === streamRef.current) {
+          activeGlobalFaceCamStream = null;
+        }
         streamRef.current = null;
       }
       setConnecting(false);
@@ -218,12 +231,20 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
         return;
       }
       setConnecting(true);
+      stopGlobalFaceCamStream();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      await new Promise((r) => window.setTimeout(r, 120));
+      if (cancelled) return;
       try {
         const stream = await acquireBestStream(data.deviceId, facingMode, resolution);
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        activeGlobalFaceCamStream = stream;
         streamRef.current = stream;
         setErr(null);
         if (videoRef.current) {
@@ -247,6 +268,9 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
       cancelled = true;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
+        if (activeGlobalFaceCamStream === streamRef.current) {
+          activeGlobalFaceCamStream = null;
+        }
         streamRef.current = null;
       }
     };
@@ -378,16 +402,32 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
               )}
             </>
           ) : (
-            <div className="flex flex-col items-center gap-1.5 p-3 text-center text-[11px] text-slate-300">
+            <div className="flex flex-col items-center gap-1.5 p-3 pb-10 text-center text-[11px] text-slate-200">
               <Camera className="h-6 w-6 text-cyan-300" />
-              <span className="max-w-[190px] leading-snug">{err ?? 'ปิดกล้องอยู่'}</span>
+              <span className="max-w-[200px] leading-snug">{err ?? 'ปิดกล้องอยู่'}</span>
+              {active && devices.length > 1 && onChange && (
+                <select
+                  data-no-pan="true"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  value={data.deviceId ?? ''}
+                  onChange={(e) => onChange({ ...data, deviceId: e.target.value || undefined })}
+                  className="max-w-[180px] rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] text-white"
+                >
+                  <option value="">เลือกกล้องตัวอื่น...</option>
+                  {devices.map((d, idx) => (
+                    <option key={d.deviceId || idx} value={d.deviceId}>
+                      {d.label || `กล้อง #${idx + 1}`}
+                    </option>
+                  ))}
+                </select>
+              )}
               {active && (
                 <button
                   type="button"
                   data-no-pan="true"
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => setRetryNonce((n) => n + 1)}
-                  className="mt-1 inline-flex items-center gap-1 rounded-full border border-cyan-400/50 bg-cyan-500/20 px-2.5 py-1 text-[10px] font-bold text-cyan-100 hover:bg-cyan-500/30"
+                  className="mt-1 inline-flex items-center gap-1 rounded-full bg-cyan-400 px-3 py-1 text-[10px] font-extrabold text-slate-950 shadow hover:bg-cyan-300"
                 >
                   <RefreshCw className="h-3 w-3" />
                   เชื่อมต่อกล้องอีกครั้ง
