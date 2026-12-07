@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  BarChart3,
   CheckSquare,
   Clock,
   FileSpreadsheet,
@@ -19,6 +20,7 @@ interface LessonFlowBarProps {
   onSelectPhase: (phase: LessonFlowPhaseId) => void;
   onOpenExitTicket: () => void;
   onOpenTeamGrouping: () => void;
+  onOpenInsights: () => void;
   onExportSheets: () => void;
   onAnnouncePhase: (phaseLabel: string) => void;
 }
@@ -30,6 +32,7 @@ export function LessonFlowBar({
   onSelectPhase,
   onOpenExitTicket,
   onOpenTeamGrouping,
+  onOpenInsights,
   onExportSheets,
   onAnnouncePhase,
 }: LessonFlowBarProps) {
@@ -113,6 +116,16 @@ export function LessonFlowBar({
         >
           <Users2 className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">จัดกลุ่ม</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenInsights}
+          className="inline-flex h-7 items-center gap-1 rounded-lg border border-line bg-paper px-2 py-0.5 text-[11px] font-bold text-ink transition hover:bg-mint-soft/70"
+          title="สรุปผลหลังคาบ (Lesson Insights)"
+        >
+          <BarChart3 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">สรุปคาบ</span>
         </button>
 
         <button

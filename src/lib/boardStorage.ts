@@ -426,6 +426,11 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
       data: {
         shape: fc.shape === 'rounded' ? 'rounded' : 'circle',
         mirrored: fc.mirrored !== false,
+        ...(fc.facingMode === 'environment'
+          ? { facingMode: 'environment' as const }
+          : fc.facingMode === 'user'
+            ? { facingMode: 'user' as const }
+            : {}),
         ...(typeof fc.deviceId === 'string' && fc.deviceId ? { deviceId: fc.deviceId.slice(0, 120) } : {}),
         ...(fc.resolution === 'hd' ? { resolution: 'hd' as const } : fc.resolution === 'sd' ? { resolution: 'sd' as const } : {}),
         ...(typeof fc.brightness === 'number' && Number.isFinite(fc.brightness)

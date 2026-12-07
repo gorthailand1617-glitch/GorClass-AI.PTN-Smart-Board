@@ -20,6 +20,7 @@ import {
   FileText,
   FileUp,
   Flashlight,
+  FlaskConical,
   FolderOpen,
   GitBranch,
   Globe,
@@ -86,6 +87,7 @@ import { ExitTicketModal } from '../components/ExitTicketModal';
 import { HandwritingToFontModal } from '../components/HandwritingToFontModal';
 import { LayerManagerPopover } from '../components/LayerManagerPopover';
 import { LessonFlowBar } from '../components/LessonFlowBar';
+import { LessonInsightsModal } from '../components/LessonInsightsModal';
 import { OutlineDiagramModal } from '../components/OutlineDiagramModal';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { ShareBoardModal } from '../components/ShareBoardModal';
@@ -94,6 +96,7 @@ import { SmartBoardCanvas, type BoardInteractionMode } from '../components/Smart
 import { StemElementPicker } from '../components/StemElementPicker';
 import { TabletTextComposerModal } from '../components/TabletTextComposerModal';
 import { TeamGroupingModal } from '../components/TeamGroupingModal';
+import { VirtualLabPickerModal } from '../components/VirtualLabPickerModal';
 import { TextFormatFloatingBar } from '../components/TextFormatFloatingBar';
 import { TeacherEdgeDrawers, type DrawerTab } from '../components/TeacherEdgeDrawers';
 import {
@@ -312,6 +315,8 @@ export function ControllerPage() {
   const [showExitTicketModal, setShowExitTicketModal] = useState(false);
   const [showTeamGroupingModal, setShowTeamGroupingModal] = useState(false);
   const [showSheetsExportModal, setShowSheetsExportModal] = useState(false);
+  const [showInsightsModal, setShowInsightsModal] = useState(false);
+  const [showVirtualLabModal, setShowVirtualLabModal] = useState(false);
   const [tabletComposerItemId, setTabletComposerItemId] = useState<string | null>(null);
   const [showLayerManager, setShowLayerManager] = useState(false);
   const [showWebImageModal, setShowWebImageModal] = useState(false);
@@ -3129,6 +3134,7 @@ export function ControllerPage() {
                 { key: 'pdf_slide', category: 'media', label: 'PDF/PPT', keywords: 'pdf ppt slide สไลด์', icon: FileText, dragType: 'pdf_slide', onClick: () => handleDockClickOrDrop('pdf_slide') },
                 { key: 'youtube', category: 'media', label: 'YouTube', keywords: 'youtube video คลิป วิดีโอ', icon: Youtube, dragType: 'youtube', onClick: () => handleDockClickOrDrop('youtube') },
                 { key: 'embed', category: 'media', label: 'ลิงก์สื่อ', keywords: 'link embed ลิงก์ canva', icon: Link2, dragType: 'embed', onClick: () => handleDockClickOrDrop('embed') },
+                { key: 'virtual_lab', category: 'media', label: 'Virtual Lab', keywords: 'phet geogebra lab ทดลอง', title: 'คลังสื่อ Virtual Lab (PhET / GeoGebra / Scratch)', icon: FlaskConical, onClick: () => setShowVirtualLabModal(true) },
                 { key: 'browser', category: 'media', label: 'เว็บในบอร์ด', keywords: 'browser เว็บ เบราว์เซอร์', icon: Globe, dragType: 'browser', onClick: () => handleDockClickOrDrop('browser') },
                 { key: 'sticky', category: 'media', label: 'โพสต์อิท', keywords: 'sticky โพสต์อิท กระดาษโน้ต', icon: StickyNote, dragType: 'sticky', onClick: () => handleDockClickOrDrop('sticky') },
                 { key: 'note', category: 'media', label: 'โน้ต/โจทย์', keywords: 'note โน้ต โจทย์ ข้อความ', icon: BookOpen, dragType: 'note', onClick: () => handleDockClickOrDrop('note') },
@@ -3250,6 +3256,7 @@ export function ControllerPage() {
               }}
               onOpenExitTicket={() => setShowExitTicketModal(true)}
               onOpenTeamGrouping={() => setShowTeamGroupingModal(true)}
+              onOpenInsights={() => setShowInsightsModal(true)}
               onExportSheets={() => setShowSheetsExportModal(true)}
               onAnnouncePhase={(msg) => speakThaiAnnouncement(msg)}
             />
@@ -4220,6 +4227,54 @@ export function ControllerPage() {
         responses={activityResponses}
         exitTicketNonce={board.exitTicket?.nonce}
         onClose={() => setShowSheetsExportModal(false)}
+      />
+
+      <LessonInsightsModal
+        open={showInsightsModal}
+        sessionTitle={session?.title ?? 'GorClass AI'}
+        lessonFlow={board.lessonFlow}
+        attendance={attendance}
+        trafficStats={trafficStats}
+        exitTicket={board.exitTicket}
+        responses={activityResponses}
+        scores={scores}
+        onSpeakSummary={(text) => speakThaiAnnouncement(text)}
+        onOpenSheetsExport={() => setShowSheetsExportModal(true)}
+        onClose={() => setShowInsightsModal(false)}
+      />
+
+      <VirtualLabPickerModal
+        open={showVirtualLabModal}
+        onClose={() => setShowVirtualLabModal(false)}
+        onSelectLab={(lab) => {
+          if (lab.mode === 'embed') {
+            addItemToBoard('embed', undefined, undefined, {
+              w: 0.56,
+              h: 0.62,
+              data: {
+                kind: 'embed',
+                mediaType: 'embed',
+                title: lab.title,
+                url: lab.url,
+                annotations: [],
+              },
+            });
+          } else {
+            addItemToBoard('browser', undefined, undefined, {
+              w: 0.58,
+              h: 0.64,
+              data: {
+                kind: 'browser',
+                data: {
+                  url: lab.url,
+                  title: lab.title,
+                  history: [lab.url],
+                  historyIndex: 0,
+                },
+              },
+            });
+          }
+        }}
       />
 
       <CoBoardControlPopover

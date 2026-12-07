@@ -5,8 +5,10 @@ import {
   FlipHorizontal2,
   RefreshCw,
   RotateCcw,
+  ScanFace,
   SlidersHorizontal,
   Square,
+  SwitchCamera,
   VideoOff,
   X,
 } from 'lucide-react';
@@ -37,6 +39,43 @@ const BORDER_STYLE_OPTIONS: Array<{
   { id: 'none', label: 'ไม่มีขอบ', swatchClass: 'bg-slate-700', frameClass: 'border border-slate-700/40' },
 ];
 
+function playScanTone(kind: 'tick' | 'win') {
+  if (typeof window === 'undefined') return;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return;
+  try {
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    if (kind === 'tick') {
+      osc.type = 'sine';
+      osc.frequency.value = 620 + Math.random() * 260;
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.09);
+    } else {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+      osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.1);
+      osc.frequency.setValueAtTime(783.99, ctx.currentTime + 0.2);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.46);
+    }
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 600);
+  } catch {
+    // Ignore Web Audio errors when autoplay is blocked
+  }
+}
+
 function formatCameraError(error: unknown): string {
   const errObj = error as { name?: string; message?: string } | null;
   const name = errObj?.name ?? '';
@@ -60,6 +99,8 @@ function formatCameraError(error: unknown): string {
 export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const scanTimersRef = useRef<{ interval?: number; done?: number }>({});
+
   const [active, setActive] = useState(interactive);
   const [err, setErr] = useState<string | null>(null);
   const [connecting, setConnecting] = useState(false);
@@ -67,11 +108,28 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
   const [showSettings, setShowSettings] = useState(false);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
 
+  // PDPA-safe transient Lucky Scanner state (never persisted or synced)
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanBox, setScanBox] = useState<{ left: number; top: number }>({ left: 32, top: 28 });
+  const [frozenSnapshot, setFrozenSnapshot] = useState<string | null>(null);
+
+  const facingMode = data.facingMode ?? 'user';
   const resolution = data.resolution ?? 'sd';
   const brightness = data.brightness ?? 100;
   const contrast = data.contrast ?? 100;
   const zoom = data.zoom ?? 1;
   const borderColor = data.borderColor ?? 'cyan';
+
+  const clearScanTimers = useCallback(() => {
+    if (scanTimersRef.current.interval !== undefined) {
+      window.clearInterval(scanTimersRef.current.interval);
+      scanTimersRef.current.interval = undefined;
+    }
+    if (scanTimersRef.current.done !== undefined) {
+      window.clearTimeout(scanTimersRef.current.done);
+      scanTimersRef.current.done = undefined;
+    }
+  }, []);
 
   const refreshDevices = useCallback(async (): Promise<MediaDeviceInfo[]> => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return [];
@@ -88,6 +146,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
   const acquireBestStream = useCallback(
     async (
       preferredDeviceId: string | undefined,
+      preferredFacing: 'user' | 'environment',
       res: 'sd' | 'hd',
     ): Promise<MediaStream> => {
       const idealWidth = res === 'hd' ? 1280 : 640;
@@ -102,7 +161,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
       }
       attempts.push(
         {
-          video: { facingMode: 'user', width: { ideal: idealWidth }, height: { ideal: idealHeight } },
+          video: { facingMode: { ideal: preferredFacing }, width: { ideal: idealWidth }, height: { ideal: idealHeight } },
           audio: false,
         },
         {
@@ -125,7 +184,6 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
         }
       }
 
-      // Fallback: probe every enumerated videoinput individually
       const avail = await refreshDevices();
       for (const dev of avail) {
         if (!dev.deviceId || dev.deviceId === preferredDeviceId) continue;
@@ -156,12 +214,12 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
     let cancelled = false;
     const startCam = async () => {
       if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-        setErr('เบราว์เซอร์ไม่รองรับกล้องหน้า (ต้องเปิดผ่าน HTTPS หรือ localhost)');
+        setErr('เบราว์เซอร์ไม่รองรับกล้อง (ต้องเปิดผ่าน HTTPS หรือ localhost)');
         return;
       }
       setConnecting(true);
       try {
-        const stream = await acquireBestStream(data.deviceId, resolution);
+        const stream = await acquireBestStream(data.deviceId, facingMode, resolution);
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -192,9 +250,8 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
         streamRef.current = null;
       }
     };
-  }, [interactive, active, data.deviceId, resolution, retryNonce, acquireBestStream, refreshDevices]);
+  }, [interactive, active, data.deviceId, facingMode, resolution, retryNonce, acquireBestStream, refreshDevices]);
 
-  // Auto-detect USB webcam plug/unplug and reconnect if currently in error state
   useEffect(() => {
     if (!interactive || typeof navigator === 'undefined' || !navigator.mediaDevices?.addEventListener) {
       return;
@@ -217,11 +274,50 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
     }
   }, [showSettings, refreshDevices]);
 
+  useEffect(() => clearScanTimers, [clearScanTimers]);
+
+  const startLuckyScan = () => {
+    if (!active || err || !videoRef.current) return;
+    clearScanTimers();
+    setFrozenSnapshot(null);
+    setIsScanning(true);
+
+    scanTimersRef.current.interval = window.setInterval(() => {
+      setScanBox({
+        left: 16 + Math.round(Math.random() * 44),
+        top: 16 + Math.round(Math.random() * 40),
+      });
+      playScanTone('tick');
+    }, 180);
+
+    scanTimersRef.current.done = window.setTimeout(() => {
+      clearScanTimers();
+      setIsScanning(false);
+      const video = videoRef.current;
+      if (video && video.videoWidth > 0 && video.videoHeight > 0) {
+        const snapCanvas = document.createElement('canvas');
+        snapCanvas.width = video.videoWidth;
+        snapCanvas.height = video.videoHeight;
+        const ctx = snapCanvas.getContext('2d');
+        if (ctx) {
+          if (data.mirrored) {
+            ctx.translate(snapCanvas.width, 0);
+            ctx.scale(-1, 1);
+          }
+          ctx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+          setFrozenSnapshot(snapCanvas.toDataURL('image/jpeg', 0.85));
+          playScanTone('win');
+        }
+      }
+    }, 2200);
+  };
+
   const isCircle = data.shape === 'circle';
   const shapeCls = isCircle ? 'aspect-square max-h-full max-w-full rounded-full' : 'h-full w-full rounded-2xl';
-  const borderCls =
-    BORDER_STYLE_OPTIONS.find((b) => b.id === borderColor)?.frameClass ??
-    'border-2 border-cyan-400/80';
+  const borderCls = frozenSnapshot
+    ? 'border-4 border-sun ring-4 ring-sun/40'
+    : BORDER_STYLE_OPTIONS.find((b) => b.id === borderColor)?.frameClass ??
+      'border-2 border-cyan-400/80';
 
   const videoTransform = `${data.mirrored ? 'scaleX(-1) ' : ''}scale(${zoom})`;
   const videoFilter = `brightness(${brightness}%) contrast(${contrast}%)`;
@@ -240,9 +336,42 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
                 muted
                 playsInline
                 style={{ transform: videoTransform, filter: videoFilter }}
-                className="h-full w-full object-cover transition-transform duration-150"
+                className={`h-full w-full object-cover transition-transform duration-150 ${
+                  frozenSnapshot ? 'hidden' : ''
+                }`}
               />
-              {connecting && (
+
+              {frozenSnapshot && (
+                <div className="relative h-full w-full">
+                  <img
+                    src={frozenSnapshot}
+                    alt="ผู้โชคดี"
+                    style={{ filter: videoFilter }}
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="pointer-events-none absolute inset-x-3 top-3 flex justify-center">
+                    <span className="rounded-full bg-sun px-3 py-0.5 text-[11px] font-extrabold text-ink shadow-lg">
+                      เจอผู้โชคดีแล้ว!
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {isScanning && (
+                <div className="pointer-events-none absolute inset-0 bg-ink/25">
+                  <div
+                    style={{ left: `${scanBox.left}%`, top: `${scanBox.top}%` }}
+                    className="absolute h-20 w-20 rounded-2xl border-2 border-sun bg-sun/15 shadow-[0_0_24px_rgba(255,200,87,0.7)] transition-all duration-150"
+                  />
+                  <div className="absolute inset-x-0 top-3 flex justify-center">
+                    <span className="rounded-full bg-ink/90 px-3 py-0.5 text-[11px] font-bold text-sun">
+                      กำลังสแกนหาผู้โชคดี...
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {connecting && !frozenSnapshot && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/60 text-[11px] font-semibold text-cyan-200">
                   กำลังเชื่อมต่อกล้องอัตโนมัติ...
                 </div>
@@ -251,7 +380,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
           ) : (
             <div className="flex flex-col items-center gap-1.5 p-3 text-center text-[11px] text-slate-300">
               <Camera className="h-6 w-6 text-cyan-300" />
-              <span className="max-w-[190px] leading-snug">{err ?? 'ปิดกล้องหน้าอยู่'}</span>
+              <span className="max-w-[190px] leading-snug">{err ?? 'ปิดกล้องอยู่'}</span>
               {active && (
                 <button
                   type="button"
@@ -273,7 +402,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
           </div>
         )}
 
-        {data.label?.trim() && interactive && (
+        {data.label?.trim() && interactive && !isScanning && !frozenSnapshot && (
           <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 rounded-full bg-slate-950/75 px-2.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
             {data.label.trim()}
           </div>
@@ -285,8 +414,59 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
           <div
             data-no-pan="true"
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-slate-700 bg-slate-950/90 px-2 py-0.5 text-[10px] text-slate-200 shadow-lg"
+            className="absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full border border-slate-700 bg-slate-950/95 px-2 py-0.5 text-[10px] text-slate-200 shadow-lg"
           >
+            {frozenSnapshot ? (
+              <>
+                <button
+                  type="button"
+                  onClick={startLuckyScan}
+                  className="inline-flex items-center gap-1 rounded-full bg-sun px-2 py-0.5 font-extrabold text-ink hover:bg-sun/90"
+                  title="สแกนหาผู้โชคดีคนต่อไป"
+                >
+                  <ScanFace className="h-3 w-3" />
+                  สแกนต่อ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFrozenSnapshot(null)}
+                  className="rounded-full px-2 py-0.5 font-semibold text-slate-200 hover:bg-slate-800"
+                  title="กลับสู่กล้องสด (ลบรูปชั่วคราว)"
+                >
+                  กล้องสด
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={!active || Boolean(err) || isScanning}
+                onClick={startLuckyScan}
+                title="สุ่มสแกนหาผู้โชคดี (PDPA Safe ไม่บันทึกภาพ)"
+                className="inline-flex items-center gap-1 rounded-full bg-sun px-2 py-0.5 font-extrabold text-ink hover:bg-sun/90 disabled:opacity-40"
+              >
+                <ScanFace className="h-3 w-3" />
+                {isScanning ? 'กำลังสแกน...' : 'สุ่มสแกน'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const nextFacing = facingMode === 'user' ? 'environment' : 'user';
+                setFrozenSnapshot(null);
+                onChange({
+                  ...data,
+                  facingMode: nextFacing,
+                  deviceId: undefined,
+                  mirrored: nextFacing === 'user',
+                });
+              }}
+              title={facingMode === 'user' ? 'สลับเป็นกล้องหลัง' : 'สลับเป็นกล้องหน้า'}
+              className="rounded p-1 hover:bg-slate-800"
+            >
+              <SwitchCamera className="h-3 w-3 text-cyan-300" />
+            </button>
+
             <button
               type="button"
               onClick={() =>
@@ -311,8 +491,11 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
             </button>
             <button
               type="button"
-              onClick={() => setActive((v) => !v)}
-              title={active ? 'ปิดกล้องชั่วคราว' : 'เปิดกล้องหน้า'}
+              onClick={() => {
+                setFrozenSnapshot(null);
+                setActive((v) => !v);
+              }}
+              title={active ? 'ปิดกล้องชั่วคราว' : 'เปิดกล้อง'}
               className={`rounded p-1 hover:bg-slate-800 ${active ? 'text-emerald-300' : 'text-rose-300'}`}
             >
               {active ? <Camera className="h-3 w-3" /> : <VideoOff className="h-3 w-3" />}
@@ -320,7 +503,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
             <button
               type="button"
               onClick={() => setShowSettings((v) => !v)}
-              title="เมนูตั้งค่ากล้องหน้า"
+              title="เมนูตั้งค่ากล้อง"
               className={`rounded p-1 hover:bg-slate-800 ${showSettings ? 'bg-cyan-500/20 text-cyan-300' : ''}`}
             >
               <SlidersHorizontal className="h-3 w-3" />
@@ -335,7 +518,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
               className="absolute bottom-11 left-1/2 z-40 w-64 -translate-x-1/2 rounded-2xl border border-slate-700 bg-slate-900/95 p-3 text-xs text-slate-200 shadow-2xl backdrop-blur-md"
             >
               <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-1.5">
-                <span className="font-bold text-white">ตั้งค่ากล้องหน้า</span>
+                <span className="font-bold text-white">ตั้งค่ากล้อง</span>
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
@@ -351,6 +534,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
                       onChange({
                         shape: 'circle',
                         mirrored: true,
+                        facingMode: 'user',
                         resolution: 'sd',
                         brightness: 100,
                         contrast: 100,
@@ -390,7 +574,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
                     }
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white focus:border-cyan-400 focus:outline-none"
                   >
-                    <option value="">กล้องหน้าอัตโนมัติ (Default)</option>
+                    <option value="">กล้องอัตโนมัติ ({facingMode === 'user' ? 'หน้า' : 'หลัง'})</option>
                     {devices.map((d, idx) => (
                       <option key={d.deviceId || idx} value={d.deviceId}>
                         {d.label || `กล้อง #${idx + 1}`}
@@ -499,7 +683,7 @@ export function FaceCamWidget({ data, interactive, onChange }: FaceCamWidgetProp
                     value={data.label ?? ''}
                     maxLength={40}
                     onChange={(e) => onChange({ ...data, label: e.target.value })}
-                    placeholder="เช่น ครูผู้สอน / ติวเข้ม"
+                    placeholder="เช่น ครูผู้สอน / สุ่มผู้โชคดี"
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:border-cyan-400 focus:outline-none"
                   />
                 </div>

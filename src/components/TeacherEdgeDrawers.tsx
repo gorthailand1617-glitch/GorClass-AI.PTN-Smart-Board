@@ -12,6 +12,7 @@ import {
   Monitor,
   RotateCcw,
   Send,
+  Star,
   TrafficCone,
   Trash2,
   Users,
@@ -112,6 +113,7 @@ export function TeacherEdgeDrawers({
   const [resTitle, setResTitle] = useState(sharedResource?.title ?? 'ใบงาน / ลิงก์กิจกรรม');
   const [resUrl, setResUrl] = useState(sharedResource?.url ?? '');
   const [resErr, setResErr] = useState<string | null>(null);
+  const [rubricBySid, setRubricBySid] = useState<Record<string, 1 | 2 | 3>>({});
 
   const handQueue = activityResponses
     .filter((r) => r.actId === 'hand_raise')
@@ -751,6 +753,42 @@ export function TeacherEdgeDrawers({
                             alt={label}
                             className="aspect-video w-full rounded-xl border border-slate-800 bg-[#090D16] object-contain"
                           />
+                          <div className="mt-1.5 flex items-center justify-between gap-1 text-[11px]">
+                            <span className="text-slate-400">Rubric ด่วน:</span>
+                            <div className="flex items-center gap-1">
+                              {([1, 2, 3] as const).map((stars) => {
+                                const current = rubricBySid[mb.sid] ?? 0;
+                                const active = current === stars;
+                                return (
+                                  <button
+                                    key={stars}
+                                    type="button"
+                                    onClick={() => {
+                                      const prev = rubricBySid[mb.sid] ?? 0;
+                                      const delta = stars - prev;
+                                      setRubricBySid((old) => ({ ...old, [mb.sid]: stars }));
+                                      if (delta !== 0) {
+                                        onAwardPoint(mb.sid, delta);
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-0.5 rounded-lg border px-2 py-0.5 font-bold transition ${
+                                      active
+                                        ? 'border-amber-400 bg-amber-500/25 text-amber-200'
+                                        : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400/50'
+                                    }`}
+                                    title={`ให้ ${stars} ดาว (+${stars} คะแนน)`}
+                                  >
+                                    <Star
+                                      className={`h-3 w-3 ${
+                                        current >= stars ? 'fill-amber-400 text-amber-400' : ''
+                                      }`}
+                                    />
+                                    <span>{stars}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
                       );
                     })}

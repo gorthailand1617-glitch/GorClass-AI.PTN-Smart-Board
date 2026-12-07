@@ -5,6 +5,7 @@ import WebSocket from 'ws';
 import { createLanServer } from '../../server/lanServer.mjs';
 import { parseBoardProject, serializeBoardProject } from '../lib/boardStorage';
 import { computeExitTicketSummary, transitionLessonPhase } from '../lib/lessonFlow';
+import { computeLessonInsights } from '../lib/lessonInsights';
 import { buildSheetsExportPayload, formatSheetsTsv } from '../lib/sheetsExport';
 import { buildBalancedTeams } from '../lib/teamGrouping';
 import {
@@ -2497,5 +2498,41 @@ describe('v3.0 Generic Activity Sync & Role Isolation', () => {
     const tsv = formatSheetsTsv(payload);
     expect(tsv).toContain('ต้น');
     expect(tsv).toContain('\t3\t');
+  });
+
+  it('computes Lesson Insights and preserves facecam facingMode in storage', () => {
+    const insights = computeLessonInsights({
+      lessonFlow: transitionLessonPhase(undefined, 'teach', 1000),
+      attendance: [{ sid: 's1', no: '1', nickname: 'ต้น', joinedAt: 1000, status: 'present' }],
+      trafficStats: { green: 3, yellow: 1, red: 0, total: 4 },
+      responses: [
+        { actId: 'mini_board', sid: 's1', answer: 'data:image/png;base64,AAA', isApproved: true, ts: 200 },
+        { actId: 'private_qa', sid: 's1', answer: 'ขอตัวอย่างเพิ่ม', isApproved: true, ts: 210 },
+      ],
+      scores: { s1: 5 },
+      nowMs: 61000,
+    });
+    expect(insights.attendanceCount).toBe(1);
+    expect(insights.understandingPct).toBe(75);
+    expect(insights.miniBoardCount).toBe(1);
+    expect(insights.privateQaCount).toBe(1);
+    expect(insights.topStudents[0]?.score).toBe(5);
+
+    const board = createDefaultCanvasBoard();
+    board.pages[0].items.push(
+      createCanvasItem('facecam', {
+        data: {
+          kind: 'facecam',
+          data: { shape: 'circle', mirrored: false, facingMode: 'environment' },
+        },
+      }),
+    );
+    const parsed = parseBoardProject(
+      serializeBoardProject({ title: 'Cam Facing', board, notes: '', answerKey: '', roster: [] }),
+    );
+    expect(parsed?.board.pages[0].items[0]?.data).toEqual({
+      kind: 'facecam',
+      data: { shape: 'circle', mirrored: false, facingMode: 'environment' },
+    });
   });
 });

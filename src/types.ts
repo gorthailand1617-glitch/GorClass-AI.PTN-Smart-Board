@@ -488,6 +488,7 @@ export type FaceCamBorderColor = 'cyan' | 'emerald' | 'amber' | 'rose' | 'white'
 export interface FaceCamData {
   shape: 'circle' | 'rounded';
   mirrored: boolean;
+  facingMode?: 'user' | 'environment';
   deviceId?: string;
   resolution?: 'sd' | 'hd';
   brightness?: number;
