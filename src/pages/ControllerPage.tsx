@@ -4,7 +4,6 @@ import {
   ArrowRight,
   BookOpen,
   Calculator,
-  Camera,
   ChevronLeft,
   ChevronRight,
   Circle,
@@ -30,7 +29,6 @@ import {
   ImagePlus,
   Lasso,
   Layers,
-  Link2,
   Lock,
   Maximize2,
   MessageSquare,
@@ -41,8 +39,6 @@ import {
   MonitorOff,
   MoreHorizontal,
   MousePointer2,
-  Paintbrush,
-  PaintBucket,
   Pen,
   PenTool,
   QrCode,
@@ -50,14 +46,12 @@ import {
   Redo2,
   RefreshCw,
   Save,
-  Scissors,
   Search,
   Settings,
   Shapes,
   Share2,
   Shuffle,
   Sigma,
-  Smile,
   Sparkles,
   Square,
   StickyNote,
@@ -2882,19 +2876,9 @@ export function ControllerPage() {
             type="button"
             onClick={() => setShowInsightsModal(true)}
             className="hidden h-7 items-center gap-1 rounded-xl border border-sky-200 bg-white px-2 text-xs font-bold text-[#103B66] hover:bg-sky-50 xl:inline-flex"
-            title="สรุปผลหลังคาบ (Lesson Insights)"
+            title="สรุปผลหลังคาบ (Lesson Insights & ส่งออก Sheets)"
           >
             <span>สรุปคาบ</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSheetsExportModal(true)}
-            className="inline-flex h-7 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
-            title="ส่งออกคะแนนไป Google Sheets"
-          >
-            <FileUp className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Sheets</span>
           </button>
 
           <button
@@ -3118,8 +3102,12 @@ export function ControllerPage() {
 
             <button
               type="button"
-              onClick={() => addItemToBoard('calculator')}
-              title="เครื่องคิดเลข / สูตร / เรขาคณิต"
+              onClick={() => {
+                setDockCategory('stem');
+                setDockSearch('');
+                setOpenRailFlyout((prev) => (prev === 'stem' ? null : 'stem'));
+              }}
+              title="เครื่องคิดเลข / สูตรคณิต / เรขาคณิต / ตาราง"
               className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-rose-200 bg-rose-50 px-1 py-2 text-[10px] font-bold text-rose-900 transition hover:brightness-95"
             >
               <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-rose-500 text-white">
@@ -3219,17 +3207,15 @@ export function ControllerPage() {
 
               const tools: DockTool[] = [
                 { key: 'image', category: 'media', label: 'รูปภาพ', keywords: 'รูป image photo picture', icon: ImageIcon, dragType: 'image', onClick: () => handleDockClickOrDrop('image') },
-                { key: 'camera', category: 'media', label: 'กล้องถ่าย', keywords: 'กล้อง ถ่ายรูป camera scan', title: 'ถ่ายภาพสมุด/ใบงานด้วยกล้องแท็บเล็ต', icon: Camera, onClick: () => cameraInputRef.current?.click() },
                 { key: 'web_img', category: 'media', label: 'รูปจากเว็บ', keywords: 'ค้นหารูป เว็บ web wikimedia', title: 'ค้นหารูปภาพความรู้จากเว็บ', icon: ImagePlus, onClick: () => setShowWebImageModal(true) },
                 { key: 'pdf_slide', category: 'media', label: 'PDF/PPT', keywords: 'pdf ppt slide สไลด์', icon: FileText, dragType: 'pdf_slide', onClick: () => handleDockClickOrDrop('pdf_slide') },
                 { key: 'youtube', category: 'media', label: 'YouTube', keywords: 'youtube video คลิป วิดีโอ', icon: Youtube, dragType: 'youtube', onClick: () => handleDockClickOrDrop('youtube') },
-                { key: 'embed', category: 'media', label: 'ลิงก์สื่อ', keywords: 'link embed ลิงก์ canva', icon: Link2, dragType: 'embed', onClick: () => handleDockClickOrDrop('embed') },
                 { key: 'virtual_lab', category: 'media', label: 'Virtual Lab', keywords: 'phet geogebra lab ทดลอง', title: 'คลังสื่อ Virtual Lab (PhET / GeoGebra / Scratch)', icon: FlaskConical, onClick: () => setShowVirtualLabModal(true) },
-                { key: 'browser', category: 'media', label: 'เว็บในบอร์ด', keywords: 'browser เว็บ เบราว์เซอร์', icon: Globe, dragType: 'browser', onClick: () => handleDockClickOrDrop('browser') },
+                { key: 'browser', category: 'media', label: 'เว็บ/ลิงก์', keywords: 'browser link embed เว็บ เบราว์เซอร์ ลิงก์', icon: Globe, dragType: 'browser', onClick: () => handleDockClickOrDrop('browser') },
                 { key: 'sticky', category: 'media', label: 'โพสต์อิท', keywords: 'sticky โพสต์อิท กระดาษโน้ต', icon: StickyNote, dragType: 'sticky', onClick: () => handleDockClickOrDrop('sticky') },
                 { key: 'note', category: 'media', label: 'โน้ต/โจทย์', keywords: 'note โน้ต โจทย์ ข้อความ', icon: BookOpen, dragType: 'note', onClick: () => handleDockClickOrDrop('note') },
 
-                { key: 'facecam', category: 'activity', label: 'กล้องหน้า', keywords: 'facecam กล้องหน้า ครู webcam', title: 'เปิดกล้องหน้าครู (Face-Cam Bubble) บนกระดาน', icon: Video, dragType: 'facecam', onClick: () => addItemToBoard('facecam') },
+                { key: 'facecam', category: 'activity', label: 'กล้องสแกน', keywords: 'facecam กล้องหน้า กล้องหลัง สแกนผู้โชคดี webcam', title: 'เปิดกล้องหน้า/หลัง & สุ่มสแกนผู้โชคดี', icon: Video, dragType: 'facecam', onClick: () => addItemToBoard('facecam') },
                 { key: 'timer', category: 'activity', label: 'จับเวลา', keywords: 'timer จับเวลา นาฬิกา', icon: Timer, dragType: 'timer', onClick: () => handleDockClickOrDrop('timer') },
                 { key: 'sound', category: 'activity', label: 'วัดเสียง', keywords: 'sound mic วัดเสียง ไมค์', icon: Mic, dragType: 'sound', onClick: () => handleDockClickOrDrop('sound') },
                 { key: 'randomizer', category: 'activity', label: 'สุ่มเลือก', keywords: 'random สุ่มชื่อ วงล้อ', icon: Shuffle, dragType: 'randomizer', onClick: () => handleDockClickOrDrop('randomizer') },
@@ -3242,27 +3228,14 @@ export function ControllerPage() {
                 {
                   key: 'stem_picker',
                   category: 'stem',
-                  label: 'สอนคิด/8สาระ',
-                  keywords: 'stem สอนคิด 8สาระ วงจร รูปทรง',
-                  title: 'คลังสื่อสอนคิด Thinking School & 8 กลุ่มสาระ',
+                  label: 'สอนคิด/สติก',
+                  keywords: 'stem สอนคิด 8สาระ วงจร รูปทรง สติกเกอร์ sticker',
+                  title: 'คลังสื่อสอนคิด Thinking School, 8 กลุ่มสาระ & สติกเกอร์',
                   icon: Shapes,
-                  active: showStemPicker && stemPickerFilter === 'all',
+                  active: showStemPicker,
                   onClick: () => {
                     setStemPickerFilter('all');
-                    setShowStemPicker((v) => !(v && stemPickerFilter === 'all'));
-                  },
-                },
-                {
-                  key: 'sticker_picker',
-                  category: 'stem',
-                  label: 'สติกเกอร์',
-                  keywords: 'sticker emoji สติกเกอร์ ดาว ให้กำลังใจ',
-                  title: 'สติกเกอร์ให้กำลังใจ & อีโมจิการสอน',
-                  icon: Smile,
-                  active: showStemPicker && stemPickerFilter === 'sticker',
-                  onClick: () => {
-                    setStemPickerFilter('sticker');
-                    setShowStemPicker((v) => !(v && stemPickerFilter === 'sticker'));
+                    setShowStemPicker((v) => !v);
                   },
                 },
                 { key: 'outline', category: 'stem', label: 'สร้างผัง', keywords: 'outline diagram ผังงาน mindmap brace tree', title: 'พิมพ์หัวข้อสร้างผังงาน / Tree Map / Brace Map อัตโนมัติ', icon: Sparkles, onClick: () => setShowOutlineModal(true) },
@@ -3745,11 +3718,8 @@ export function ControllerPage() {
               {(
                 [
                   { id: 'pen', label: 'ปากกา', icon: Pen },
-                  { id: 'brush', label: 'แปรงระบายสี', icon: Paintbrush },
                   { id: 'highlighter', label: 'ไฮไลต์', icon: Highlighter },
-                  { id: 'fill', label: 'ถังเทสี', icon: PaintBucket },
-                  { id: 'eraser', label: 'ยางลบ', icon: Eraser },
-                  { id: 'stroke_eraser', label: 'ยางลบลบทั้งเส้น (แตะเส้นไหนลบเส้นนั้น)', icon: Scissors },
+                  { id: 'stroke_eraser', label: 'ยางลบ (แตะเส้น/วัตถุเพื่อลบ)', icon: Eraser },
                   { id: 'line', label: 'เส้นตรง', icon: Minus },
                   { id: 'arrow', label: 'ลูกศร', icon: ArrowRight },
                   { id: 'rect', label: 'สี่เหลี่ยม', icon: Square },

@@ -151,8 +151,8 @@ export function TeacherEdgeDrawers({
 
   return (
     <>
-      {/* Slim Right-Edge Icon Rail (Always visible on Controller edge) */}
-      <div className="flex shrink-0 flex-col items-center gap-2 border-l border-slate-800 bg-slate-950/90 px-1.5 py-3">
+      {/* Slim Right-Edge Icon Rail (Shown on < lg where LiveClassroomSidebar is hidden) */}
+      <div className="flex shrink-0 flex-col items-center gap-2 border-l border-slate-800 bg-slate-950/90 px-1.5 py-3 lg:hidden">
         <button
           type="button"
           onClick={() => onSelectDrawer(activeDrawer === 'traffic' ? null : 'traffic')}

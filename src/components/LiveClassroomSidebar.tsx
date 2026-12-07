@@ -1,13 +1,17 @@
 import {
   AlertCircle,
+  Award,
   Check,
   CheckCircle2,
+  FileText,
   Hand,
   HelpCircle,
   Image as ImageIcon,
   Lightbulb,
+  Link2,
   Megaphone,
   MessageSquare,
+  Users,
 } from 'lucide-react';
 import { LESSON_PHASES } from '../lib/lessonFlow';
 import type { LessonFlowState, TrafficLightStats } from '../types';
@@ -141,7 +145,7 @@ export function LiveClassroomSidebar({
         </div>
       </div>
 
-      {/* Quick Live Drawer Shortcuts */}
+      {/* Quick Live Drawer Shortcuts (replaces duplicate right rail on desktop) */}
       <div className="grid grid-cols-3 gap-1 pt-0.5">
         <button
           type="button"
@@ -166,6 +170,38 @@ export function LiveClassroomSidebar({
         >
           <MessageSquare className="h-3.5 w-3.5 text-rose-500" />
           <span>ถาม {privateQaCount}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenDrawer('attendance')}
+          className="flex flex-col items-center rounded-xl border border-sky-100 bg-sky-50/70 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-100"
+        >
+          <Users className="h-3.5 w-3.5 text-emerald-600" />
+          <span>รายชื่อ</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenDrawer('scores')}
+          className="flex flex-col items-center rounded-xl border border-sky-100 bg-sky-50/70 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-100"
+        >
+          <Award className="h-3.5 w-3.5 text-amber-500" />
+          <span>คะแนน</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenDrawer('notes')}
+          className="flex flex-col items-center rounded-xl border border-sky-100 bg-sky-50/70 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-100"
+        >
+          <FileText className="h-3.5 w-3.5 text-indigo-500" />
+          <span>โพย</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onOpenDrawer('resource')}
+          className="col-span-3 flex items-center justify-center gap-1.5 rounded-xl border border-sky-100 bg-sky-50/70 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-sky-100"
+        >
+          <Link2 className="h-3.5 w-3.5 text-sky-600" />
+          <span>ส่งลิงก์ / ใบงานให้นักเรียน</span>
         </button>
       </div>
     </aside>
