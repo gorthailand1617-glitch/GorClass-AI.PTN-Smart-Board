@@ -11,8 +11,8 @@ interface ConnectionBadgeProps {
 export function ConnectionBadge({ syncState, syncMode, isOnline }: ConnectionBadgeProps) {
   if (syncState === 'reconnecting') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-cyan-500/15 px-3 py-1 text-xs font-medium text-cyan-200">
-        <RefreshCw className="h-3.5 w-3.5 animate-spin text-cyan-300" />
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-sun bg-sun-soft px-3 py-1 text-xs font-bold text-ink">
+        <RefreshCw className="h-3.5 w-3.5 animate-spin text-ink" />
         กำลังเชื่อมต่อใหม่...
       </span>
     );
@@ -20,8 +20,8 @@ export function ConnectionBadge({ syncState, syncMode, isOnline }: ConnectionBad
 
   if (syncMode === 'lan') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-400/35 bg-indigo-500/15 px-3 py-1 text-xs font-medium text-indigo-200">
-        <Router className="h-3.5 w-3.5 text-indigo-300" />
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-ink/30 bg-paper px-3 py-1 text-xs font-bold text-ink">
+        <Router className="h-3.5 w-3.5 text-ink" />
         LAN Classroom Server
       </span>
     );
@@ -33,11 +33,11 @@ export function ConnectionBadge({ syncState, syncMode, isOnline }: ConnectionBad
         ? 'Local Browser Sync (พร้อมใช้งาน)'
         : 'Offline Fallback (ทำงานในเครื่อง)';
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/15 px-3 py-1 text-xs font-medium text-amber-200">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-sun bg-sun-soft px-3 py-1 text-xs font-bold text-ink">
         {isOnline && syncMode === 'local' ? (
-          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="h-2 w-2 rounded-full bg-mint animate-pulse" />
         ) : (
-          <WifiOff className="h-3.5 w-3.5 text-amber-300" />
+          <WifiOff className="h-3.5 w-3.5 text-ink" />
         )}
         {label}
       </span>
@@ -47,8 +47,8 @@ export function ConnectionBadge({ syncState, syncMode, isOnline }: ConnectionBad
   const cloudLabel = syncMode === 'supabase' ? 'Supabase Cloud Sync' : 'Firebase Cloud Sync';
 
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-xs font-medium text-emerald-200">
-      <Cloud className="h-3.5 w-3.5 text-emerald-300" />
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-mint/70 bg-mint-soft px-3 py-1 text-xs font-bold text-ink">
+      <Cloud className="h-3.5 w-3.5 text-ink" />
       {cloudLabel}
     </span>
   );

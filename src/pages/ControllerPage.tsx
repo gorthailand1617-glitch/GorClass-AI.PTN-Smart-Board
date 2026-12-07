@@ -2521,7 +2521,7 @@ export function ControllerPage() {
             target="_blank"
             rel="noreferrer"
             title={`เปิดจอใหญ่ Stage (${stageModeLabel})`}
-            className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20"
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-line bg-paper px-2.5 py-1 text-xs font-bold text-ink hover:bg-mint-soft/60"
           >
             <Monitor className="h-3.5 w-3.5" />
             <span className="hidden xl:inline">Stage</span>
@@ -2723,7 +2723,7 @@ export function ControllerPage() {
                 type="button"
                 onClick={() => setShowSaveMenu((v) => !v)}
                 title="บันทึกการสอน / ส่งออก"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-200 hover:bg-emerald-500/25"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-mint/70 bg-mint-soft px-2.5 py-1 text-xs font-bold text-ink hover:bg-mint"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">บันทึกการสอน</span>
