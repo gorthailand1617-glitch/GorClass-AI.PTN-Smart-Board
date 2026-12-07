@@ -88,6 +88,7 @@ import { HandwritingToFontModal } from '../components/HandwritingToFontModal';
 import { LayerManagerPopover } from '../components/LayerManagerPopover';
 import { LessonFlowBar } from '../components/LessonFlowBar';
 import { LessonInsightsModal } from '../components/LessonInsightsModal';
+import { LiveClassroomSidebar } from '../components/LiveClassroomSidebar';
 import { OutlineDiagramModal } from '../components/OutlineDiagramModal';
 import { PrintablePinCard } from '../components/PrintablePinCard';
 import { ShareBoardModal } from '../components/ShareBoardModal';
@@ -2427,7 +2428,7 @@ export function ControllerPage() {
   const isLocked = session?.isLocked ?? false;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-paper text-ink">
+    <div className="flex h-screen flex-col overflow-hidden bg-gradient-to-b from-[#D4EEFF] via-[#EEF8FF] to-[#E6F3FF] text-slate-900">
       {/* Hidden File Inputs */}
       <input
         ref={imageInputRef}
@@ -2459,85 +2460,130 @@ export function ControllerPage() {
         className="hidden"
       />
 
-      {/* TOP COMMAND BAR (Single Slim Row) */}
-      <header className="relative z-30 flex shrink-0 flex-nowrap items-center justify-between gap-1.5 border-b border-line bg-white/95 px-2 py-1 text-ink backdrop-blur-xl">
-        <div className="flex items-center gap-1.5">
+      {/* HERO HEADER: Brand + 4-Phase Stepper + Live Class Pill */}
+      <header className="relative z-30 flex shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-sky-200/80 bg-gradient-to-r from-[#CBE9FF] via-[#E8F6FF] to-[#CBE9FF] px-3 py-1.5 text-slate-900">
+        <div className="flex shrink-0 items-center gap-2">
           <Link
             to="/"
-            className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink text-paper shadow-sm"
+            className="flex h-9 w-9 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-sm"
             title="กลับหน้าหลัก"
           >
-            <Sparkles className="h-4 w-4 text-sun" />
+            <BookOpen className="h-4 w-4 text-amber-200" />
           </Link>
-          <div className="hidden items-center gap-2 sm:flex">
-            <span className="hidden font-display text-sm font-bold text-ink 2xl:inline">
-              GorClass Canvas
-            </span>
-            <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
-            <span
-              className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted"
-              title={stageConnected ? 'จอใหญ่ Stage เชื่อมต่อแล้ว' : 'รอจอ Stage'}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-mint' : 'bg-line'}`}
-              />
-              <span className="hidden xl:inline">{stageConnected ? 'ทีวีพร้อม' : 'รอจอ Stage'}</span>
-            </span>
-            <span
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-ink"
-              title="นักเรียนที่เช็กชื่อแล้ว"
-            >
-              <Users className="h-3 w-3 text-mint" /> {attendance.length}
-            </span>
+          <div className="hidden leading-tight sm:block">
+            <div className="font-display text-sm font-extrabold text-[#0F2C4C]">
+              GorClass AI • PTN Smart Board
+            </div>
+            <div className="text-[10px] font-semibold text-sky-800/80">
+              เรียนรู้สนุก สร้างสรรค์ได้ ไปด้วยกัน
+            </div>
           </div>
-
-          <div className="flex items-center gap-1.5 rounded-xl border border-line bg-paper px-2.5 py-0.5">
-            <span className="text-[10px] font-bold text-muted">PIN</span>
-            <span className="font-mono text-base font-extrabold tracking-widest text-ink">
-              {pin}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowPrintModal(true)}
-            title="QR เข้าห้องเรียน"
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-line bg-paper px-2.5 py-1 text-xs font-semibold text-ink hover:bg-line/40"
-          >
-            <QrCode className="h-3.5 w-3.5 text-ink" />
-            <span className="hidden 2xl:inline">QR</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(joinUrl);
-                setCopiedMsg('คัดลอกแล้ว');
-                window.setTimeout(() => setCopiedMsg(null), 1500);
-              } catch {
-                setCopiedMsg(joinUrl);
-              }
-            }}
-            title="คัดลอกลิงก์เข้าห้องสำหรับนักเรียน"
-            className="hidden items-center gap-1 rounded-xl border border-slate-700 bg-slate-900 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800 md:inline-flex"
-          >
-            <Copy className="h-3.5 w-3.5 text-cyan-400" />
-            {copiedMsg ? <span className="max-w-[9rem] truncate">{copiedMsg}</span> : <span className="hidden 2xl:inline">ลิงก์เด็ก</span>}
-          </button>
-
-          <a
-            href={stageUrl}
-            target="_blank"
-            rel="noreferrer"
-            title={`เปิดจอใหญ่ Stage (${stageModeLabel})`}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-line bg-paper px-2.5 py-1 text-xs font-bold text-ink hover:bg-mint-soft/60"
-          >
-            <Monitor className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline">Stage</span>
-            <ExternalLink className="h-3 w-3" />
-          </a>
         </div>
+
+        {!focusBoardMode && (
+          <div className="hidden min-w-0 justify-center md:flex">
+            <LessonFlowBar
+              lessonFlow={board.lessonFlow}
+              onSelectPhase={(phaseId) => {
+                const nextFlow = transitionLessonPhase(boardRef.current.lessonFlow, phaseId);
+                void commitBoard({ ...boardRef.current, lessonFlow: nextFlow }, 'เปลี่ยนช่วงเวลาสอน');
+              }}
+              onAnnouncePhase={(msg) => speakThaiAnnouncement(msg)}
+            />
+          </div>
+        )}
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveDrawer(activeDrawer === 'traffic' ? null : 'traffic')}
+            className="hidden items-center gap-2 rounded-2xl bg-[#103B66] px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#144A80] sm:inline-flex"
+            title="เปิดแผงห้องเรียนสด"
+          >
+            <span className={`h-2 w-2 rounded-full ${stageConnected ? 'bg-emerald-400' : 'bg-amber-300'}`} />
+            <span>ห้องเรียนสด</span>
+            <span className="rounded-full bg-white/15 px-1.5 py-0.5 font-mono text-[10px]">
+              ออนไลน์ {attendance.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFocusBoardMode((v) => !v)}
+            title={focusBoardMode ? 'แสดงแถบเครื่องมือเต็ม' : 'ซ่อนแถบข้าง/บนเพื่อขยายพื้นที่กระดานสูงสุด'}
+            aria-label="สลับโหมดพื้นที่กระดานสูงสุด"
+            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-xs font-bold transition ${
+              focusBoardMode
+                ? 'border-[#103B66] bg-[#103B66] text-white'
+                : 'border-sky-200 bg-white/90 text-[#103B66] hover:bg-sky-50'
+            }`}
+          >
+            {focusBoardMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">{focusBoardMode ? 'คืนแถบ' : 'เต็มจอ'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            title="ตั้งค่าและเชื่อมต่อ"
+            aria-label="ตั้งค่า"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-sky-200 bg-white/90 text-[#103B66] hover:bg-sky-50"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* SUB-HEADER CONTROL STRIP (Single Slim Pill Bar) */}
+      {!focusBoardMode && (
+        <div className="relative z-20 mx-2 mt-1 flex shrink-0 flex-nowrap items-center justify-between gap-1.5 overflow-x-auto rounded-2xl border border-sky-200/80 bg-white/90 px-2.5 py-1 text-xs shadow-xs backdrop-blur-md">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <ConnectionBadge syncState={syncState} syncMode={syncMode} isOnline={isOnline} />
+            <div className="flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2 py-0.5">
+              <span className="text-[10px] font-bold text-sky-700">PIN</span>
+              <span className="font-mono text-sm font-extrabold tracking-widest text-[#103B66]">
+                {pin}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPrintModal(true)}
+              title="QR เข้าห้องเรียน"
+              className="inline-flex h-7 items-center gap-1 rounded-xl border border-sky-200 bg-white px-2 text-xs font-semibold text-[#103B66] hover:bg-sky-50"
+            >
+              <QrCode className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(joinUrl);
+                  setCopiedMsg('คัดลอกแล้ว');
+                  window.setTimeout(() => setCopiedMsg(null), 1500);
+                } catch {
+                  setCopiedMsg(joinUrl);
+                }
+              }}
+              title="คัดลอกลิงก์เข้าห้องสำหรับนักเรียน"
+              className="hidden h-7 items-center gap-1 rounded-xl border border-sky-200 bg-white px-2 text-xs font-semibold text-[#103B66] hover:bg-sky-50 md:inline-flex"
+            >
+              <Copy className="h-3.5 w-3.5 text-sky-600" />
+              {copiedMsg ? <span className="max-w-[7rem] truncate">{copiedMsg}</span> : <span className="hidden 2xl:inline">ลิงก์เด็ก</span>}
+            </button>
+            <a
+              href={stageUrl}
+              target="_blank"
+              rel="noreferrer"
+              title={`เปิดจอใหญ่ Stage (${stageModeLabel})`}
+              className="inline-flex h-7 items-center gap-1 rounded-xl border border-sky-200 bg-white px-2 text-xs font-bold text-[#103B66] hover:bg-sky-50"
+            >
+              <Monitor className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Stage</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
 
         {/* Multi-Page Switcher */}
         <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900 px-1.5 py-0.5">
@@ -2811,24 +2857,51 @@ export function ControllerPage() {
 
           <button
             type="button"
-            onClick={() => setFocusBoardMode((v) => !v)}
-            title={focusBoardMode ? 'แสดงแถบเครื่องมือเต็ม' : 'ซ่อนแถบข้าง/บนเพื่อขยายพื้นที่กระดานสูงสุด'}
-            aria-label="สลับโหมดพื้นที่กระดานสูงสุด"
-            className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-xs font-bold transition ${
-              focusBoardMode
-                ? 'border-ink bg-ink text-paper'
-                : 'border-line bg-paper text-ink hover:bg-sun-soft/60'
+            onClick={() => setShowExitTicketModal(true)}
+            className={`inline-flex h-7 items-center gap-1 rounded-xl border px-2 text-xs font-bold ${
+              board.exitTicket?.active
+                ? 'border-coral bg-coral-soft text-ink'
+                : 'border-sky-200 bg-white text-[#103B66] hover:bg-sky-50'
             }`}
+            title="Exit Ticket / ควิซสั้นท้ายคาบ"
           >
-            {focusBoardMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">{focusBoardMode ? 'คืนแถบ' : 'เต็มจอ'}</span>
+            <span>Exit Ticket</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowTeamGroupingModal(true)}
+            className="hidden h-7 items-center gap-1 rounded-xl border border-sky-200 bg-white px-2 text-xs font-bold text-[#103B66] hover:bg-sky-50 xl:inline-flex"
+            title="จัดกลุ่ม / คะแนนทีม"
+          >
+            <Users className="h-3.5 w-3.5 text-sky-600" />
+            <span>จัดกลุ่ม</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowInsightsModal(true)}
+            className="hidden h-7 items-center gap-1 rounded-xl border border-sky-200 bg-white px-2 text-xs font-bold text-[#103B66] hover:bg-sky-50 xl:inline-flex"
+            title="สรุปผลหลังคาบ (Lesson Insights)"
+          >
+            <span>สรุปคาบ</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSheetsExportModal(true)}
+            className="inline-flex h-7 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+            title="ส่งออกคะแนนไป Google Sheets"
+          >
+            <FileUp className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Sheets</span>
           </button>
 
           <button
             type="button"
             disabled={undoStack.length === 0}
             onClick={() => void handleUndo()}
-            className="rounded-xl border border-line bg-paper p-1.5 text-ink hover:bg-line/50 disabled:opacity-35"
+            className="rounded-xl border border-sky-200 bg-white p-1.5 text-[#103B66] hover:bg-sky-50 disabled:opacity-35"
             title="ย้อนกลับ (Ctrl+Z)"
           >
             <Undo2 className="h-3.5 w-3.5" />
@@ -2838,7 +2911,7 @@ export function ControllerPage() {
             type="button"
             disabled={redoStack.length === 0}
             onClick={() => void handleRedo()}
-            className="rounded-xl border border-line bg-paper p-1.5 text-ink hover:bg-line/50 disabled:opacity-35"
+            className="rounded-xl border border-sky-200 bg-white p-1.5 text-[#103B66] hover:bg-sky-50 disabled:opacity-35"
             title="ทำซ้ำ (Ctrl+Y / Ctrl+Shift+Z)"
           >
             <Redo2 className="h-3.5 w-3.5" />
@@ -2851,8 +2924,8 @@ export function ControllerPage() {
               if (!session) return;
               void sync.setBlackout(pin, !isBlackout, 'วางปากกา มองครู');
             }}
-            className={`inline-flex h-8 items-center gap-1 rounded-xl px-2 text-xs font-bold ${
-              isBlackout ? 'bg-coral text-ink' : 'border border-line bg-paper text-ink hover:bg-line/50'
+            className={`inline-flex h-7 items-center gap-1 rounded-xl px-2 text-xs font-bold ${
+              isBlackout ? 'bg-coral text-ink' : 'border border-sky-200 bg-white text-[#103B66] hover:bg-sky-50'
             }`}
           >
             {isBlackout ? <Monitor className="h-3.5 w-3.5" /> : <MonitorOff className="h-3.5 w-3.5" />}
@@ -2865,8 +2938,8 @@ export function ControllerPage() {
               if (!session) return;
               void sync.setLocked(pin, !isLocked);
             }}
-            className={`inline-flex h-8 items-center gap-1 rounded-xl px-2 text-xs font-bold ${
-              isLocked ? 'bg-sun text-ink' : 'border border-line bg-paper text-ink hover:bg-line/50'
+            className={`inline-flex h-7 items-center gap-1 rounded-xl px-2 text-xs font-bold ${
+              isLocked ? 'bg-sun text-ink' : 'border border-sky-200 bg-white text-[#103B66] hover:bg-sky-50'
             }`}
           >
             {isLocked ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
@@ -2881,27 +2954,27 @@ export function ControllerPage() {
               }}
               title="เครื่องมือเพิ่มเติม (ร่วมเขียน, แชร์, เลเยอร์, PDF, ตั้งค่า)"
               aria-label="เมนูเพิ่มเติม"
-              className={`inline-flex h-8 items-center gap-1 rounded-xl border px-2 text-xs font-bold ${
+              className={`inline-flex h-7 items-center gap-1 rounded-xl border px-2 text-xs font-bold ${
                 showMoreTopMenu
-                  ? 'border-ink bg-ink text-paper'
-                  : 'border-line bg-paper text-ink hover:bg-line/50'
+                  ? 'border-[#103B66] bg-[#103B66] text-white'
+                  : 'border-sky-200 bg-white text-[#103B66] hover:bg-sky-50'
               }`}
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
 
             {showMoreTopMenu && (
-              <div className="absolute right-0 top-10 z-50 w-60 rounded-2xl border border-line bg-white p-2 text-xs text-ink shadow-2xl">
+              <div className="absolute right-0 top-9 z-50 w-60 rounded-2xl border border-sky-200 bg-white p-2 text-xs text-slate-900 shadow-2xl">
                 <button
                   type="button"
                   onClick={() => {
                     setShowMoreTopMenu(false);
                     setShowCoBoardMenu((v) => !v);
                   }}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left font-semibold hover:bg-sky-50"
                 >
                   <span className="inline-flex items-center gap-2">
-                    <Users className="h-4 w-4 text-ink" />
+                    <Users className="h-4 w-4 text-[#103B66]" />
                     สิทธิ์ร่วมเขียน (Co-Board)
                   </span>
                   {board.coBoard && board.coBoard.mode !== 'view_only' && (
@@ -2916,9 +2989,9 @@ export function ControllerPage() {
                     setShowMoreTopMenu(false);
                     setShowShareModal(true);
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-sky-50"
                 >
-                  <Share2 className="h-4 w-4 text-ink" />
+                  <Share2 className="h-4 w-4 text-[#103B66]" />
                   แชร์กระดาน / ส่งสรุปให้นักเรียน
                 </button>
                 <button
@@ -2927,9 +3000,9 @@ export function ControllerPage() {
                     setShowMoreTopMenu(false);
                     setShowLayerManager((v) => !v);
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-sky-50"
                 >
-                  <Layers className="h-4 w-4 text-ink" />
+                  <Layers className="h-4 w-4 text-[#103B66]" />
                   จัดการเลเยอร์วัตถุ
                 </button>
                 <button
@@ -2938,9 +3011,9 @@ export function ControllerPage() {
                     setShowMoreTopMenu(false);
                     handlePrintReportPdf();
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-sky-50"
                 >
-                  <FileText className="h-4 w-4 text-ink" />
+                  <FileText className="h-4 w-4 text-[#103B66]" />
                   สรุปผล Brainstorm + ปถ.05 (PDF)
                 </button>
                 <button
@@ -2949,9 +3022,9 @@ export function ControllerPage() {
                     setShowMoreTopMenu(false);
                     void handleRotatePin();
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-sky-50"
                 >
-                  <RefreshCw className="h-4 w-4 text-ink" />
+                  <RefreshCw className="h-4 w-4 text-[#103B66]" />
                   สร้างรหัส PIN ห้องใหม่
                 </button>
                 <button
@@ -2960,28 +3033,58 @@ export function ControllerPage() {
                     setShowMoreTopMenu(false);
                     setShowSettingsModal(true);
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-paper"
+                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold hover:bg-sky-50"
                 >
-                  <Settings className="h-4 w-4 text-ink" />
+                  <Settings className="h-4 w-4 text-[#103B66]" />
                   ตั้งค่าและเชื่อมต่อ (Sync/AI)
                 </button>
               </div>
             )}
           </div>
+          </div>
+          </div>
         </div>
-      </header>
+      )}
 
-      {/* MAIN FREEFORM WORKSPACE: Left Dock + Center Canvas + Right Edge Drawers */}
-      <div className="relative flex flex-1 overflow-hidden">
-        {/* LEFT DOCK: Ultra-Slim Icon Rail + Floating Flyout Drawer */}
+      {/* MAIN FREEFORM WORKSPACE: 5-Group Pastel Rail + Center Board + Live Classroom + Edge Drawers */}
+      <div className="relative flex flex-1 gap-1.5 overflow-hidden px-1.5 py-1">
+        {/* LEFT DOCK: 5-Group Pastel Icon Rail */}
         {!focusBoardMode && (
-          <aside className="relative z-20 flex w-13 shrink-0 flex-col items-center gap-1.5 border-r border-line bg-white/95 px-1 py-2 text-ink">
+          <aside className="relative z-20 flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-3xl border border-sky-200/80 bg-white/90 px-1.5 py-2 text-slate-800 shadow-sm backdrop-blur-md">
             {(
               [
-                { id: 'all', label: 'ค้นหา', icon: Search, title: 'ค้นหาและดูเครื่องมือทั้งหมด' },
-                { id: 'media', label: 'สื่อ/เว็บ', icon: ImageIcon, title: 'รูปภาพ, PDF, YouTube, เว็บ, โน้ต' },
-                { id: 'activity', label: 'กิจกรรม', icon: Timer, title: 'กล้องหน้า, จับเวลา, วัดเสียง, สุ่ม, โหวต' },
-                { id: 'stem', label: 'ผัง/คณิต', icon: Shapes, title: 'สอนคิด 8 สาระ, สติกเกอร์, เรขาคณิต, สูตร' },
+                {
+                  id: 'all',
+                  label: 'เขียน/ค้น',
+                  icon: PenTool,
+                  title: 'เครื่องมือเขียน & ค้นหาทั้งหมด',
+                  tileCls: 'bg-sky-100 border-sky-300 text-sky-900',
+                  iconBg: 'bg-sky-500 text-white',
+                },
+                {
+                  id: 'media',
+                  label: 'สื่อ',
+                  icon: ImageIcon,
+                  title: 'รูปภาพ, PDF, YouTube, Virtual Lab, เว็บ',
+                  tileCls: 'bg-violet-50 border-violet-200 text-violet-900',
+                  iconBg: 'bg-violet-500 text-white',
+                },
+                {
+                  id: 'stem',
+                  label: 'ผังคิด',
+                  icon: Shapes,
+                  title: 'สอนคิด 8 สาระ, สติกเกอร์, สร้างผัง',
+                  tileCls: 'bg-emerald-50 border-emerald-200 text-emerald-900',
+                  iconBg: 'bg-emerald-500 text-white',
+                },
+                {
+                  id: 'activity',
+                  label: 'กิจกรรม',
+                  icon: Timer,
+                  title: 'กล้องสุ่มผู้โชคดี, จับเวลา, วัดเสียง, โหวต',
+                  tileCls: 'bg-amber-50 border-amber-200 text-amber-900',
+                  iconBg: 'bg-amber-500 text-white',
+                },
               ] as const
             ).map((cat) => {
               const Icon = cat.icon;
@@ -2995,59 +3098,46 @@ export function ControllerPage() {
                     setDockCategory(cat.id);
                     setOpenRailFlyout((prev) => (prev === cat.id ? null : cat.id));
                   }}
-                  className={`flex w-full flex-col items-center justify-center gap-0.5 rounded-xl border px-0.5 py-2 text-[9px] font-bold transition ${
+                  className={`flex w-full flex-col items-center justify-center gap-1 rounded-2xl border px-1 py-2 text-[10px] font-bold transition ${
                     isOpen
-                      ? 'border-ink bg-ink text-paper shadow-sm'
-                      : 'border-line bg-paper text-ink hover:bg-sun-soft/60'
+                      ? 'border-[#103B66] bg-[#103B66] text-white shadow-sm'
+                      : `${cat.tileCls} hover:brightness-95`
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-xl ${
+                      isOpen ? 'bg-white/20 text-white' : cat.iconBg
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                  </span>
                   <span className="w-full truncate text-center leading-tight">{cat.label}</span>
                 </button>
               );
             })}
 
-            <div className="my-0.5 h-px w-8 bg-line" />
-
-            {/* Top 4 most-used quick-drop buttons directly on the slim rail */}
             <button
               type="button"
-              onClick={() => handleDockClickOrDrop('sticky')}
-              title="เพิ่มโพสต์อิททันที"
-              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-sun-soft/60"
+              onClick={() => addItemToBoard('calculator')}
+              title="เครื่องคิดเลข / สูตร / เรขาคณิต"
+              className="flex w-full flex-col items-center justify-center gap-1 rounded-2xl border border-rose-200 bg-rose-50 px-1 py-2 text-[10px] font-bold text-rose-900 transition hover:brightness-95"
             >
-              <StickyNote className="h-4 w-4" />
-              <span>โน้ต</span>
+              <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-rose-500 text-white">
+                <Calculator className="h-4 w-4" />
+              </span>
+              <span>คำนวณ</span>
             </button>
+
+            <div className="my-0.5 h-px w-8 bg-sky-100" />
+
             <button
               type="button"
               onClick={() => addItemToBoard('facecam')}
-              title="เปิดกล้องหน้าครู"
-              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-coral-soft/60"
+              title="เปิดกล้องสแกนผู้โชคดี / กล้องหน้าครู"
+              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-sky-200 bg-sky-50 px-1 py-1.5 text-[9px] font-bold text-sky-900 hover:bg-sky-100"
             >
-              <Video className="h-4 w-4" />
+              <Video className="h-3.5 w-3.5 text-rose-500" />
               <span>กล้อง</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setStemPickerFilter('sticker');
-                setShowStemPicker((v) => !(v && stemPickerFilter === 'sticker'));
-              }}
-              title="สติกเกอร์ให้กำลังใจ"
-              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-sun-soft/60"
-            >
-              <Smile className="h-4 w-4" />
-              <span>สติก</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleDockClickOrDrop('timer')}
-              title="เพิ่มนาฬิกาจับเวลา"
-              className="flex w-full flex-col items-center gap-0.5 rounded-xl border border-line bg-paper px-0.5 py-2 text-[9px] font-bold text-ink hover:bg-mint-soft/60"
-            >
-              <Timer className="h-4 w-4" />
-              <span>เวลา</span>
             </button>
           </aside>
         )}
@@ -3237,30 +3327,7 @@ export function ControllerPage() {
         )}
 
         {/* CENTER FREEFORM BOARD + BOTTOM DRAWING BAR */}
-        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden bg-paper p-1 sm:p-1.5">
-          {!focusBoardMode && (
-            <LessonFlowBar
-              lessonFlow={board.lessonFlow}
-              exitTicketActive={Boolean(board.exitTicket?.active)}
-              exitTicketResponseCount={
-                board.exitTicket
-                  ? activityResponses.filter(
-                      (r) =>
-                        r.actId === 'exit_ticket' && (r.resetNonce ?? 0) === board.exitTicket?.nonce,
-                    ).length
-                  : 0
-              }
-              onSelectPhase={(phaseId) => {
-                const nextFlow = transitionLessonPhase(boardRef.current.lessonFlow, phaseId);
-                void commitBoard({ ...boardRef.current, lessonFlow: nextFlow }, 'เปลี่ยนช่วงเวลาสอน');
-              }}
-              onOpenExitTicket={() => setShowExitTicketModal(true)}
-              onOpenTeamGrouping={() => setShowTeamGroupingModal(true)}
-              onOpenInsights={() => setShowInsightsModal(true)}
-              onExportSheets={() => setShowSheetsExportModal(true)}
-              onAnnouncePhase={(msg) => speakThaiAnnouncement(msg)}
-            />
-          )}
+        <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden rounded-3xl border border-sky-200/80 bg-white/75 p-1.5 shadow-sm backdrop-blur-sm">
 
           {(statusBanner || recorder.error) && (
             <div className="mb-1 rounded-full border border-mint bg-mint-soft px-4 py-1 text-xs font-bold text-ink">
@@ -3580,8 +3647,8 @@ export function ControllerPage() {
             }}
           />
 
-          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR (Strict Single Slim Row) */}
-          <div className="mt-1 flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/95 px-2 py-1 text-xs shadow-xl">
+          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR (Deep-Navy Sky-Mockup Pill) */}
+          <div className="mt-1 flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-sky-300/40 bg-gradient-to-r from-[#0F2C4C] to-[#173F6B] px-2.5 py-1 text-xs shadow-lg">
             {/* Interaction Modes */}
             <div className="flex shrink-0 items-center gap-0.5">
               <button
@@ -4027,6 +4094,20 @@ export function ControllerPage() {
             </div>
           </div>
         </main>
+
+        {!focusBoardMode && (
+          <LiveClassroomSidebar
+            trafficStats={trafficStats}
+            lessonFlow={board.lessonFlow}
+            handRaiseCount={
+              activityResponses.filter((r) => r.actId === 'hand_raise' && r.answer === 'raised')
+                .length
+            }
+            miniBoardCount={activityResponses.filter((r) => r.actId === 'mini_board').length}
+            privateQaCount={activityResponses.filter((r) => r.actId === 'private_qa').length}
+            onOpenDrawer={(tab) => setActiveDrawer(tab)}
+          />
+        )}
 
         {/* RIGHT EDGE RAIL + PRIVATE DRAWERS + SMART POPUPS */}
         <TeacherEdgeDrawers
