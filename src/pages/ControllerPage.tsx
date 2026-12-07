@@ -3573,10 +3573,10 @@ export function ControllerPage() {
             }}
           />
 
-          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR (Single Slim Row) */}
+          {/* BOTTOM FLOATING ICON-ONLY TOOLBAR (Strict Single Slim Row) */}
           <div className="mt-1 flex w-fit max-w-full flex-nowrap items-center gap-1 overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/95 px-2 py-1 text-xs shadow-xl">
             {/* Interaction Modes */}
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => {
@@ -3664,10 +3664,10 @@ export function ControllerPage() {
               </button>
             </div>
 
-            <span className="h-5 w-px bg-slate-700/80" />
+            <span className="h-5 w-px shrink-0 bg-slate-700/80" />
 
             {/* Drawing Tools, Shapes, T Text + Quick Undo & Clear Ink */}
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex shrink-0 flex-nowrap items-center gap-0.5">
               {(
                 [
                   { id: 'pen', label: 'ปากกา', icon: Pen },
@@ -3794,7 +3794,7 @@ export function ControllerPage() {
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">ลายมือ→ฟ้อนท์</span>
+                <span className="hidden 2xl:inline">ลายมือ→ฟ้อนท์</span>
               </button>
 
               <span className="mx-0.5 h-5 w-px bg-slate-700/80" />
@@ -3840,10 +3840,10 @@ export function ControllerPage() {
               )}
             </div>
 
-            <span className="h-5 w-px bg-slate-700/80" />
+            <span className="h-5 w-px shrink-0 bg-slate-700/80" />
 
             {/* Colors & Width Symbols */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               {PEN_PRESET_COLORS.map((c) => {
                 const isTextFocus = interactionMode === 'text' || Boolean(selectedTextItem);
                 const currentColor = isTextFocus ? activeTextStyle.color : activeColor;
@@ -3912,10 +3912,10 @@ export function ControllerPage() {
               ))}
             </div>
 
-            <span className="h-5 w-px bg-slate-700/80" />
+            <span className="h-5 w-px shrink-0 bg-slate-700/80" />
 
             {/* Shade + Background Template */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 onClick={() =>
