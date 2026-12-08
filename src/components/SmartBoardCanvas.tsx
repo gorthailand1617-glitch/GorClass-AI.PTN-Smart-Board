@@ -10,6 +10,7 @@ import {
 import { CopyPlus, Eye, MessageSquare, Trash2, X } from 'lucide-react';
 import type { useStageSoundMeter } from '../hooks/useStageSoundMeter';
 import {
+  computeLassoCornerResizeBox,
   computeSelectionBounds,
   isItemSelectedByLasso,
   isStrokeSelectedByLasso,
@@ -32,6 +33,7 @@ import {
 import {
   computeConnectorGeometry,
   computeFrameCameraTransform,
+  resolveDecisionAutoLabel,
   sanitizeConnectors,
   sanitizePresentationFrames,
 } from '../lib/connectorEngine';
@@ -351,6 +353,16 @@ export function SmartBoardCanvas({
         window.clearTimeout(tid);
       }
       timers.clear();
+    };
+  }, []);
+
+  // Clear pending alignment-guide fade timer on component unmount
+  useEffect(() => {
+    return () => {
+      if (alignmentClearTimerRef.current !== null) {
+        window.clearTimeout(alignmentClearTimerRef.current);
+        alignmentClearTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -911,42 +923,13 @@ export function SmartBoardCanvas({
     }
 
     const { origBox, mode } = drag;
-    const minW = 0.04;
-    const minH = 0.04;
-    let nx = origBox.x;
-    let ny = origBox.y;
-    let nw = origBox.w;
-    let nh = origBox.h;
-
-    if (mode === 'se') {
-      nw = Math.max(minW, Math.min(1 - origBox.x, origBox.w + dx));
-      nh = Math.max(minH, Math.min(1 - origBox.y, origBox.h + dy));
-    } else if (mode === 'nw') {
-      const right = origBox.x + origBox.w;
-      const bottom = origBox.y + origBox.h;
-      nx = Math.max(0, Math.min(right - minW, origBox.x + dx));
-      ny = Math.max(0, Math.min(bottom - minH, origBox.y + dy));
-      nw = right - nx;
-      nh = bottom - ny;
-    } else if (mode === 'ne') {
-      const bottom = origBox.y + origBox.h;
-      nw = Math.max(minW, Math.min(1 - origBox.x, origBox.w + dx));
-      ny = Math.max(0, Math.min(bottom - minH, origBox.y + dy));
-      nh = bottom - ny;
-    } else if (mode === 'sw') {
-      const right = origBox.x + origBox.w;
-      nx = Math.max(0, Math.min(right - minW, origBox.x + dx));
-      nw = right - nx;
-      nh = Math.max(minH, Math.min(1 - origBox.y, origBox.h + dy));
-    }
-
     return resizeSelection(
       drag.origStrokes,
       drag.origItems,
       drag.strokeIds,
       drag.itemIds,
       origBox,
-      { x: nx, y: ny, w: nw, h: nh },
+      computeLassoCornerResizeBox(origBox, mode, dx, dy),
     );
   };
 
@@ -1655,18 +1638,10 @@ export function SmartBoardCanvas({
                           connectSourcePortRef.current = null;
                           setConnectSourceId(null);
                         } else {
-                          const srcItem = validItemMap.get(connectSourceId);
-                          let autoLabel: string | undefined;
-                          if (
-                            srcItem?.data.kind === 'element' &&
-                            srcItem.data.data.elementId === 'flowchart_decision'
-                          ) {
-                            if (connectSourcePortRef.current === 'bottom') {
-                              autoLabel = srcItem.data.data.yesLabel || 'จริง';
-                            } else if (connectSourcePortRef.current === 'right') {
-                              autoLabel = srcItem.data.data.noLabel || 'เท็จ';
-                            }
-                          }
+                          const autoLabel = resolveDecisionAutoLabel(
+                            validItemMap.get(connectSourceId),
+                            connectSourcePortRef.current,
+                          );
                           onCreateConnector?.(connectSourceId, id, autoLabel);
                           connectSourcePortRef.current = null;
                           setConnectSourceId(null);
@@ -1688,18 +1663,10 @@ export function SmartBoardCanvas({
                               connectSourcePortRef.current = null;
                               setConnectSourceId(null);
                             } else {
-                              const srcItem = validItemMap.get(connectSourceId);
-                              let autoLabel: string | undefined;
-                              if (
-                                srcItem?.data.kind === 'element' &&
-                                srcItem.data.data.elementId === 'flowchart_decision'
-                              ) {
-                                if (connectSourcePortRef.current === 'bottom') {
-                                  autoLabel = srcItem.data.data.yesLabel || 'จริง';
-                                } else if (connectSourcePortRef.current === 'right') {
-                                  autoLabel = srcItem.data.data.noLabel || 'เท็จ';
-                                }
-                              }
+                              const autoLabel = resolveDecisionAutoLabel(
+                                validItemMap.get(connectSourceId),
+                                connectSourcePortRef.current,
+                              );
                               onCreateConnector(connectSourceId, id, autoLabel);
                               connectSourcePortRef.current = null;
                               setConnectSourceId(null);

@@ -42,15 +42,24 @@ export function buildSheetsExportPayload(
   };
 }
 
+export function sanitizeTsvCell(raw: string): string {
+  const cleaned = String(raw ?? '').replace(/[\t\r\n]+/g, ' ');
+  const trimmedLeading = cleaned.replace(/^[\s\u00A0]+/, '');
+  if (/^[=+\-@]/.test(cleaned) || /^[=+\-@]/.test(trimmedLeading)) {
+    return `'${cleaned}`;
+  }
+  return cleaned;
+}
+
 export function formatSheetsTsv(payload: SheetsExportPayload): string {
   const header = ['เลขที่', 'ชื่อเล่น', 'คะแนน', 'เวลาเช็กชื่อ', 'Exit Ticket'].join('\t');
   const lines = payload.rows.map((r) =>
     [
-      r.no,
-      r.nickname.replace(/\t|\n/g, ' '),
-      String(r.score),
-      r.checkedInAt,
-      r.exitTicketAnswer.replace(/\t|\n/g, ' '),
+      sanitizeTsvCell(r.no),
+      sanitizeTsvCell(r.nickname),
+      String(Number.isFinite(r.score) ? r.score : 0),
+      sanitizeTsvCell(r.checkedInAt),
+      sanitizeTsvCell(r.exitTicketAnswer),
     ].join('\t'),
   );
   return [header, ...lines].join('\n');
@@ -61,13 +70,33 @@ export async function sendToAppsScriptWebhook(
   payload: SheetsExportPayload,
 ): Promise<void> {
   const trimmed = webhookUrl.trim();
-  if (!/^https:\/\/script\.google\.com\//.test(trimmed)) {
-    throw new Error('กรุณาใส่ URL ของ Google Apps Script Web App (ขึ้นต้นด้วย https://script.google.com/)');
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('กรุณาใส่ URL ของ Google Apps Script Web App (ขึ้นต้นด้วย https://script.google.com/macros/)');
   }
-  await fetch(trimmed, {
-    method: 'POST',
-    mode: 'no-cors',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify(payload),
-  });
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'script.google.com' ||
+    Boolean(parsed.username) ||
+    Boolean(parsed.password) ||
+    !parsed.pathname.startsWith('/macros/')
+  ) {
+    throw new Error('กรุณาใส่ URL ของ Google Apps Script Web App (ขึ้นต้นด้วย https://script.google.com/macros/)');
+  }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15_000);
+  try {
+    await fetch(parsed.toString(), {
+      method: 'POST',
+      mode: 'no-cors',
+      credentials: 'omit',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+    });
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }

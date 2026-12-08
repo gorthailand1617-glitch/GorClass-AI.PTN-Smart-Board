@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getSyncMode } from '../services/sync';
 import type { SyncMode } from '../services/sync/types';
 
@@ -8,28 +8,41 @@ function isLiveRemoteMode(mode: SyncMode): boolean {
   return mode === 'supabase' || mode === 'lan' || mode === 'firebase';
 }
 
-export function useNetworkStatus(onHeartbeat?: () => Promise<void> | void) {
+export function resolveConnectionState(isOnline: boolean, mode: SyncMode): ConnectionState {
+  if (!isOnline && mode !== 'lan') {
+    return 'offline-local';
+  }
+  return isLiveRemoteMode(mode) ? 'connected' : 'offline-local';
+}
+
+export function useNetworkStatus(
+  onHeartbeat?: () => Promise<void> | void,
+  beatKey?: string | null,
+) {
   const currentMode = getSyncMode();
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
   const [syncState, setSyncState] = useState<ConnectionState>(() => {
-    if (typeof navigator !== 'undefined' && !navigator.onLine && currentMode !== 'lan') {
-      return 'offline-local';
-    }
-    return isLiveRemoteMode(currentMode) ? 'connected' : 'offline-local';
+    const initialOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    return resolveConnectionState(initialOnline, currentMode);
   });
   const [lastHeartbeatAt, setLastHeartbeatAt] = useState<number>(Date.now());
+  const onHeartbeatRef = useRef(onHeartbeat);
+  const hasHeartbeat = Boolean(onHeartbeat);
+
+  useEffect(() => {
+    onHeartbeatRef.current = onHeartbeat;
+  }, [onHeartbeat]);
 
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
       setSyncState('reconnecting');
-      Promise.resolve(onHeartbeat?.())
+      Promise.resolve(onHeartbeatRef.current?.())
         .then(() => {
           setLastHeartbeatAt(Date.now());
-          const mode = getSyncMode();
-          setSyncState(isLiveRemoteMode(mode) ? 'connected' : 'offline-local');
+          setSyncState(resolveConnectionState(true, getSyncMode()));
         })
         .catch(() => {
           setSyncState('offline-local');
@@ -50,22 +63,19 @@ export function useNetworkStatus(onHeartbeat?: () => Promise<void> | void) {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [onHeartbeat]);
+  }, []);
 
   useEffect(() => {
-    if (!onHeartbeat) return;
+    if (!hasHeartbeat) return;
     let mounted = true;
     const runBeat = async () => {
       try {
-        await onHeartbeat();
+        await onHeartbeatRef.current?.();
         if (mounted) {
           setLastHeartbeatAt(Date.now());
           const mode = getSyncMode();
-          if (!navigator.onLine && mode !== 'lan') {
-            setSyncState('offline-local');
-          } else {
-            setSyncState(isLiveRemoteMode(mode) ? 'connected' : 'offline-local');
-          }
+          const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+          setSyncState(resolveConnectionState(online, mode));
         }
       } catch {
         if (mounted) setSyncState('reconnecting');
@@ -81,7 +91,7 @@ export function useNetworkStatus(onHeartbeat?: () => Promise<void> | void) {
       mounted = false;
       window.clearInterval(timer);
     };
-  }, [onHeartbeat]);
+  }, [hasHeartbeat, beatKey]);
 
   return {
     isOnline,

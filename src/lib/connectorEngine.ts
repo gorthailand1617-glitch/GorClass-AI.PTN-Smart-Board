@@ -740,3 +740,25 @@ export function sanitizeCoBoardConfig(raw: unknown): CoBoardConfig | undefined {
     grantedAt,
   };
 }
+
+/**
+ * Resolves the automatic connector label when connecting from a `flowchart_decision`
+ * element's `'bottom'` (yes) or `'right'` (no) port.
+ */
+export function resolveDecisionAutoLabel(
+  srcItem: Pick<CanvasItem, 'data'> | undefined,
+  port: 'top' | 'right' | 'bottom' | 'left' | null,
+): string | undefined {
+  if (
+    srcItem?.data.kind === 'element' &&
+    srcItem.data.data.elementId === 'flowchart_decision'
+  ) {
+    if (port === 'bottom') {
+      return srcItem.data.data.yesLabel || 'จริง';
+    }
+    if (port === 'right') {
+      return srcItem.data.data.noLabel || 'เท็จ';
+    }
+  }
+  return undefined;
+}

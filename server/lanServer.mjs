@@ -208,6 +208,12 @@ function getLanIPv4Addresses() {
   return addresses;
 }
 
+function getClientIp(req) {
+  const raw = req?.socket?.remoteAddress;
+  if (typeof raw !== 'string' || !raw.trim()) return 'unknown';
+  return raw.trim().replace(/^::ffff:/i, '') || 'unknown';
+}
+
 function constantTimeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length === 0 || b.length === 0) {
     return false;
@@ -496,12 +502,19 @@ export function createLanServer(options = {}) {
   const requestedPort = options.port ?? Number(process.env.PORT || 4173);
   const host = options.host ?? '0.0.0.0';
   const distDir = path.resolve(options.distDir ?? DEFAULT_DIST_DIR);
+  const wsPingIntervalMs = options.wsPingIntervalMs ?? 30_000;
+  const maxConnectionsPerIp = options.maxConnectionsPerIp ?? 60;
+  const heartbeatWindowMs = options.heartbeatWindowMs ?? 10_000;
+  const heartbeatMaxPerWindow = options.heartbeatMaxPerWindow ?? 20;
 
   /** @type {Map<string, { sessionDoc: any, teacherToken: string, privateDoc: any, attendanceMap: Map<string, any>, studentTokenMap: Map<string, string>, presenceMap: Map<string, any>, trafficMap: Map<string, any> }>} */
   const sessions = new Map();
 
-  /** @type {Set<{ ws: WebSocket, subs: Map<string, Set<string>> }>} */
+  /** @type {Set<{ ws: WebSocket, ip: string, isAlive: boolean, subs: Map<string, Set<string>>, lookupTimestamps: number[], writeTimestamps: number[], heartbeatTimestamps: number[], cleanup: () => void }>} */
   const clients = new Set();
+
+  /** @type {Map<string, number>} */
+  const connectionsByIp = new Map();
 
   function sendJson(ws, payload) {
     if (ws.readyState === WebSocket.OPEN) {
@@ -649,9 +662,45 @@ export function createLanServer(options = {}) {
 
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2 * 1024 * 1024 });
 
-  wss.on('connection', (ws) => {
-    const clientState = { ws, subs: new Map(), lookupTimestamps: [], writeTimestamps: [] };
+  wss.on('connection', (ws, req) => {
+    const ip = getClientIp(req);
+    const currentIpCount = connectionsByIp.get(ip) ?? 0;
+    if (currentIpCount >= maxConnectionsPerIp) {
+      ws.on('error', () => {});
+      ws.close(1008, 'Too many connections from this IP');
+      return;
+    }
+    connectionsByIp.set(ip, currentIpCount + 1);
+
+    const clientState = {
+      ws,
+      ip,
+      isAlive: true,
+      subs: new Map(),
+      lookupTimestamps: [],
+      writeTimestamps: [],
+      heartbeatTimestamps: [],
+      cleanup: () => {},
+    };
+
+    let cleaned = false;
+    const cleanupClient = () => {
+      if (cleaned) return;
+      cleaned = true;
+      clients.delete(clientState);
+      const remaining = (connectionsByIp.get(ip) ?? 0) - 1;
+      if (remaining > 0) {
+        connectionsByIp.set(ip, remaining);
+      } else {
+        connectionsByIp.delete(ip);
+      }
+    };
+    clientState.cleanup = cleanupClient;
     clients.add(clientState);
+
+    ws.on('pong', () => {
+      clientState.isAlive = true;
+    });
 
     const checkLookupRateLimit = () => {
       const now = Date.now();
@@ -673,9 +722,19 @@ export function createLanServer(options = {}) {
       return true;
     };
 
-    ws.on('error', () => {
-      clients.delete(clientState);
-    });
+    const checkHeartbeatRateLimit = () => {
+      const now = Date.now();
+      clientState.heartbeatTimestamps = clientState.heartbeatTimestamps.filter(
+        (t) => now - t < heartbeatWindowMs,
+      );
+      if (clientState.heartbeatTimestamps.length >= heartbeatMaxPerWindow) {
+        return false;
+      }
+      clientState.heartbeatTimestamps.push(now);
+      return true;
+    };
+
+    ws.on('error', cleanupClient);
 
     ws.on('message', (raw) => {
       let msg;
@@ -1244,6 +1303,10 @@ export function createLanServer(options = {}) {
 
       // Heartbeat (teacher requires verifyTeacher; student/stage scoped)
       if (action === 'heartbeat') {
+        if (!checkHeartbeatRateLimit()) {
+          replyErr('RATE_LIMITED', 'ส่ง heartbeat ถี่เกินไป กรุณารอสักครู่');
+          return;
+        }
         const entry = getActiveEntry(pin);
         if (!entry) {
           replyOk();
@@ -1289,15 +1352,32 @@ export function createLanServer(options = {}) {
       replyErr('UNKNOWN_ACTION', `Unsupported action: ${action}`);
     });
 
-    ws.on('close', () => {
-      clients.delete(clientState);
-    });
+    ws.on('close', cleanupClient);
   });
 
   const sweepTimer = setInterval(() => {
     purgeExpiredSessions();
   }, 60_000);
   sweepTimer.unref?.();
+
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const client of Array.from(clients)) {
+      if (!client.isAlive) {
+        client.cleanup();
+        client.ws.terminate();
+        continue;
+      }
+      client.isAlive = false;
+      if (client.ws.readyState === WebSocket.OPEN) {
+        try {
+          client.ws.ping();
+        } catch {
+          // Ignore ping failure on closing socket; cleanup occurs on close/error/next reap
+        }
+      }
+    }
+  }, wsPingIntervalMs);
+  wsHeartbeatTimer.unref?.();
 
   async function listen() {
     await new Promise((resolve) => {
@@ -1309,10 +1389,13 @@ export function createLanServer(options = {}) {
 
   async function close() {
     clearInterval(sweepTimer);
-    for (const client of clients) {
+    clearInterval(wsHeartbeatTimer);
+    for (const client of Array.from(clients)) {
+      client.cleanup();
       client.ws.terminate();
     }
     clients.clear();
+    connectionsByIp.clear();
     await new Promise((resolve) => wss.close(() => resolve()));
     await new Promise((resolve) => server.close(() => resolve()));
   }

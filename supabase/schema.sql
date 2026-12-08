@@ -66,17 +66,60 @@ create table if not exists public.session_presence (
   primary key (pin, device_id)
 );
 
--- Student Responses (Traffic Light & future activities)
+-- Student Responses (Traffic Light, Hand Raise, Mini Board & future activities)
 create table if not exists public.session_responses (
   pin text not null references public.sessions(pin) on delete cascade,
   act_id text not null check (char_length(act_id) between 1 and 64),
   sid uuid not null references auth.users(id) on delete cascade,
-  answer text not null check (char_length(answer) <= 500),
+  answer text not null,
   image_url text,
   is_approved boolean not null default true,
   reset_nonce integer not null default 0,
   ts timestamptz not null default now(),
-  primary key (pin, act_id, sid)
+  primary key (pin, act_id, sid),
+  constraint session_responses_answer_check check (
+    (
+      act_id = 'mini_board'
+      and char_length(answer) <= 45000
+      and answer ~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'
+    )
+    or (
+      act_id <> 'mini_board'
+      and char_length(answer) <= 500
+    )
+  )
+);
+
+-- Idempotent constraint upgrade on existing deployments without dropping data
+do $$
+begin
+  if exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'public.session_responses'::regclass
+      and conname = 'session_responses_answer_check'
+  ) then
+    alter table public.session_responses drop constraint session_responses_answer_check;
+  end if;
+  alter table public.session_responses
+    add constraint session_responses_answer_check check (
+      (
+        act_id = 'mini_board'
+        and char_length(answer) <= 45000
+        and answer ~ '^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'
+      )
+      or (
+        act_id <> 'mini_board'
+        and char_length(answer) <= 500
+      )
+    );
+end $$;
+
+-- Private PIN lookup rate-limit state (SECURITY DEFINER RPC only; no public RLS policies)
+create table if not exists public.pin_lookup_rate_limits (
+  uid uuid primary key,
+  window_start timestamptz not null default now(),
+  failed_attempts integer not null default 0
 );
 
 -- Classroom Events, Lessons, Activities (Blueprint v2.1)
@@ -120,6 +163,7 @@ alter table public.session_private enable row level security;
 alter table public.session_attendance enable row level security;
 alter table public.session_presence enable row level security;
 alter table public.session_responses enable row level security;
+alter table public.pin_lookup_rate_limits enable row level security;
 alter table public.session_events enable row level security;
 alter table public.lessons enable row level security;
 alter table public.activities enable row level security;
@@ -164,7 +208,7 @@ as $$
   );
 $$;
 
--- Safe PIN lookup RPC (prevents listing/scraping all active classroom PINs)
+-- Safe PIN lookup RPC (prevents listing/scraping all active classroom PINs + rate-limits brute force)
 create or replace function public.lookup_session_by_pin(p_pin text)
 returns table (
   pin text,
@@ -181,23 +225,152 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_uid uuid := auth.uid();
+  v_now timestamptz := now();
+  v_window_start timestamptz;
+  v_failed integer;
+  v_session record;
 begin
-  if auth.uid() is null then
+  if v_uid is null then
     raise exception 'Authentication required';
   end if;
+
+  insert into public.pin_lookup_rate_limits (uid, window_start, failed_attempts)
+  values (v_uid, v_now, 0)
+  on conflict (uid) do nothing;
+
+  select r.window_start, r.failed_attempts
+  into v_window_start, v_failed
+  from public.pin_lookup_rate_limits r
+  where r.uid = v_uid
+  for update;
+
+  if v_window_start + interval '60 seconds' <= v_now then
+    v_window_start := v_now;
+    v_failed := 0;
+  end if;
+
+  if v_failed >= 15 then
+    raise exception 'RATE_LIMITED: กรุณารอสักครู่';
+  end if;
+
   if p_pin is null or p_pin !~ '^\d{4}$' then
+    update public.pin_lookup_rate_limits
+    set window_start = v_window_start,
+        failed_attempts = v_failed + 1
+    where uid = v_uid;
     return;
   end if;
-  return query
+
   select s.pin, s.cid, s.tid, s.title, s.status, s.is_locked, s.stage, s.created_at, s.expires_at
+  into v_session
   from public.sessions s
-  where s.pin = p_pin and s.status = 'active' and s.expires_at > now()
+  where s.pin = p_pin and s.status = 'active' and s.expires_at > v_now
   limit 1;
+
+  if found then
+    update public.pin_lookup_rate_limits
+    set window_start = v_now,
+        failed_attempts = 0
+    where uid = v_uid;
+
+    pin := v_session.pin;
+    cid := v_session.cid;
+    tid := v_session.tid;
+    title := v_session.title;
+    status := v_session.status;
+    is_locked := v_session.is_locked;
+    stage := v_session.stage;
+    created_at := v_session.created_at;
+    expires_at := v_session.expires_at;
+    return next;
+    return;
+  end if;
+
+  update public.pin_lookup_rate_limits
+  set window_start = v_window_start,
+      failed_attempts = v_failed + 1
+  where uid = v_uid;
 end;
 $$;
 
 revoke all on function public.lookup_session_by_pin(text) from public;
 grant execute on function public.lookup_session_by_pin(text) to authenticated;
+
+-- PDPA-safe Attendance Summary RPC for Stage / Participants (count + last 8 nicknames only, ZERO sids)
+create or replace function public.get_attendance_summary(p_pin text)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_count integer := 0;
+  v_recent jsonb := '[]'::jsonb;
+begin
+  if v_uid is null then
+    raise exception 'Authentication required';
+  end if;
+
+  if p_pin is null or p_pin !~ '^\d{4}$' then
+    raise exception 'Invalid session PIN';
+  end if;
+
+  if not public.is_session_active_and_open(p_pin) then
+    raise exception 'Session is inactive or expired';
+  end if;
+
+  if not (
+    public.is_session_teacher(p_pin)
+    or exists (
+      select 1 from public.session_presence p
+      where p.pin = p_pin and p.device_id = v_uid
+    )
+    or exists (
+      select 1 from public.session_attendance a
+      where a.pin = p_pin and a.sid = v_uid
+    )
+  ) then
+    raise exception 'Access denied';
+  end if;
+
+  select count(*)::integer
+  into v_count
+  from public.session_attendance a
+  where a.pin = p_pin;
+
+  select coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'no', sub.no,
+        'nickname', sub.nickname,
+        'joinedAt', floor(extract(epoch from sub.joined_at) * 1000)::bigint
+      )
+      order by sub.joined_at desc
+    ),
+    '[]'::jsonb
+  )
+  into v_recent
+  from (
+    select a.no, a.nickname, a.joined_at
+    from public.session_attendance a
+    where a.pin = p_pin
+    order by a.joined_at desc
+    limit 8
+  ) sub;
+
+  return jsonb_build_object(
+    'count', v_count,
+    'recentNicknames', v_recent
+  );
+end;
+$$;
+
+revoke all on function public.get_attendance_summary(text) from public;
+grant execute on function public.get_attendance_summary(text) to authenticated;
 
 -- 3. RLS Policies
 -- Teachers
@@ -320,7 +493,7 @@ create policy presence_update_self on public.session_presence
     and (role <> 'teacher' or public.is_session_teacher(pin))
   );
 
--- Session Responses (Enforces is_locked = false on INSERT, UPDATE, and Student DELETE)
+-- Session Responses (Enforces is_locked = false on INSERT, UPDATE, and Student DELETE, except hand_raise)
 drop policy if exists responses_select_scoped on public.session_responses;
 create policy responses_select_scoped on public.session_responses
   for select to authenticated
@@ -329,20 +502,34 @@ create policy responses_select_scoped on public.session_responses
 drop policy if exists responses_insert_student on public.session_responses;
 create policy responses_insert_student on public.session_responses
   for insert to authenticated
-  with check (auth.uid() = sid and public.is_session_unlocked(pin) and is_approved = true);
+  with check (
+    auth.uid() = sid
+    and (public.is_session_unlocked(pin) or (act_id = 'hand_raise' and public.is_session_active_and_open(pin)))
+    and is_approved = true
+  );
 
 drop policy if exists responses_update_student on public.session_responses;
 create policy responses_update_student on public.session_responses
   for update to authenticated
-  using (auth.uid() = sid and public.is_session_unlocked(pin))
-  with check (auth.uid() = sid and public.is_session_unlocked(pin) and is_approved = true);
+  using (
+    auth.uid() = sid
+    and (public.is_session_unlocked(pin) or (act_id = 'hand_raise' and public.is_session_active_and_open(pin)))
+  )
+  with check (
+    auth.uid() = sid
+    and (public.is_session_unlocked(pin) or (act_id = 'hand_raise' and public.is_session_active_and_open(pin)))
+    and is_approved = true
+  );
 
 drop policy if exists responses_delete_scoped on public.session_responses;
 create policy responses_delete_scoped on public.session_responses
   for delete to authenticated
   using (
     public.is_session_teacher(pin)
-    or (auth.uid() = sid and public.is_session_unlocked(pin))
+    or (
+      auth.uid() = sid
+      and (public.is_session_unlocked(pin) or (act_id = 'hand_raise' and public.is_session_active_and_open(pin)))
+    )
   );
 
 -- Session Events (Teacher owner only)

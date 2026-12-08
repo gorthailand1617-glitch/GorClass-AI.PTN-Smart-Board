@@ -117,15 +117,19 @@ export function isMixedContentLanBlocked(wsUrl: string, pageProtocol?: string): 
 
 export function getLanWsUrl(): string {
   if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
+    const params = new URLSearchParams(window.location?.search ?? '');
     const paramWs = params.get('ws')?.trim();
     // Use ?ws= ephemerally for current tab only — never persist external URLs into localStorage
     if (paramWs && isValidWsUrl(paramWs)) {
       return paramWs;
     }
-    const stored = window.localStorage.getItem(LAN_WS_URL_KEY)?.trim();
-    if (stored && isValidWsUrl(stored)) {
-      return stored;
+    try {
+      const stored = window.localStorage?.getItem(LAN_WS_URL_KEY)?.trim();
+      if (stored && isValidWsUrl(stored)) {
+        return stored;
+      }
+    } catch {
+      // Ignore storage access errors (e.g. restricted iframe / private mode)
     }
   }
 
@@ -134,7 +138,11 @@ export function getLanWsUrl(): string {
     return envUrl;
   }
 
-  if (typeof window !== 'undefined') {
+  if (
+    typeof window !== 'undefined' &&
+    window.location?.host &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:')
+  ) {
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${window.location.host}/ws`;
   }
@@ -143,21 +151,29 @@ export function getLanWsUrl(): string {
 
 export function setLanWsUrl(url: string | null): boolean {
   if (typeof window === 'undefined') return false;
-  if (!url || !url.trim()) {
-    window.localStorage.removeItem(LAN_WS_URL_KEY);
-    return true;
+  try {
+    if (!url || !url.trim()) {
+      window.localStorage?.removeItem(LAN_WS_URL_KEY);
+      return true;
+    }
+    if (isValidWsUrl(url)) {
+      window.localStorage?.setItem(LAN_WS_URL_KEY, url.trim());
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
   }
-  if (isValidWsUrl(url)) {
-    window.localStorage.setItem(LAN_WS_URL_KEY, url.trim());
-    return true;
-  }
-  return false;
 }
 
 export function isLanWsConfigured(): boolean {
   if (typeof window !== 'undefined') {
-    const stored = window.localStorage.getItem(LAN_WS_URL_KEY)?.trim();
-    if (stored && isValidWsUrl(stored)) return true;
+    try {
+      const stored = window.localStorage?.getItem(LAN_WS_URL_KEY)?.trim();
+      if (stored && isValidWsUrl(stored)) return true;
+    } catch {
+      // Ignore storage access errors
+    }
   }
   const envUrl = import.meta.env.VITE_LAN_WS_URL?.trim();
   return Boolean(envUrl && isValidWsUrl(envUrl));
@@ -214,11 +230,28 @@ class LanWsConnection {
       return this.connectPromise;
     }
 
+    if (isMixedContentLanBlocked(this.url)) {
+      return Promise.reject(
+        new Error('ไม่สามารถเชื่อมต่อ LAN แบบ ws:// บนหน้าเว็บ HTTPS ได้ (Mixed Content)'),
+      );
+    }
+
     this.closedManually = false;
-    this.connectPromise = new Promise<void>((resolve, reject) => {
-      let settled = false;
-      const Ctor = this.resolveWsCtor();
-      const socket = new Ctor(this.url);
+    let settled = false;
+    const pendingConnect = new Promise<void>((resolve, reject) => {
+      let socket: WebSocketLike;
+      try {
+        const Ctor = this.resolveWsCtor();
+        socket = new Ctor(this.url);
+      } catch (err) {
+        settled = true;
+        this.ws = null;
+        this.connectPromise = null;
+        reject(
+          err instanceof Error ? err : new Error('ไม่สามารถเชื่อมต่อ LAN Classroom Server ได้'),
+        );
+        return;
+      }
       this.ws = socket;
 
       const onOpen = () => {
@@ -299,7 +332,12 @@ class LanWsConnection {
       socket.addEventListener('error', onCloseOrError);
     });
 
-    return this.connectPromise;
+    if (!settled) {
+      this.connectPromise = pendingConnect;
+    } else {
+      this.connectPromise = null;
+    }
+    return pendingConnect;
   }
 
   async request<T = any>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
@@ -367,7 +405,17 @@ class LanWsConnection {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.ws?.close();
+    this.connectPromise = null;
+    for (const [reqId, item] of this.pending.entries()) {
+      clearTimeout(item.timer);
+      item.reject(new Error('LAN WebSocket connection closed'));
+      this.pending.delete(reqId);
+    }
+    try {
+      this.ws?.close();
+    } catch {
+      // Ignore close errors
+    }
     this.ws = null;
   }
 }
@@ -375,14 +423,23 @@ class LanWsConnection {
 const memoryStorage = new Map<string, string>();
 function readStorage(key: string): string | null {
   if (typeof window !== 'undefined' && window.localStorage) {
-    return window.localStorage.getItem(key);
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return memoryStorage.get(key) ?? null;
+    }
   }
   return memoryStorage.get(key) ?? null;
 }
 function writeStorage(key: string, val: string): void {
   if (typeof window !== 'undefined' && window.localStorage) {
-    window.localStorage.setItem(key, val);
-    return;
+    try {
+      window.localStorage.setItem(key, val);
+      return;
+    } catch {
+      memoryStorage.set(key, val);
+      return;
+    }
   }
   memoryStorage.set(key, val);
 }
@@ -632,10 +689,14 @@ export function createLanStudentSync(
     const inMem = studentTokens.get(key);
     if (inMem) return inMem;
     if (typeof window !== 'undefined' && window.sessionStorage) {
-      const stored = window.sessionStorage.getItem(`${LAN_STUDENT_TOKEN_PREFIX}${key}`);
-      if (stored) {
-        studentTokens.set(key, stored);
-        return stored;
+      try {
+        const stored = window.sessionStorage.getItem(`${LAN_STUDENT_TOKEN_PREFIX}${key}`);
+        if (stored) {
+          studentTokens.set(key, stored);
+          return stored;
+        }
+      } catch {
+        // Ignore sessionStorage access errors
       }
     }
     return '';
@@ -645,7 +706,11 @@ export function createLanStudentSync(
     const key = `${pin}:${sid}`;
     studentTokens.set(key, token);
     if (typeof window !== 'undefined' && window.sessionStorage) {
-      window.sessionStorage.setItem(`${LAN_STUDENT_TOKEN_PREFIX}${key}`, token);
+      try {
+        window.sessionStorage.setItem(`${LAN_STUDENT_TOKEN_PREFIX}${key}`, token);
+      } catch {
+        // Ignore sessionStorage access errors
+      }
     }
   };
 

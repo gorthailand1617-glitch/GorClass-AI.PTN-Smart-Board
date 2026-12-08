@@ -233,6 +233,36 @@ function readValidSession(pin: string): SessionDoc | null {
   return readJson<SessionDoc>(`${SESSION_PREFIX}${pin}`);
 }
 
+const MINI_BOARD_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_MINI_BOARD_LENGTH = 45_000;
+
+function normalizeActivityId(actId: string): string {
+  const clean = actId.trim().slice(0, 64);
+  if (!clean) {
+    throw new Error('Invalid activity ID');
+  }
+  return clean;
+}
+
+function normalizeStudentId(sid: string): string {
+  const clean = sid.trim().slice(0, 64);
+  if (!clean) {
+    throw new Error('Invalid student ID');
+  }
+  return clean;
+}
+
+function normalizeActivityAnswer(cleanActId: string, answer: string): string {
+  if (cleanActId === 'mini_board') {
+    const trimmed = answer.trim();
+    if (!trimmed || trimmed.length > MAX_MINI_BOARD_LENGTH || !MINI_BOARD_DATA_URL_RE.test(trimmed)) {
+      throw new Error('รูปภาพ Mini Board ไม่ถูกต้องหรือมีขนาดใหญ่เกินกำหนด');
+    }
+    return trimmed;
+  }
+  return answer.slice(0, 500);
+}
+
 export function createLocalControllerSync(): ControllerSyncClient {
   return {
     mode: 'local',
@@ -457,11 +487,13 @@ export function createLocalControllerSync(): ControllerSyncClient {
     },
 
     async clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void> {
+      const cleanActId = normalizeActivityId(actId);
+      const cleanSid = sid !== undefined ? normalizeStudentId(sid) : undefined;
       const key = `${RESPONSES_PREFIX}${pin}`;
       const map = readJson<Record<string, ResponseDoc>>(key) ?? {};
       for (const k of Object.keys(map)) {
         const item = map[k];
-        if (item.actId === actId && (!sid || item.sid === sid)) {
+        if (item.actId === cleanActId && (!cleanSid || item.sid === cleanSid)) {
           delete map[k];
         }
       }
@@ -641,22 +673,25 @@ export function createLocalStudentSync(): StudentSyncClient {
       answer: string,
       resetNonce = 0,
     ): Promise<void> {
+      const cleanActId = normalizeActivityId(actId);
+      const cleanSid = normalizeStudentId(sid);
       const session = readValidSession(pin);
       if (!session || session.status !== 'active') {
         throw new Error('เซสชันหมดอายุแล้ว');
       }
       // Hand raise remains available even when poll/answers are locked
-      if (session.isLocked && actId !== 'hand_raise') {
+      if (session.isLocked && cleanActId !== 'hand_raise') {
         throw new Error('ครูกำลังล็อกคำตอบอยู่');
       }
+      const cleanAnswer = normalizeActivityAnswer(cleanActId, answer);
       const key = `${RESPONSES_PREFIX}${pin}`;
       const map = readJson<Record<string, ResponseDoc>>(key) ?? {};
-      map[`${actId}:${sid}`] = {
-        sid,
-        actId: actId.slice(0, 64),
-        answer: answer.slice(0, 500),
+      map[`${cleanActId}:${cleanSid}`] = {
+        sid: cleanSid,
+        actId: cleanActId,
+        answer: cleanAnswer,
         isApproved: true,
-        resetNonce,
+        resetNonce: Number.isInteger(resetNonce) ? resetNonce : 0,
         ts: Date.now(),
       };
       writeJson(key, map);
@@ -664,16 +699,18 @@ export function createLocalStudentSync(): StudentSyncClient {
     },
 
     async clearActivityResponse(pin: string, actId: string, sid: string): Promise<void> {
+      const cleanActId = normalizeActivityId(actId);
+      const cleanSid = normalizeStudentId(sid);
       const session = readValidSession(pin);
       if (!session || session.status !== 'active') {
         throw new Error('เซสชันหมดอายุแล้ว');
       }
-      if (session.isLocked && actId !== 'hand_raise') {
+      if (session.isLocked && cleanActId !== 'hand_raise') {
         throw new Error('ครูกำลังล็อกคำตอบอยู่');
       }
       const key = `${RESPONSES_PREFIX}${pin}`;
       const map = readJson<Record<string, ResponseDoc>>(key) ?? {};
-      delete map[`${actId}:${sid}`];
+      delete map[`${cleanActId}:${cleanSid}`];
       writeJson(key, map);
       emitSyncEvent({ type: 'responses', pin });
     },

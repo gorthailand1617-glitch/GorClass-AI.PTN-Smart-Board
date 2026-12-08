@@ -331,3 +331,44 @@ export function duplicateSelection(
     clonedSourceMap,
   };
 }
+
+/**
+ * Computes the clamped normalized box when resizing a lasso selection via a corner handle.
+ */
+export function computeLassoCornerResizeBox(
+  origBox: NormalizedBox,
+  mode: 'nw' | 'ne' | 'sw' | 'se',
+  dx: number,
+  dy: number,
+  minW = 0.04,
+  minH = 0.04,
+): NormalizedBox {
+  let nx = origBox.x;
+  let ny = origBox.y;
+  let nw = origBox.w;
+  let nh = origBox.h;
+
+  if (mode === 'se') {
+    nw = Math.max(minW, Math.min(1 - origBox.x, origBox.w + dx));
+    nh = Math.max(minH, Math.min(1 - origBox.y, origBox.h + dy));
+  } else if (mode === 'nw') {
+    const right = origBox.x + origBox.w;
+    const bottom = origBox.y + origBox.h;
+    nx = Math.max(0, Math.min(right - minW, origBox.x + dx));
+    ny = Math.max(0, Math.min(bottom - minH, origBox.y + dy));
+    nw = right - nx;
+    nh = bottom - ny;
+  } else if (mode === 'ne') {
+    const bottom = origBox.y + origBox.h;
+    nw = Math.max(minW, Math.min(1 - origBox.x, origBox.w + dx));
+    ny = Math.max(0, Math.min(bottom - minH, origBox.y + dy));
+    nh = bottom - ny;
+  } else if (mode === 'sw') {
+    const right = origBox.x + origBox.w;
+    nx = Math.max(0, Math.min(right - minW, origBox.x + dx));
+    nw = right - nx;
+    nh = Math.max(minH, Math.min(1 - origBox.y, origBox.h + dy));
+  }
+
+  return { x: nx, y: ny, w: nw, h: nh };
+}

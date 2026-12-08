@@ -62,16 +62,34 @@ service cloud.firestore {
     // - list: teacher owner ONLY (prevents enumerating active classroom PINs)
     // - write: teacher owner ONLY (Stage/Student can NEVER mutate stage or session lock state)
     match /sessions/{pin} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && pin.matches('^[0-9]{4}$');
       allow list: if isSignedIn() && resource.data.tid == request.auth.uid;
       allow create: if isSignedIn()
+        && pin.matches('^[0-9]{4}$')
         && request.resource.data.tid == request.auth.uid
         && request.resource.data.pin == pin
-        && request.resource.data.expiresAt is timestamp;
+        && request.resource.data.status == 'active'
+        && request.resource.data.isLocked is bool
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(24, 'h');
       allow update: if isSignedIn()
         && resource.data.tid == request.auth.uid
-        && request.resource.data.tid == resource.data.tid;
+        && request.resource.data.tid == resource.data.tid
+        && request.resource.data.pin == resource.data.pin
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.status in ['active', 'ended']
+        && request.resource.data.isLocked is bool
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt <= resource.data.createdAt + duration.value(24, 'h');
       allow delete: if isSignedIn() && resource.data.tid == request.auth.uid;
+
+      // Public Stage/Summary read-only docs (signed-in read, teacher write only)
+      match /public/{docId} {
+        allow get: if isSignedIn();
+        allow write: if isSessionTeacher(pin);
+      }
 
       // Teacher Private Layer (Speaker Notes, Answer Key, AI Summary, Traffic Light Stats, Hand Queue)
       // Strictly isolated: ONLY the owning teacher can read or write. Stage & Student are DENIED.
@@ -104,26 +122,36 @@ service cloud.firestore {
         allow write: if isSignedIn()
           && request.auth.uid == deviceId
           && isSessionActiveAndOpen(pin)
-          && request.resource.data.role in ['teacher', 'stage', 'student']
+          && (request.resource.data.role in ['stage', 'student'] || (request.resource.data.role == 'teacher' && isSessionTeacher(pin)))
           && request.resource.data.lastSeen is timestamp;
       }
 
-      // Student Responses (e.g. actId = 'traffic_light')
-      // Enforces Lock state (`isLocked == false`) at database rule level
+      // Student Responses (e.g. actId = 'traffic_light', 'hand_raise', 'mini_board')
+      // Enforces Lock state (`isLocked == false`, except `hand_raise`) at database rule level
       match /responses/{actId}/submissions/{sid} {
         allow read: if isSessionTeacher(pin) || (isSignedIn() && request.auth.uid == sid);
         allow create, update: if isSignedIn()
           && request.auth.uid == sid
           && isSessionActiveAndOpen(pin)
-          && sessionDoc(pin).data.isLocked == false
+          && (sessionDoc(pin).data.isLocked == false || actId == 'hand_raise')
+          && actId.size() >= 1
+          && actId.size() <= 64
           && request.resource.data.sid == sid
+          && request.resource.data.actId == actId
+          && request.resource.data.isApproved == true
+          && request.resource.data.resetNonce is int
           && request.resource.data.answer is string
-          && request.resource.data.answer.size() <= 500;
+          && (
+            (actId == 'mini_board'
+              && request.resource.data.answer.size() <= 45000
+              && request.resource.data.answer.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$'))
+            || (actId != 'mini_board' && request.resource.data.answer.size() <= 500)
+          );
         allow delete: if isSessionTeacher(pin)
           || (isSignedIn()
             && request.auth.uid == sid
             && isSessionActiveAndOpen(pin)
-            && sessionDoc(pin).data.isLocked == false);
+            && (sessionDoc(pin).data.isLocked == false || actId == 'hand_raise'));
       }
 
       // Classroom Events (Teacher owner only)

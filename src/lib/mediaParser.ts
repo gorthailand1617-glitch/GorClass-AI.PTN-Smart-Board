@@ -62,14 +62,18 @@ export function isSafeMediaImageSrc(url: string): boolean {
   return isSafeDroppedImageUrl(url);
 }
 
+const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F]/;
+
 export function isSafeExternalResourceUrl(url: string): boolean {
+  if (typeof url !== 'string' || CONTROL_CHAR_RE.test(url)) return false;
   try {
     const parsed = new URL(url.trim());
     return (
       parsed.protocol === 'https:' &&
       Boolean(parsed.hostname) &&
       !parsed.username &&
-      !parsed.password
+      !parsed.password &&
+      !isPrivateOrLocalHost(parsed.hostname)
     );
   } catch {
     return false;
@@ -314,8 +318,139 @@ export const BROWSER_QUICK_BOOKMARKS: ReadonlyArray<{
 const UNSAFE_SCHEME_RE = /^(javascript|data|vbscript|file|blob|about):/i;
 export const MAX_BROWSER_URL_LENGTH = 2048;
 
+function parseIpv4Part(part: string): number | null {
+  if (!part) return null;
+  if (/^0x[0-9a-f]+$/i.test(part)) {
+    const n = parseInt(part.slice(2), 16);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  if (/^0[0-7]+$/.test(part)) {
+    const n = parseInt(part.slice(1), 8);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  if (/^(?:0|[1-9]\d*)$/.test(part)) {
+    const n = Number(part);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
+
+function parseIpv4ToUint32(host: string): number | null {
+  const parts = host.split('.');
+  if (parts.length === 0 || parts.length > 4) return null;
+  const nums: number[] = [];
+  for (const part of parts) {
+    const n = parseIpv4Part(part);
+    if (n === null) return null;
+    nums.push(n);
+  }
+  const last = nums[nums.length - 1];
+  const limit = 256 ** (5 - nums.length) - 1;
+  if (last > limit) return null;
+  for (let i = 0; i < nums.length - 1; i++) {
+    if (nums[i] > 255) return null;
+  }
+  let value = last;
+  for (let i = 0; i < nums.length - 1; i++) {
+    value += nums[i] * 256 ** (3 - i);
+  }
+  return value >>> 0;
+}
+
+function isPrivateIpv4Uint32(ip: number): boolean {
+  const b0 = (ip >>> 24) & 0xff;
+  const b1 = (ip >>> 16) & 0xff;
+  const b2 = (ip >>> 8) & 0xff;
+  if (b0 === 0) return true; // 0.0.0.0/8
+  if (b0 === 10) return true; // 10.0.0.0/8
+  if (b0 === 100 && b1 >= 64 && b1 <= 127) return true; // 100.64.0.0/10
+  if (b0 === 127) return true; // 127.0.0.0/8
+  if (b0 === 169 && b1 === 254) return true; // 169.254.0.0/16
+  if (b0 === 172 && b1 >= 16 && b1 <= 31) return true; // 172.16.0.0/12
+  if (b0 === 192 && b1 === 0 && b2 === 0) return true; // 192.0.0.0/24
+  if (b0 === 192 && b1 === 0 && b2 === 2) return true; // 192.0.2.0/24
+  if (b0 === 192 && b1 === 168) return true; // 192.168.0.0/16
+  if (b0 === 198 && (b1 === 18 || b1 === 19)) return true; // 198.18.0.0/15
+  if (b0 === 198 && b1 === 51 && b2 === 100) return true; // 198.51.100.0/24
+  if (b0 === 203 && b1 === 0 && b2 === 113) return true; // 203.0.113.0/24
+  if (b0 >= 224) return true; // 224.0.0.0/4 & 240.0.0.0/4
+  return false;
+}
+
+function parseIpv6HexGroups(parts: string[]): number[] | null {
+  const groups: number[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (seg.includes('.')) {
+      if (i !== parts.length - 1) return null;
+      const ipv4 = parseIpv4ToUint32(seg);
+      if (ipv4 === null) return null;
+      groups.push((ipv4 >>> 16) & 0xffff, ipv4 & 0xffff);
+    } else {
+      if (!/^[0-9a-f]{1,4}$/.test(seg)) return null;
+      groups.push(parseInt(seg, 16));
+    }
+  }
+  return groups;
+}
+
+function parseIpv6ToGroups(addr: string): number[] | null {
+  const dcParts = addr.split('::');
+  if (dcParts.length > 2) return null;
+  if (dcParts.length === 2) {
+    const [leftRaw, rightRaw] = dcParts;
+    if (leftRaw.includes('.')) return null;
+    const leftParts = leftRaw ? leftRaw.split(':') : [];
+    const rightParts = rightRaw ? rightRaw.split(':') : [];
+    const leftGroups = parseIpv6HexGroups(leftParts);
+    const rightGroups = parseIpv6HexGroups(rightParts);
+    if (!leftGroups || !rightGroups) return null;
+    const total = leftGroups.length + rightGroups.length;
+    if (total > 7) return null;
+    return [...leftGroups, ...Array<number>(8 - total).fill(0), ...rightGroups];
+  }
+  const groups = parseIpv6HexGroups(addr.split(':'));
+  return groups && groups.length === 8 ? groups : null;
+}
+
+function isPrivateIpv6Groups(g: number[]): boolean {
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = g;
+  const isZeroPrefix = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  // :: and ::1
+  if (isZeroPrefix && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1)) return true;
+  // fe80::/10 link-local
+  if ((g0 & 0xffc0) === 0xfe80) return true;
+  // fc00::/7 unique local
+  if ((g0 & 0xfe00) === 0xfc00) return true;
+  // ff00::/8 multicast
+  if ((g0 & 0xff00) === 0xff00) return true;
+  // 100::/64 discard-only
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  // 2001:db8::/32 documentation
+  if (g0 === 0x2001 && g1 === 0x0db8) return true;
+  // 64:ff9b::/96 and 64:ff9b:1::/48 NAT64
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+  if (g0 === 0x0064 && g1 === 0xff9b && g2 === 0x0001) return true;
+  // 2002::/16 6to4
+  if (g0 === 0x2002) return true;
+  // Embedded IPv4 in ::ffff:0:0/96, ::/96, ::ffff:0:0:0/96
+  const isIpv4Mapped = isZeroPrefix && g5 === 0xffff;
+  const isIpv4Compatible = isZeroPrefix && g5 === 0;
+  const isIpv4Translated = g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0;
+  if (isIpv4Mapped || isIpv4Compatible || isIpv4Translated) {
+    const embeddedIpv4 = ((g6 << 16) | g7) >>> 0;
+    return isPrivateIpv4Uint32(embeddedIpv4);
+  }
+  return false;
+}
+
 export function isPrivateOrLocalHost(hostname: string): boolean {
-  const clean = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const clean = hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/%.*$/, '')
+    .replace(/\.+$/, '');
   if (!clean) return true;
   if (
     clean === 'localhost' ||
@@ -323,28 +458,18 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
     clean.endsWith('.local') ||
     clean.endsWith('.internal') ||
     clean.endsWith('.home.arpa') ||
-    clean === '0.0.0.0' ||
-    clean === '::' ||
-    clean === '::1'
+    clean.endsWith('.localdomain')
   ) {
-    return true;
-  }
-  if (/^(fe[89ab][0-9a-f]:|f[cd][0-9a-f]{2}:|64:ff9b:|2002:|::)/i.test(clean)) {
     return true;
   }
   if (clean.includes(':')) {
-    return false;
+    const groups = parseIpv6ToGroups(clean);
+    if (!groups) return true;
+    return isPrivateIpv6Groups(groups);
   }
-  if (
-    /^127\./.test(clean) ||
-    /^10\./.test(clean) ||
-    /^192\.168\./.test(clean) ||
-    /^169\.254\./.test(clean) ||
-    /^0\./.test(clean) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(clean) ||
-    /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(clean)
-  ) {
-    return true;
+  const ipv4 = parseIpv4ToUint32(clean);
+  if (ipv4 !== null) {
+    return isPrivateIpv4Uint32(ipv4);
   }
   return !clean.includes('.');
 }
@@ -401,6 +526,9 @@ export type ParsedBrowserUrlResult =
     };
 
 export function parseBrowserUrl(rawInput: string): ParsedBrowserUrlResult {
+  if (typeof rawInput !== 'string' || CONTROL_CHAR_RE.test(rawInput)) {
+    return { ok: false, error: 'URL มีอักขระควบคุมที่ไม่อนุญาต' };
+  }
   const trimmed = rawInput.trim();
   if (!trimmed) {
     return { ok: false, error: 'กรุณากรอก URL หรือคำค้นหา' };

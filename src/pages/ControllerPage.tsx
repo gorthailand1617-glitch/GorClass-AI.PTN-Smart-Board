@@ -129,6 +129,7 @@ import {
   sanitizeTextBoxData,
   sortStickyNotesByVotes,
 } from '../lib/canvasHelpers';
+import { shouldTickCanvasClock } from '../lib/clockGate';
 import { downloadAttendanceCsv } from '../lib/csvExport';
 import { STEM_ELEMENT_CATALOG, sanitizeConnectors, sanitizeStemElementData } from '../lib/connectorEngine';
 import { generateDiagramFromOutline } from '../lib/diagramGenerator';
@@ -140,7 +141,6 @@ import {
 } from '../lib/mediaParser';
 import { loadTeacherRoster, pickNextStudent, saveTeacherRoster } from '../lib/namePicker';
 import { transitionLessonPhase } from '../lib/lessonFlow';
-import { renderPdfToSlides } from '../lib/pdfSlides';
 import { computeParticipationSummary, printBrainstormReportPdf } from '../lib/reportExport';
 import { speakThaiAnnouncement } from '../lib/ttsAnnounce';
 import { getTrafficVoteLabel, detectTrafficVoteChanges } from '../lib/trafficLightDiff';
@@ -193,23 +193,92 @@ const DEFAULT_SETTINGS: TeacherSettings = {
 
 const PEN_PRESET_COLORS = ['#22d3ee', '#facc15', '#f43f5e', '#34d399', '#ffffff', '#0f172a'];
 
-function generatePin(): string {
+export function generatePin(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const range = 9000;
+    const limit = Math.floor(0x1_0000_0000 / range) * range;
+    const buf = new Uint32Array(1);
+    let val = 0;
+    do {
+      cryptoObj.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= limit);
+    return String(1000 + (val % range));
+  }
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
+export function isNonCollisionBootError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '').toLowerCase()
+      : '';
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  const combined = `${code} ${msg}`;
+
+  if (
+    combined.includes('pin_in_use') ||
+    combined.includes('pin is already active') ||
+    combined.includes('duplicate key') ||
+    combined.includes('23505') ||
+    combined.includes('already exists') ||
+    combined.includes('already-exists')
+  ) {
+    return false;
+  }
+
+  return (
+    combined.includes('ยังไม่ได้ตั้งค่า') ||
+    combined.includes('not configured') ||
+    combined.includes('missing') ||
+    combined.includes('auth') ||
+    combined.includes('anonymous') ||
+    combined.includes('unauthenticated') ||
+    combined.includes('unauthorized') ||
+    combined.includes('jwt') ||
+    combined.includes('offline') ||
+    combined.includes('network') ||
+    combined.includes('failed to fetch') ||
+    combined.includes('websocket') ||
+    combined.includes('not connected') ||
+    combined.includes('unreachable') ||
+    combined.includes('econnrefused') ||
+    combined.includes('timeout') ||
+    combined.includes('unavailable') ||
+    combined.includes('capacity')
+  );
+}
+
 function getOrCreatePin(): string {
-  const existing = window.localStorage.getItem(ACTIVE_PIN_KEY);
-  if (existing && /^\d{4}$/.test(existing)) return existing;
+  try {
+    const existing = window.localStorage.getItem(ACTIVE_PIN_KEY);
+    if (existing && /^\d{4}$/.test(existing)) return existing;
+  } catch {
+    // Ignore storage read failures
+  }
   const created = generatePin();
-  window.localStorage.setItem(ACTIVE_PIN_KEY, created);
+  try {
+    window.localStorage.setItem(ACTIVE_PIN_KEY, created);
+  } catch {
+    // Ignore storage write failures
+  }
   return created;
 }
 
 function getControllerDeviceId(): string {
-  const existing = window.localStorage.getItem(CONTROLLER_DEVICE_KEY);
-  if (existing) return existing;
+  try {
+    const existing = window.localStorage.getItem(CONTROLLER_DEVICE_KEY);
+    if (existing) return existing;
+  } catch {
+    // Ignore storage read failures
+  }
   const id = `ctrl-${Math.random().toString(36).slice(2, 10)}`;
-  window.localStorage.setItem(CONTROLLER_DEVICE_KEY, id);
+  try {
+    window.localStorage.setItem(CONTROLLER_DEVICE_KEY, id);
+  } catch {
+    // Ignore storage write failures
+  }
   return id;
 }
 
@@ -297,6 +366,9 @@ export function ControllerPage() {
   const [linkErr, setLinkErr] = useState<string | null>(null);
   const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootRetryTick, setBootRetryTick] = useState(0);
+  const skipNextBootForPinRef = useRef<string | null>(null);
   const [undoStack, setUndoStack] = useState<ControllerUndoSnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<ControllerUndoSnapshot[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -383,7 +455,7 @@ export function ControllerPage() {
     await sync.sendHeartbeat(pin, deviceId);
   }, [sync, pin, deviceId]);
 
-  const { isOnline, syncState, syncMode } = useNetworkStatus(sendBeat);
+  const { isOnline, syncState, syncMode } = useNetworkStatus(sendBeat, pin || null);
 
   const pushToast = useCallback((toast: TeacherToastItem) => {
     setToasts((prev) => {
@@ -410,7 +482,13 @@ export function ControllerPage() {
 
   // Boot or resume session
   useEffect(() => {
+    if (skipNextBootForPinRef.current === pin) {
+      skipNextBootForPinRef.current = null;
+      return;
+    }
+
     let active = true;
+    setBootError(null);
     notesHydratedRef.current = false;
     attendancePrimedRef.current = false;
     actPrimedRef.current = false;
@@ -425,6 +503,7 @@ export function ControllerPage() {
 
         let targetPin = pin;
         let created: SessionDoc | null = null;
+        let lastError: unknown = null;
         for (let attempt = 0; attempt < 5; attempt += 1) {
           try {
             created = await sync.createOrResumeSession({
@@ -432,15 +511,35 @@ export function ControllerPage() {
               title: 'GorClass AI Smart Canvas',
               durationHours: 4,
             });
+            lastError = null;
             break;
-          } catch {
+          } catch (err) {
+            lastError = err;
+            if (isNonCollisionBootError(err)) {
+              break;
+            }
             targetPin = generatePin();
           }
         }
 
-        if (!active || !created) return;
+        if (!active) return;
+        if (!created) {
+          const detail =
+            lastError instanceof Error && lastError.message.trim()
+              ? ` (${lastError.message.trim()})`
+              : '';
+          setBootError(
+            `ไม่สามารถเชื่อมต่อหรือสร้างห้องเรียนได้${detail} กรุณาตรวจสอบการตั้งค่า Sync หรือใช้งานโหมดออฟไลน์`,
+          );
+          return;
+        }
         if (targetPin !== pin) {
-          window.localStorage.setItem(ACTIVE_PIN_KEY, targetPin);
+          try {
+            window.localStorage.setItem(ACTIVE_PIN_KEY, targetPin);
+          } catch {
+            // Ignore storage write failures
+          }
+          skipNextBootForPinRef.current = targetPin;
           setPin(targetPin);
         }
         setSession(created);
@@ -456,8 +555,13 @@ export function ControllerPage() {
             updatedAt: Date.now(),
           });
         }
-      } catch {
-        // Offline local fallback handled gracefully
+      } catch (err) {
+        if (!active) return;
+        const detail =
+          err instanceof Error && err.message.trim() ? ` (${err.message.trim()})` : '';
+        setBootError(
+          `ไม่สามารถเชื่อมต่อระบบห้องเรียนได้${detail} กรุณาลองเชื่อมต่อใหม่หรือตรวจสอบการตั้งค่า Sync`,
+        );
       }
     }
 
@@ -465,7 +569,7 @@ export function ControllerPage() {
     return () => {
       active = false;
     };
-  }, [sync, pin]);
+  }, [sync, pin, bootRetryTick]);
 
   // Subscriptions
   useEffect(() => {
@@ -501,10 +605,17 @@ export function ControllerPage() {
     return sync.subscribeTrafficLight(pin, trafficNonce, setTrafficStats);
   }, [sync, pin, trafficNonce]);
 
+  const needsBoardClockTick = shouldTickCanvasClock(
+    board.pages[board.activePageIndex] ?? board.pages[0],
+    nowMs,
+  );
+
   useEffect(() => {
+    if (!needsBoardClockTick) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 250);
     return () => window.clearInterval(id);
-  }, []);
+  }, [needsBoardClockTick]);
 
   // Debounced Private save (notes, answerKey, scores)
   useEffect(() => {
@@ -525,11 +636,12 @@ export function ControllerPage() {
   // Helper: persist Board to Stage
   const commitBoard = useCallback(
     async (nextBoard: CanvasBoardPayload, pushUndoLabel?: string) => {
-      if (pushUndoLabel && session) {
+      const currentSession = sessionRef.current;
+      if (pushUndoLabel && currentSession) {
         setUndoStack((prev) =>
           pushUndo(prev, {
-            stage: structuredClone(session.stage),
-            isLocked: session.isLocked,
+            stage: structuredClone(currentSession.stage),
+            isLocked: currentSession.isLocked,
             label: pushUndoLabel,
             timestamp: Date.now(),
           }),
@@ -537,15 +649,15 @@ export function ControllerPage() {
       }
       boardRef.current = nextBoard;
       setBoard(nextBoard);
-      if (!session) return;
+      if (!currentSession) return;
       await sync.updateStage(pin, {
-        ...session.stage,
+        ...currentSession.stage,
         widget: 'canvas',
         payload: { kind: 'canvas', data: nextBoard },
         updatedAt: Date.now(),
       });
     },
-    [session, sync, pin],
+    [sync, pin],
   );
 
   // Sync Poll counts & Buzzer winners onto active board items automatically when responses change
@@ -1887,6 +1999,7 @@ export function ControllerPage() {
     if (!file) return;
     setStatusBanner('กำลังแปลงสไลด์ PDF...');
     try {
+      const { renderPdfToSlides } = await import('../lib/pdfSlides');
       const rendered = await renderPdfToSlides(file, 30, (cur, total) => {
         setStatusBanner(`กำลังแปลงสไลด์ PDF ${cur}/${total}...`);
       });
@@ -2041,9 +2154,19 @@ export function ControllerPage() {
   };
 
   const handleRotatePin = async () => {
-    if (session) await sync.endSession(session.pin);
+    if (session) {
+      try {
+        await sync.endSession(session.pin);
+      } catch {
+        // Proceed with local PIN rotation even if ending previous remote session fails
+      }
+    }
     const nextPin = generatePin();
-    window.localStorage.setItem(ACTIVE_PIN_KEY, nextPin);
+    try {
+      window.localStorage.setItem(ACTIVE_PIN_KEY, nextPin);
+    } catch {
+      // Ignore storage write failures
+    }
     setUndoStack([]);
     setPickedStudentIds([]);
     setScores({});
@@ -3301,6 +3424,31 @@ export function ControllerPage() {
 
         {/* CENTER FREEFORM BOARD + BOTTOM DRAWING BAR */}
         <main className="relative flex flex-1 flex-col items-center justify-between overflow-hidden rounded-3xl border border-sky-200/80 bg-white/75 p-1.5 shadow-sm backdrop-blur-sm">
+
+          {bootError && (
+            <div
+              role="alert"
+              className="mb-2 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-rose-500 bg-rose-950/95 px-4 py-2.5 text-xs font-bold text-rose-100 shadow-lg"
+            >
+              <span className="flex-1 text-left leading-relaxed">⚠️ {bootError}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBootRetryTick((t) => t + 1)}
+                  className="rounded-xl bg-rose-500 px-3 py-1.5 text-xs font-extrabold text-white shadow hover:bg-rose-400"
+                >
+                  ลองเชื่อมต่อใหม่
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(true)}
+                  className="rounded-xl border border-rose-300/60 bg-slate-900 px-3 py-1.5 text-xs font-extrabold text-rose-100 hover:bg-slate-800"
+                >
+                  ตั้งค่า Sync / โหมดออฟไลน์
+                </button>
+              </div>
+            </div>
+          )}
 
           {(statusBanner || recorder.error) && (
             <div className="mb-1 rounded-full border border-mint bg-mint-soft px-4 py-1 text-xs font-bold text-ink">

@@ -4,109 +4,65 @@
 // Dev By Kru.gorthailand
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  createUserRateLimiter,
+  handleAiProxyRequest,
+  parseAllowedOrigins,
+} from './core.ts';
+
+const rateLimiter = createUserRateLimiter();
 
 Deno.serve(async (req: Request) => {
-  const allowedOrigin = Deno.env.get('ALLOWED_ORIGIN')?.trim();
-  if (!allowedOrigin) {
-    return new Response(JSON.stringify({ error: 'ALLOWED_ORIGIN is not configured.' }), {
-      status: 503,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
+  const allowedOrigins = parseAllowedOrigins(Deno.env.get('ALLOWED_ORIGIN'));
+  const geminiKey = Deno.env.get('GEMINI_API_KEY')?.trim();
+  const geminiModel = Deno.env.get('GEMINI_MODEL')?.trim() || undefined;
+  const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim();
+  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')?.trim();
 
-  const requestOrigin = req.headers.get('Origin');
-  if (requestOrigin && requestOrigin !== allowedOrigin) {
-    return new Response(JSON.stringify({ error: 'Origin not allowed' }), {
-      status: 403,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }
+  return handleAiProxyRequest(req, {
+    allowedOrigins,
+    geminiKey: supabaseUrl && supabaseAnonKey ? geminiKey : undefined,
+    geminiModel,
+    rateLimiter,
+    verifyTeacherOwnership: async (authHeader, pin) => {
+      const supabase = createClient(supabaseUrl!, supabaseAnonKey!, {
+        global: { headers: { Authorization: authHeader } },
+      });
 
-  const corsHeaders = {
-    'Access-Control-Allow-Origin': allowedOrigin,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  };
+      const { data: userData, error: authErr } = await supabase.auth.getUser();
+      if (authErr || !userData.user) {
+        return {
+          ok: false,
+          status: 401,
+          error: 'Invalid session token',
+        };
+      }
 
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
-  }
+      let query = supabase
+        .from('sessions')
+        .select('pin')
+        .eq('tid', userData.user.id)
+        .eq('status', 'active')
+        .gt('expires_at', new Date().toISOString())
+        .limit(1);
 
-  if (req.method !== 'POST') {
-    return new Response(JSON.stringify({ error: 'Method Not Allowed' }), {
-      status: 405,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
+      if (pin) {
+        query = query.eq('pin', pin);
+      }
 
-  const geminiKey = Deno.env.get('GEMINI_API_KEY');
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  if (!geminiKey || !supabaseUrl || !supabaseAnonKey) {
-    return new Response(JSON.stringify({ error: 'AI service is not configured.' }), {
-      status: 503,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
+      const { data: sessions, error: sessionErr } = await query;
+      if (sessionErr || !sessions || sessions.length === 0) {
+        return {
+          ok: false,
+          status: 403,
+          error: 'Active teacher session ownership required',
+        };
+      }
 
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader?.startsWith('Bearer ')) {
-    return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-      status: 401,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
-
-  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: userData, error: authErr } = await supabase.auth.getUser();
-  if (authErr || !userData.user) {
-    return new Response(JSON.stringify({ error: 'Invalid session token' }), {
-      status: 401,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
-
-  const body = (await req.json().catch(() => null)) as {
-    action?: string;
-    topic?: string;
-  } | null;
-
-  const allowedActions = new Set(['summarize_one_minute_paper', 'generate_prompt_variants']);
-  if (
-    body?.action !== undefined &&
-    (typeof body.action !== 'string' || !allowedActions.has(body.action))
-  ) {
-    return new Response(JSON.stringify({ error: 'Unsupported action' }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
-  const action =
-    typeof body?.action === 'string' ? body.action : 'summarize_one_minute_paper';
-
-  if (
-    !body?.topic ||
-    typeof body.topic !== 'string' ||
-    body.topic.trim().length === 0 ||
-    body.topic.length > 500
-  ) {
-    return new Response(JSON.stringify({ error: 'Topic is required (1-500 chars)' }), {
-      status: 400,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  }
-
-  return new Response(
-    JSON.stringify({
-      ok: true,
-      action,
-      note: 'Edge Function verified user JWT; wire Gemini REST call with GEMINI_API_KEY here.',
-    }),
-    {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      return {
+        ok: true,
+        userId: userData.user.id,
+      };
     },
-  );
+  });
 });

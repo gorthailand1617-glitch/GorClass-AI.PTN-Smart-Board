@@ -977,6 +977,7 @@ export function renderWhiteboardCanvas(
   transparentOverlay = false,
   customBgColor?: string,
   camera?: { tx: number; ty: number; scale: number },
+  strokeScaleFactor?: number,
 ): void {
   ctx.clearRect(0, 0, width, height);
 
@@ -1002,7 +1003,7 @@ export function renderWhiteboardCanvas(
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    const scaleFactor = Math.max(0.6, width / 960);
+    const scaleFactor = strokeScaleFactor ?? Math.max(0.6, width / 960);
     if (stroke.tool === 'eraser') {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.strokeStyle = 'rgba(0,0,0,1)';
@@ -1119,30 +1120,76 @@ export function renderWhiteboardCanvas(
   ctx.restore();
 }
 
-export async function exportBoardPageToPng(
+export interface ExportCanvasDeps {
+  createCanvas?: (width: number, height: number) => HTMLCanvasElement;
+  loadImage?: (src: string) => Promise<CanvasImageSource>;
+}
+
+export async function renderBoardPageForExport(
+  ctx: CanvasRenderingContext2D,
   page: CanvasPage,
   width = 1600,
   height = 900,
+  deps?: ExportCanvasDeps,
 ): Promise<void> {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('ไม่สามารถสร้าง Canvas สำหรับส่งออกภาพได้');
+  const createCanvas =
+    deps?.createCanvas ??
+    ((w: number, h: number) => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      return c;
+    });
+  const loadImage =
+    deps?.loadImage ??
+    ((src: string) =>
+      new Promise<CanvasImageSource>((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('load fail'));
+        el.src = src;
+      }));
+  const pageScaleFactor = Math.max(0.6, width / 960);
+
+  const drawItemStrokesOverlay = (
+    strokes: WhiteboardStroke[],
+    ix: number,
+    iy: number,
+    iw: number,
+    ih: number,
+  ) => {
+    if (!Array.isArray(strokes) || strokes.length === 0) return;
+    const offW = Math.max(1, Math.round(iw));
+    const offH = Math.max(1, Math.round(ih));
+    const offCanvas = createCanvas(offW, offH);
+    if (!offCanvas.width) offCanvas.width = offW;
+    if (!offCanvas.height) offCanvas.height = offH;
+    const offCtx = offCanvas.getContext('2d');
+    if (!offCtx) return;
+    renderWhiteboardCanvas(
+      offCtx,
+      offCanvas.width,
+      offCanvas.height,
+      strokes,
+      page.background,
+      true,
+      undefined,
+      undefined,
+      pageScaleFactor,
+    );
+    ctx.drawImage(offCanvas, ix, iy, iw, ih);
+  };
 
   drawBackgroundTemplate(ctx, width, height, page.background, page.backgroundColor);
 
   if (page.backgroundImage && isSafeMediaImageSrc(page.backgroundImage)) {
     try {
-      const bgImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.crossOrigin = 'anonymous';
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('bg load fail'));
-        el.src = page.backgroundImage!;
-      });
-      const iw = Math.max(1, bgImg.width);
-      const ih = Math.max(1, bgImg.height);
+      const bgImg = await loadImage(page.backgroundImage);
+      const rawW = (bgImg as { width?: unknown }).width;
+      const rawH = (bgImg as { height?: unknown }).height;
+      const iw = Math.max(1, typeof rawW === 'number' && Number.isFinite(rawW) ? rawW : 1);
+      const ih = Math.max(1, typeof rawH === 'number' && Number.isFinite(rawH) ? rawH : 1);
       const fit = page.backgroundFit === 'contain' ? 'contain' : 'cover';
       const scale = fit === 'contain' ? Math.min(width / iw, height / ih) : Math.max(width / iw, height / ih);
       const dw = iw * scale;
@@ -1167,17 +1214,14 @@ export async function exportBoardPageToPng(
       isSafeMediaImageSrc(item.data.url)
     ) {
       try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.crossOrigin = 'anonymous';
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('load fail'));
-          el.src = (item.data as { url: string }).url;
-        });
+        const img = await loadImage(item.data.url);
         ctx.drawImage(img, ix, iy, iw, ih);
       } catch {
         ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
         ctx.fillRect(ix, iy, iw, ih);
+      }
+      if (Array.isArray(item.data.annotations) && item.data.annotations.length > 0) {
+        drawItemStrokesOverlay(item.data.annotations, ix, iy, iw, ih);
       }
     } else if (item.data.kind === 'note') {
       ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
@@ -1327,6 +1371,10 @@ export async function exportBoardPageToPng(
       ctx.textBaseline = 'middle';
       ctx.fillText(el.label || meta?.label || 'STEM Element', ix + iw / 2, iy + ih / 2, iw - 16);
       ctx.restore();
+    } else if (item.data.kind === 'drawing') {
+      if (item.data.data.strokes.length > 0) {
+        drawItemStrokesOverlay(item.data.data.strokes, ix, iy, iw, ih);
+      }
     } else {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
       ctx.fillRect(ix, iy, iw, ih);
@@ -1385,14 +1433,38 @@ export async function exportBoardPageToPng(
   }
 
   // Render ink strokes on top
-  const inkCanvas = document.createElement('canvas');
-  inkCanvas.width = width;
-  inkCanvas.height = height;
+  const inkCanvas = createCanvas(width, height);
+  if (!inkCanvas.width) inkCanvas.width = width;
+  if (!inkCanvas.height) inkCanvas.height = height;
   const inkCtx = inkCanvas.getContext('2d');
   if (inkCtx) {
-    renderWhiteboardCanvas(inkCtx, width, height, page.strokes, page.background, true);
+    renderWhiteboardCanvas(
+      inkCtx,
+      width,
+      height,
+      page.strokes,
+      page.background,
+      true,
+      undefined,
+      undefined,
+      pageScaleFactor,
+    );
     ctx.drawImage(inkCanvas, 0, 0);
   }
+}
+
+export async function exportBoardPageToPng(
+  page: CanvasPage,
+  width = 1600,
+  height = 900,
+): Promise<void> {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('ไม่สามารถสร้าง Canvas สำหรับส่งออกภาพได้');
+
+  await renderBoardPageForExport(ctx, page, width, height);
 
   const dataUrl = canvas.toDataURL('image/png');
   const link = document.createElement('a');

@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+export const SOUND_METER_UI_INTERVAL_MS = 66;
+
+export function shouldCommitSoundMeterFrame(
+  lastCommitMs: number,
+  nowMs: number,
+  intervalMs = SOUND_METER_UI_INTERVAL_MS,
+): boolean {
+  return nowMs - lastCommitMs >= intervalMs;
+}
+
 export interface SoundMeterSnapshot {
   isListening: boolean;
   db: number;
@@ -26,8 +36,10 @@ export function useStageSoundMeter() {
   const rafRef = useRef<number | null>(null);
   const peakRef = useRef<number>(32);
   const smoothDbRef = useRef<number>(32);
+  const lastCommitRef = useRef<number>(-SOUND_METER_UI_INTERVAL_MS);
 
   const stopListening = useCallback(() => {
+    lastCommitRef.current = -SOUND_METER_UI_INTERVAL_MS;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -87,8 +99,9 @@ export function useStageSoundMeter() {
       const freqData = new Uint8Array(analyser.frequencyBinCount);
       peakRef.current = 35;
       smoothDbRef.current = 35;
+      lastCommitRef.current = -SOUND_METER_UI_INTERVAL_MS;
 
-      const tick = () => {
+      const tick = (frameTime?: number) => {
         analyser.getByteTimeDomainData(timeData);
         analyser.getByteFrequencyData(freqData);
 
@@ -110,20 +123,25 @@ export function useStageSoundMeter() {
           peakRef.current = Math.max(30, peakRef.current - 0.08);
         }
 
-        const bars: number[] = [];
-        const stride = Math.max(1, Math.floor(freqData.length / 24));
-        for (let b = 0; b < 16; b += 1) {
-          const val = freqData[b * stride] ?? 0;
-          bars.push(Math.max(8, Math.round((val / 255) * 100)));
-        }
+        const now = typeof frameTime === 'number' ? frameTime : performance.now();
+        if (shouldCommitSoundMeterFrame(lastCommitRef.current, now)) {
+          lastCommitRef.current = now;
 
-        setState({
-          isListening: true,
-          db: roundedDb,
-          peakDb: Math.round(peakRef.current),
-          bars,
-          error: null,
-        });
+          const bars: number[] = [];
+          const stride = Math.max(1, Math.floor(freqData.length / 24));
+          for (let b = 0; b < 16; b += 1) {
+            const val = freqData[b * stride] ?? 0;
+            bars.push(Math.max(8, Math.round((val / 255) * 100)));
+          }
+
+          setState({
+            isListening: true,
+            db: roundedDb,
+            peakDb: Math.round(peakRef.current),
+            bars,
+            error: null,
+          });
+        }
 
         rafRef.current = requestAnimationFrame(tick);
       };

@@ -150,6 +150,43 @@ function requireClient() {
   return client;
 }
 
+const MINI_BOARD_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_MINI_BOARD_LENGTH = 45_000;
+
+function normalizeActivityId(actId: string): string {
+  const clean = actId.trim().slice(0, 64);
+  if (!clean) {
+    throw new Error('Invalid activity ID');
+  }
+  return clean;
+}
+
+function normalizeActivityAnswer(cleanActId: string, answer: string): string {
+  if (cleanActId === 'mini_board') {
+    const trimmed = answer.trim();
+    if (!trimmed || trimmed.length > MAX_MINI_BOARD_LENGTH || !MINI_BOARD_DATA_URL_RE.test(trimmed)) {
+      throw new Error('รูปภาพ Mini Board ไม่ถูกต้องหรือมีขนาดใหญ่เกินกำหนด');
+    }
+    return trimmed;
+  }
+  return answer.slice(0, 500);
+}
+
+function sanitizePrivateScores(scores: Record<string, number> | undefined): Record<string, number> {
+  const sanitized: Record<string, number> = {};
+  if (!scores || typeof scores !== 'object') return sanitized;
+  let count = 0;
+  for (const [rawKey, rawVal] of Object.entries(scores)) {
+    if (count >= 200) break;
+    const key = String(rawKey).trim().slice(0, 64);
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (typeof rawVal !== 'number' || !Number.isFinite(rawVal)) continue;
+    sanitized[key] = Math.max(-9999, Math.min(9999, Math.trunc(rawVal)));
+    count += 1;
+  }
+  return sanitized;
+}
+
 type RealtimeChannelLike = ReturnType<ReturnType<typeof requireClient>['channel']>;
 
 /**
@@ -163,6 +200,7 @@ function attachSessionBroadcastAndDb(
   pin: string,
   initialFetch: (emit: (s: SessionDoc | null) => void) => Promise<void>,
   onChange: (session: SessionDoc | null) => void,
+  options?: { retryOnNullMs?: number; maxNullRetries?: number },
 ): UnsubscribeFn {
   let active = true;
   let latestSession: SessionDoc | null = null;
@@ -172,7 +210,9 @@ function attachSessionBroadcastAndDb(
   let trustedKeyJson = '';
   const mediaCache = new Map<string, string>();
   let pendingCompactStage: StageState | null = null;
-  let missingFetchTimer: number | null = null;
+  let missingFetchTimer: ReturnType<typeof setTimeout> | null = null;
+  let nullRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  let nullRetryCount = 0;
   let verifyChain: Promise<void> = Promise.resolve();
 
   const enqueueVerify = (task: () => Promise<void>) => {
@@ -181,12 +221,34 @@ function attachSessionBroadcastAndDb(
 
   const scheduleFallbackFetch = () => {
     if (missingFetchTimer !== null) return;
-    missingFetchTimer = window.setTimeout(() => {
+    missingFetchTimer = setTimeout(() => {
       missingFetchTimer = null;
       if (active) {
         void initialFetch(emitDbSession);
       }
     }, 250);
+  };
+
+  const clearNullRetry = () => {
+    if (nullRetryTimer !== null) {
+      clearTimeout(nullRetryTimer);
+      nullRetryTimer = null;
+    }
+    nullRetryCount = 0;
+  };
+
+  const scheduleNullRetry = () => {
+    const retryMs = options?.retryOnNullMs;
+    const maxRetries = options?.maxNullRetries ?? 10;
+    if (!retryMs || !active || latestSession !== null) return;
+    if (nullRetryTimer !== null || nullRetryCount >= maxRetries) return;
+    nullRetryCount += 1;
+    nullRetryTimer = setTimeout(() => {
+      nullRetryTimer = null;
+      if (active && latestSession === null) {
+        void initialFetch(emitDbSession);
+      }
+    }, retryMs);
   };
 
   const emitDbSession = (next: SessionDoc | null) => {
@@ -197,8 +259,10 @@ function attachSessionBroadcastAndDb(
       trustedKeyJson = '';
       pendingCompactStage = null;
       onChange(null);
+      scheduleNullRetry();
       return;
     }
+    clearNullRetry();
     if (next.stage?.teacherPubKey && typeof next.stage.teacherPubKey === 'object') {
       const nextJson = JSON.stringify(next.stage.teacherPubKey);
       if (nextJson !== trustedKeyJson) {
@@ -377,9 +441,10 @@ function attachSessionBroadcastAndDb(
   return () => {
     active = false;
     if (missingFetchTimer !== null) {
-      window.clearTimeout(missingFetchTimer);
+      clearTimeout(missingFetchTimer);
       missingFetchTimer = null;
     }
+    clearNullRetry();
     void sb.removeChannel(dbChannel);
     void sb.removeChannel(liveChannel);
   };
@@ -401,13 +466,15 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
   const pendingStageWrites = new Map<
     string,
     {
-      timer: number | null;
+      timer: ReturnType<typeof setTimeout> | null;
       latestStage: StageState | null;
       lastCommittedStage: StageState | null;
       inFlight: boolean;
       inFlightPromise: Promise<void> | null;
     }
   >();
+  const privateStatsCache = new Map<string, TrafficLightStats>();
+  const privateListeners = new Map<string, Set<(priv: PrivateTeacherDoc | null) => void>>();
 
   const getKnownMediaRefs = (pin: string): Set<string> => {
     let refs = knownMediaRefsByPin.get(pin);
@@ -636,13 +703,13 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       const q = getWriteEntry(pin);
       q.latestStage = sanitized;
       if (q.timer !== null) {
-        window.clearTimeout(q.timer);
+        clearTimeout(q.timer);
         q.timer = null;
       }
       if (newBlobs.length > 0) {
         void flushStageDb(sb, pin);
       } else {
-        q.timer = window.setTimeout(() => {
+        q.timer = setTimeout(() => {
           q.timer = null;
           void flushStageDb(sb, pin);
         }, 350);
@@ -654,7 +721,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       const sb = requireClient();
       const q = getWriteEntry(pin);
       if (q.timer !== null) {
-        window.clearTimeout(q.timer);
+        clearTimeout(q.timer);
         q.timer = null;
       }
       while (q.inFlightPromise) {
@@ -690,7 +757,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       const sb = requireClient();
       const q = getWriteEntry(pin);
       if (q.timer !== null) {
-        window.clearTimeout(q.timer);
+        clearTimeout(q.timer);
         q.timer = null;
       }
       while (q.inFlightPromise) {
@@ -747,7 +814,7 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
       const sb = requireClient();
       const q = pendingStageWrites.get(pin);
       if (q?.timer !== null && q?.timer !== undefined) {
-        window.clearTimeout(q.timer);
+        clearTimeout(q.timer);
       }
       if (q?.inFlightPromise) {
         await q.inFlightPromise.catch(() => {});
@@ -771,27 +838,63 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async savePrivateData(pin, tid, patch): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
+      const cacheKey = `${pin}:${tid}`;
       const updates: Record<string, unknown> = {
         pin,
         tid,
         updated_at: new Date().toISOString(),
       };
-      if (patch.notes !== undefined) updates.notes = patch.notes;
-      if (patch.answerKey !== undefined) updates.answer_key = patch.answerKey;
-      if (patch.aiSummary !== undefined) updates.ai_summary = patch.aiSummary;
+      if (patch.notes !== undefined) updates.notes = String(patch.notes).slice(0, 5000);
+      if (patch.answerKey !== undefined) updates.answer_key = String(patch.answerKey).slice(0, 2000);
+      if (patch.aiSummary !== undefined) updates.ai_summary = String(patch.aiSummary).slice(0, 5000);
       if (patch.scores !== undefined) {
+        const sanitizedScores = sanitizePrivateScores(patch.scores);
+        let baseStats = privateStatsCache.get(cacheKey);
+        if (!baseStats) {
+          const { data: existingRow } = await sb
+            .from('session_private')
+            .select('traffic_light_stats')
+            .eq('pin', pin)
+            .eq('tid', tid)
+            .maybeSingle<{ traffic_light_stats?: TrafficLightStats }>();
+          if (existingRow?.traffic_light_stats) {
+            baseStats = {
+              green: Number(existingRow.traffic_light_stats.green ?? 0),
+              yellow: Number(existingRow.traffic_light_stats.yellow ?? 0),
+              red: Number(existingRow.traffic_light_stats.red ?? 0),
+              total: Number(existingRow.traffic_light_stats.total ?? 0),
+              resetNonce: Number(existingRow.traffic_light_stats.resetNonce ?? 0),
+            };
+            privateStatsCache.set(cacheKey, baseStats);
+          }
+        }
         updates.traffic_light_stats = {
-          green: 0,
-          yellow: 0,
-          red: 0,
-          total: 0,
-          resetNonce: 0,
-          scores: patch.scores,
+          green: baseStats?.green ?? 0,
+          yellow: baseStats?.yellow ?? 0,
+          red: baseStats?.red ?? 0,
+          total: baseStats?.total ?? 0,
+          resetNonce: baseStats?.resetNonce ?? 0,
+          scores: sanitizedScores,
         };
       }
 
-      const { error } = await sb.from('session_private').upsert(updates, { onConflict: 'pin,tid' });
+      const { data, error } = await sb
+        .from('session_private')
+        .upsert(updates, { onConflict: 'pin,tid' })
+        .select('*')
+        .single<SupabasePrivateRow>();
       if (error) throw new Error('ไม่สามารถบันทึกข้อมูลส่วนตัวได้');
+      if (data) {
+        const mapped = mapPrivateRow(data);
+        privateStatsCache.set(cacheKey, {
+          green: mapped.trafficLightStats.green,
+          yellow: mapped.trafficLightStats.yellow,
+          red: mapped.trafficLightStats.red,
+          total: mapped.trafficLightStats.total,
+          resetNonce: mapped.trafficLightStats.resetNonce,
+        });
+        privateListeners.get(cacheKey)?.forEach((fn) => fn(mapped));
+      }
     },
 
     subscribeSession(pin: string, onChange: (session: SessionDoc | null) => void): UnsubscribeFn {
@@ -829,7 +932,11 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
             }
           },
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            void refresh();
+          }
+        });
 
       return () => {
         active = false;
@@ -840,7 +947,28 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     subscribePrivateData(pin, tid, onChange): UnsubscribeFn {
       const sb = requireClient();
       let active = true;
-      void (async () => {
+      const cacheKey = `${pin}:${tid}`;
+      let listeners = privateListeners.get(cacheKey);
+      if (!listeners) {
+        listeners = new Set();
+        privateListeners.set(cacheKey, listeners);
+      }
+      listeners.add(onChange);
+
+      const retryDelays = [500, 1500, 3000];
+      let retryIdx = 0;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const scheduleRetry = () => {
+        if (!active || retryIdx >= retryDelays.length || retryTimer !== null) return;
+        const delay = retryDelays[retryIdx++];
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (active) void load();
+        }, delay);
+      };
+
+      const load = async () => {
         try {
           await ensureSupabaseAnonymousAuth();
           const { data, error } = await sb
@@ -849,14 +977,43 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
             .eq('pin', pin)
             .eq('tid', tid)
             .maybeSingle<SupabasePrivateRow>();
-          if (error || !active) return;
-          onChange(data ? mapPrivateRow(data) : null);
+          if (!active) return;
+          if (error || !data) {
+            if (retryIdx < retryDelays.length) {
+              scheduleRetry();
+            } else if (!error) {
+              onChange(null);
+            }
+            return;
+          }
+          const mapped = mapPrivateRow(data);
+          privateStatsCache.set(cacheKey, {
+            green: mapped.trafficLightStats.green,
+            yellow: mapped.trafficLightStats.yellow,
+            red: mapped.trafficLightStats.red,
+            total: mapped.trafficLightStats.total,
+            resetNonce: mapped.trafficLightStats.resetNonce,
+          });
+          onChange(mapped);
         } catch {
-          // Ignore transient auth/network errors on initial subscription
+          scheduleRetry();
         }
-      })();
+      };
+
+      void load();
       return () => {
         active = false;
+        if (retryTimer !== null) {
+          clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        const current = privateListeners.get(cacheKey);
+        if (current) {
+          current.delete(onChange);
+          if (current.size === 0) {
+            privateListeners.delete(cacheKey);
+          }
+        }
       };
     },
 
@@ -898,7 +1055,11 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
             void refresh();
           },
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            void refresh();
+          }
+        });
 
       return () => {
         active = false;
@@ -938,7 +1099,11 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
             void refresh();
           },
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            void refresh();
+          }
+        });
 
       return () => {
         active = false;
@@ -986,11 +1151,24 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'session_responses', filter: `pin=eq.${pin}` },
-          () => {
+          (payload) => {
+            if (!active) return;
+            const newActId = (payload.new as { act_id?: unknown } | undefined)?.act_id;
+            const oldActId = (payload.old as { act_id?: unknown } | undefined)?.act_id;
+            if (payload.eventType === 'DELETE') {
+              if (typeof oldActId === 'string' && oldActId !== 'traffic_light') return;
+              void refresh();
+              return;
+            }
+            if (typeof newActId === 'string' && newActId !== 'traffic_light') return;
             void refresh();
           },
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            void refresh();
+          }
+        });
 
       return () => {
         active = false;
@@ -1034,11 +1212,24 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'session_responses', filter: `pin=eq.${pin}` },
-          () => {
+          (payload) => {
+            if (!active) return;
+            const newActId = (payload.new as { act_id?: unknown } | undefined)?.act_id;
+            const oldActId = (payload.old as { act_id?: unknown } | undefined)?.act_id;
+            if (payload.eventType === 'DELETE') {
+              if (typeof oldActId === 'string' && oldActId === 'traffic_light') return;
+              void refresh();
+              return;
+            }
+            if (typeof newActId === 'string' && newActId === 'traffic_light') return;
             void refresh();
           },
         )
-        .subscribe();
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED' && active) {
+            void refresh();
+          }
+        });
 
       return () => {
         active = false;
@@ -1047,11 +1238,13 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     },
 
     async clearActivityResponses(pin: string, actId: string, sid?: string): Promise<void> {
+      const cleanActId = normalizeActivityId(actId);
+      const cleanSid = sid?.trim().slice(0, 64);
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
-      let q = sb.from('session_responses').delete().eq('pin', pin).eq('act_id', actId);
-      if (sid) {
-        q = q.eq('sid', sid);
+      let q = sb.from('session_responses').delete().eq('pin', pin).eq('act_id', cleanActId);
+      if (cleanSid) {
+        q = q.eq('sid', cleanSid);
       }
       const { error } = await q;
       if (error) throw new Error('ไม่สามารถล้างข้อมูลกิจกรรมได้');
@@ -1060,18 +1253,39 @@ export function createSupabaseControllerSync(): ControllerSyncClient {
     async resetTrafficLight(pin: string, nextNonce: number): Promise<void> {
       await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
-      const { data, error: readErr } = await sb
-        .from('sessions')
-        .select('stage')
-        .eq('pin', pin)
-        .maybeSingle<{ stage: StageState }>();
-      if (readErr) throw new Error('ไม่สามารถอ่านสถานะห้องเรียนได้');
-      if (data) {
+      const q = getWriteEntry(pin);
+      if (q.timer !== null) {
+        clearTimeout(q.timer);
+        q.timer = null;
+      }
+      while (q.inFlightPromise) {
+        await q.inFlightPromise.catch(() => {});
+      }
+      let baseStage = q.latestStage ?? q.lastCommittedStage;
+      if (!baseStage) {
+        const { data, error: readErr } = await sb
+          .from('sessions')
+          .select('stage')
+          .eq('pin', pin)
+          .maybeSingle<{ stage: StageState }>();
+        if (readErr) throw new Error('ไม่สามารถอ่านสถานะห้องเรียนได้');
+        baseStage = data?.stage ?? null;
+      }
+      if (baseStage) {
+        const normalizedNonce = Number.isInteger(nextNonce) ? nextNonce : 0;
+        const nextStage = await withPubKey(
+          sanitizeStageForPublic({
+            ...baseStage,
+            trafficResetNonce: normalizedNonce,
+            updatedAt: Date.now(),
+          }),
+        );
+        q.latestStage = null;
+        q.lastCommittedStage = nextStage;
+        queueCompactStageBroadcast(sb, pin, 'session_meta', nextStage);
         const { error: updErr } = await sb
           .from('sessions')
-          .update({
-            stage: { ...data.stage, trafficResetNonce: nextNonce, updatedAt: Date.now() },
-          })
+          .update({ stage: nextStage })
           .eq('pin', pin);
         if (updErr) throw new Error('ไม่สามารถรีเซ็ต Traffic Light ได้');
       }
@@ -1152,15 +1366,53 @@ export function createSupabaseStageSync(): StageSyncClient {
           }
         },
         onChange,
+        { retryOnNullMs: 3000, maxNullRetries: 10 },
       );
     },
 
     subscribeAttendanceSummary(
-      _pin: string,
+      pin: string,
       onChange: (summary: PublicAttendanceSummary) => void,
     ): UnsubscribeFn {
-      onChange({ count: 0, recentNicknames: [] });
-      return () => {};
+      const sb = requireClient();
+      let active = true;
+
+      const poll = async () => {
+        try {
+          await ensureSupabaseAnonymousAuth();
+          const { data, error } = await sb.rpc('get_attendance_summary', { p_pin: pin });
+          if (error || !active || !data) return;
+          const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
+          if (!row) return;
+          const count = typeof row.count === 'number' && Number.isFinite(row.count) ? row.count : 0;
+          const rawRecent = Array.isArray(row.recentNicknames)
+            ? row.recentNicknames
+            : Array.isArray(row.recent_nicknames)
+              ? row.recent_nicknames
+              : [];
+          const recentNicknames = rawRecent.slice(0, 8).map((item) => {
+            const r = (item ?? {}) as Record<string, unknown>;
+            return {
+              no: String(r.no ?? ''),
+              nickname: String(r.nickname ?? ''),
+              joinedAt: toMs((r.joinedAt ?? r.joined_at) as string | number | undefined),
+            };
+          });
+          onChange({ count, recentNicknames });
+        } catch {
+          // Ignore transient auth/RPC errors gracefully
+        }
+      };
+
+      void poll();
+      const timer = setInterval(() => {
+        if (active) void poll();
+      }, 4000);
+
+      return () => {
+        active = false;
+        clearInterval(timer);
+      };
     },
 
     async sendStageHeartbeat(pin: string, _deviceId: string): Promise<void> {
@@ -1303,16 +1555,18 @@ export function createSupabaseStudentSync(): StudentSyncClient {
       answer: string,
       resetNonce = 0,
     ): Promise<void> {
+      const cleanActId = normalizeActivityId(actId);
+      const cleanAnswer = normalizeActivityAnswer(cleanActId, answer);
       const uid = await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
       const { error } = await sb.from('session_responses').upsert(
         {
           pin,
-          act_id: actId.slice(0, 64),
+          act_id: cleanActId,
           sid: uid,
-          answer: answer.slice(0, 500),
+          answer: cleanAnswer,
           is_approved: true,
-          reset_nonce: resetNonce,
+          reset_nonce: Number.isInteger(resetNonce) ? resetNonce : 0,
           ts: new Date().toISOString(),
         },
         { onConflict: 'pin,act_id,sid' },
@@ -1323,13 +1577,14 @@ export function createSupabaseStudentSync(): StudentSyncClient {
     },
 
     async clearActivityResponse(pin: string, actId: string, _sid: string): Promise<void> {
+      const cleanActId = normalizeActivityId(actId);
       const uid = await ensureSupabaseAnonymousAuth();
       const sb = requireClient();
       const { error } = await sb
         .from('session_responses')
         .delete()
         .eq('pin', pin)
-        .eq('act_id', actId)
+        .eq('act_id', cleanActId)
         .eq('sid', uid);
       if (error) {
         throw new Error('ไม่สามารถยกเลิกสถานะได้');

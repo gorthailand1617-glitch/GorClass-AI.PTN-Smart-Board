@@ -360,20 +360,4 @@ export function playSoundAlertBeep(): void {
   }
 }
 
-export function speakThai(text: string): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'th-TH';
-    utterance.rate = 0.98;
-    const voices = window.speechSynthesis.getVoices();
-    const thaiVoice = voices.find((v) => v.lang.toLowerCase().startsWith('th'));
-    if (thaiVoice) {
-      utterance.voice = thaiVoice;
-    }
-    window.speechSynthesis.speak(utterance);
-  } catch {
-    // Ignore speech synthesis errors on unsupported browsers
-  }
-}
+export { speakThai } from './ttsAnnounce';

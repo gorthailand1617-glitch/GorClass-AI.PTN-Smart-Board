@@ -27,6 +27,7 @@ import { StageSyncSelector } from '../components/StageSyncSelector';
 import { WhiteboardCanvas } from '../components/WhiteboardCanvas';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { useStageSoundMeter } from '../hooks/useStageSoundMeter';
+import { shouldTickStageClock } from '../lib/clockGate';
 import { loadTeacherRoster, pickNextStudent } from '../lib/namePicker';
 import {
   TIMER_PRESETS,
@@ -110,7 +111,10 @@ export function StagePage() {
     await sync.sendStageHeartbeat(activePin, deviceId);
   }, [sync, activePin, deviceId, offlineStandby]);
 
-  const { isOnline, syncState, syncMode } = useNetworkStatus(sendBeat);
+  const { isOnline, syncState, syncMode } = useNetworkStatus(
+    sendBeat,
+    activePin && !offlineStandby ? activePin : null,
+  );
 
   useEffect(() => {
     const candidate =
@@ -145,17 +149,32 @@ export function StagePage() {
     };
   }, [sync]);
 
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 200);
-    return () => window.clearInterval(id);
-  }, []);
-
   // Active Timer calculation (synced or offline standby)
   const activeTimerPayload: TimerPayload | null = offlineStandby
     ? localTimer
     : session?.stage.payload.kind === 'timer'
       ? session.stage.payload.data
       : null;
+
+  const activeCanvasPage =
+    !offlineStandby && session?.stage.payload.kind === 'canvas'
+      ? (session.stage.payload.data.pages[session.stage.payload.data.activePageIndex] ??
+        session.stage.payload.data.pages[0])
+      : undefined;
+
+  const needsClockTick = shouldTickStageClock({
+    activeTimerPayload,
+    activeCanvasPage,
+    offlineStandby,
+    nowMs,
+  });
+
+  useEffect(() => {
+    if (!needsClockTick) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 200);
+    return () => window.clearInterval(id);
+  }, [needsClockTick]);
 
   const computedTimer = useMemo(
     () => (activeTimerPayload ? computeTimerDisplay(activeTimerPayload, nowMs) : null),
@@ -220,14 +239,29 @@ export function StagePage() {
         (it) => it.type === 'sound',
       ),
   );
+  const { isListening: soundMeterListening, stopListening: stopSoundMeter } = soundMeter;
   useEffect(() => {
     const isSoundActive =
       (offlineStandby && offlineTool === 'sound') ||
       (!offlineStandby && (activeWidget === 'sound' || hasCanvasSoundWidget));
-    if (!isSoundActive && soundMeter.isListening) {
-      soundMeter.stopListening();
+    if (!isSoundActive && soundMeterListening) {
+      stopSoundMeter();
     }
-  }, [offlineStandby, offlineTool, activeWidget, hasCanvasSoundWidget, soundMeter]);
+  }, [
+    offlineStandby,
+    offlineTool,
+    activeWidget,
+    hasCanvasSoundWidget,
+    soundMeterListening,
+    stopSoundMeter,
+  ]);
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
 
   const toggleFullscreen = async () => {
     if (!document.fullscreenElement) {

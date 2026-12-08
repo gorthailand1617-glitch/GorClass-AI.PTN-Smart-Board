@@ -91,17 +91,24 @@ const ALLOWED_TOOLS = new Set<WhiteboardTool>([
   'circle',
 ]);
 
-function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
+function sanitizeStrokes(
+  raw: unknown,
+  opts?: { maxStrokes?: number; maxPoints?: number; minCoord?: number; maxCoord?: number },
+): WhiteboardStroke[] {
   if (!Array.isArray(raw)) return [];
+  const maxStrokes = opts?.maxStrokes ?? 300;
+  const maxPoints = opts?.maxPoints ?? 500;
+  const minCoord = opts?.minCoord ?? -4;
+  const maxCoord = opts?.maxCoord ?? 5;
   const result: WhiteboardStroke[] = [];
-  for (const s of raw.slice(0, 300)) {
+  for (const s of raw.slice(0, maxStrokes)) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) continue;
     const stroke = s as Partial<WhiteboardStroke>;
     if (!ALLOWED_TOOLS.has(stroke.tool as WhiteboardTool) || !Array.isArray(stroke.points)) {
       continue;
     }
     const pts: Array<[number, number]> = [];
-    for (const pt of stroke.points.slice(0, 500)) {
+    for (const pt of stroke.points.slice(0, maxPoints)) {
       if (
         Array.isArray(pt) &&
         pt.length >= 2 &&
@@ -110,7 +117,7 @@ function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
         Number.isFinite(pt[0]) &&
         Number.isFinite(pt[1])
       ) {
-        pts.push([Math.max(-4, Math.min(5, pt[0])), Math.max(-4, Math.min(5, pt[1]))]);
+        pts.push([Math.max(minCoord, Math.min(maxCoord, pt[0])), Math.max(minCoord, Math.min(maxCoord, pt[1]))]);
       }
     }
     if (pts.length === 0) continue;
@@ -123,9 +130,9 @@ function sanitizeStrokes(raw: unknown): WhiteboardStroke[] {
           )
         : undefined;
     result.push({
-      id: typeof stroke.id === 'string' ? stroke.id.slice(0, 64) : `st-${result.length}`,
+      id: typeof stroke.id === 'string' && stroke.id.trim() ? stroke.id.trim().slice(0, 64) : `st-${result.length}`,
       tool: stroke.tool as WhiteboardTool,
-      color: typeof stroke.color === 'string' ? stroke.color.slice(0, 32) : '#22d3ee',
+      color: sanitizeHexColor(stroke.color) ?? '#22d3ee',
       width:
         typeof stroke.width === 'number' && Number.isFinite(stroke.width)
           ? Math.max(1, Math.min(40, stroke.width))
@@ -403,17 +410,12 @@ function sanitizeCanvasItemOnImport(raw: unknown): CanvasItem | null {
       },
     };
   } else if (itemData.kind === 'drawing') {
-    const rawStrokes = Array.isArray(itemData.data?.strokes) ? itemData.data.strokes : [];
-    const safeStrokes = rawStrokes.slice(0, 50).map((s) => ({
-      ...s,
-      id: typeof s.id === 'string' && s.id ? s.id : `ds-${Math.random().toString(36).slice(2, 8)}`,
-      points: Array.isArray(s.points)
-        ? s.points.slice(0, 600).map((p) => [
-            Math.max(-0.2, Math.min(1.2, Number(p[0]) || 0)),
-            Math.max(-0.2, Math.min(1.2, Number(p[1]) || 0)),
-          ] as [number, number])
-        : [],
-    }));
+    const safeStrokes = sanitizeStrokes(itemData.data?.strokes, {
+      maxStrokes: 50,
+      maxPoints: 600,
+      minCoord: -0.2,
+      maxCoord: 1.2,
+    });
     nextItem.data = {
       kind: 'drawing',
       data: { strokes: safeStrokes },

@@ -28,6 +28,7 @@ import { StudentMiniBoardPad } from '../components/StudentMiniBoardPad';
 import { StudentPresenterDeck } from '../components/StudentPresenterDeck';
 import { useNetworkStatus } from '../hooks/useNetworkStatus';
 import { extractActiveStudentActivities, hashStudentPresenter, STICKY_NOTE_COLORS } from '../lib/canvasHelpers';
+import { createTimeoutRegistry, shouldTickStudentClock } from '../lib/clockGate';
 import { isSafeExternalResourceUrl } from '../lib/mediaParser';
 import { computeTimerDisplay, formatMmSs } from '../lib/timerEngine';
 import { exportBoardPageToPng } from '../lib/whiteboardEngine';
@@ -105,6 +106,9 @@ export function StudentPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const lastNonceRef = useRef<number>(0);
+  const timedFlagsRef = useRef(createTimeoutRegistry());
+
+  useEffect(() => () => timedFlagsRef.current.clearAll(), []);
 
   useEffect(() => {
     if (!joined) {
@@ -131,7 +135,10 @@ export function StudentPage() {
     await sync.sendStudentHeartbeat(joined.pin, joined.sid);
   }, [sync, joined]);
 
-  const { isOnline, syncState, syncMode } = useNetworkStatus(sendBeat);
+  const { isOnline, syncState, syncMode } = useNetworkStatus(
+    sendBeat,
+    joined ? `${joined.pin}:${joined.sid}` : null,
+  );
 
   // Re-sync attendance silently if resuming from sessionStorage
   useEffect(() => {
@@ -146,10 +153,30 @@ export function StudentPage() {
     return () => unsub();
   }, [sync, joined]);
 
+  const isPresenterOrCoBoardVisible = useMemo(() => {
+    if (!joined || session?.stage.payload.kind !== 'canvas') return false;
+    const board = session.stage.payload.data;
+    const myHash = hashStudentPresenter(joined.pin, joined.sid);
+    if (board.presenter?.presenterHash === myHash) return true;
+    const co = board.coBoard;
+    if (!co || co.mode === 'view_only') return false;
+    return co.mode === 'all' || (co.mode === 'selected' && co.allowedHashes.includes(myHash));
+  }, [joined, session]);
+
+  const needsClockTick = shouldTickStudentClock({
+    joined: Boolean(joined),
+    session,
+    isPresenterOrCoBoardVisible,
+    stickyCooldownUntil,
+    nowMs,
+  });
+
   useEffect(() => {
+    if (!needsClockTick) return;
+    setNowMs(Date.now());
     const id = window.setInterval(() => setNowMs(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, []);
+  }, [needsClockTick]);
 
   const handleJoin = async (e: FormEvent) => {
     e.preventDefault();
@@ -232,7 +259,7 @@ export function StudentPage() {
     } catch {
       setHandRaised(!next);
       setActivityFeedback('ไม่สามารถส่งสัญญาณยกมือได้ในขณะนี้');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     }
   };
 
@@ -240,7 +267,7 @@ export function StudentPage() {
     if (!joined || !session) return;
     await sync.submitActivityResponse(joined.pin, 'mini_board', joined.sid, dataUrl);
     setMiniBoardSent(true);
-    window.setTimeout(() => setMiniBoardSent(false), 2600);
+    timedFlagsRef.current.schedule('miniBoardSent', () => setMiniBoardSent(false), 2600);
   };
 
   const handleSubmitPrivateQuestion = async (e: FormEvent) => {
@@ -253,10 +280,10 @@ export function StudentPage() {
       await sync.submitActivityResponse(joined.pin, 'private_qa', joined.sid, trimmed);
       setPrivateQuestion('');
       setPrivateQuestionSent(true);
-      window.setTimeout(() => setPrivateQuestionSent(false), 2600);
+      timedFlagsRef.current.schedule('privateQuestionSent', () => setPrivateQuestionSent(false), 2600);
     } catch {
       setActivityFeedback('ไม่สามารถส่งคำถามถึงครูได้ในขณะนี้');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     } finally {
       setPrivateQuestionSending(false);
     }
@@ -269,7 +296,7 @@ export function StudentPage() {
       await sync.submitActivityResponse(joined.pin, `poll:${itemId}`, joined.sid, optionId, resetNonce);
     } catch {
       setActivityFeedback('ส่งคำตอบโหวตไม่สำเร็จ (ครูล็อกคำตอบแล้ว)');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     }
   };
 
@@ -281,10 +308,14 @@ export function StudentPage() {
       await sync.submitActivityResponse(joined.pin, `comment:${itemId}`, joined.sid, text, resetNonce);
       setCommentDrafts((prev) => ({ ...prev, [itemId]: '' }));
       setCommentSent((prev) => ({ ...prev, [itemId]: true }));
-      window.setTimeout(() => setCommentSent((prev) => ({ ...prev, [itemId]: false })), 2500);
+      timedFlagsRef.current.schedule(
+        `commentSent:${itemId}`,
+        () => setCommentSent((prev) => ({ ...prev, [itemId]: false })),
+        2500,
+      );
     } catch {
       setActivityFeedback('ส่งความคิดเห็นไม่สำเร็จ (ครูล็อกคำตอบแล้ว)');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     }
   };
 
@@ -295,7 +326,7 @@ export function StudentPage() {
       await sync.submitActivityResponse(joined.pin, `buzzer:${itemId}`, joined.sid, 'buzz', resetNonce);
     } catch {
       setActivityFeedback('กดไฟไม่สำเร็จ (ครูปิดรับคำตอบแล้ว)');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     }
   };
 
@@ -304,7 +335,9 @@ export function StudentPage() {
     if (Date.now() < stickyCooldownUntil) return;
     const text = stickyTextDraft.trim().slice(0, 160);
     if (!text) return;
-    setStickyCooldownUntil(Date.now() + 2500);
+    const now = Date.now();
+    setNowMs(now);
+    setStickyCooldownUntil(now + 2500);
     try {
       await sync.submitActivityResponse(
         joined.pin,
@@ -320,11 +353,11 @@ export function StudentPage() {
       );
       setStickyTextDraft('');
       setStickySentMsg(true);
-      window.setTimeout(() => setStickySentMsg(false), 2200);
+      timedFlagsRef.current.schedule('stickySentMsg', () => setStickySentMsg(false), 2200);
     } catch {
       setStickyCooldownUntil(0);
       setActivityFeedback('ส่งโพสต์อิทไม่สำเร็จ (ครูยังไม่เปิดรับโน้ตหรือล็อกกระดานแล้ว)');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     }
   };
 
@@ -352,7 +385,7 @@ export function StudentPage() {
     } else {
       if (prev.length >= maxVotes) {
         setActivityFeedback(`ใช้สิทธิ์โหวตครบ ${maxVotes} เสียงแล้ว (กดใบเดิมซ้ำเพื่อยกเลิก)`);
-        window.setTimeout(() => setActivityFeedback(null), 2200);
+        timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
         return;
       }
       next = [...prev, stickyId];
@@ -377,7 +410,7 @@ export function StudentPage() {
         return reverted;
       });
       setActivityFeedback('โหวตไม่สำเร็จ (ครูปิดโหวตหรือล็อกกระดานแล้ว)');
-      window.setTimeout(() => setActivityFeedback(null), 2200);
+      timedFlagsRef.current.schedule('activityFeedback', () => setActivityFeedback(null), 2200);
     }
   };
 
@@ -596,7 +629,11 @@ export function StudentPage() {
                               }));
                             } catch {
                               setActivityFeedback('ส่งคำตอบ Exit Ticket ไม่สำเร็จ');
-                              window.setTimeout(() => setActivityFeedback(null), 2200);
+                              timedFlagsRef.current.schedule(
+                                'activityFeedback',
+                                () => setActivityFeedback(null),
+                                2200,
+                              );
                             }
                           }}
                           className={`flex min-h-[56px] items-center justify-between gap-2 rounded-2xl border px-4 py-3 text-left text-sm font-bold transition disabled:opacity-45 ${
@@ -633,7 +670,11 @@ export function StudentPage() {
                         setExitTicketDraft('');
                       } catch {
                         setActivityFeedback('ส่งคำตอบ Exit Ticket ไม่สำเร็จ');
-                        window.setTimeout(() => setActivityFeedback(null), 2200);
+                        timedFlagsRef.current.schedule(
+                          'activityFeedback',
+                          () => setActivityFeedback(null),
+                          2200,
+                        );
                       }
                     }}
                     className="mt-3 flex gap-2"
@@ -784,9 +825,9 @@ export function StudentPage() {
             const page = b.pages[b.activePageIndex] ?? b.pages[0];
             if (!page) return null;
             return (
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/15 px-4 py-3 text-sm font-bold text-emerald-100">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-mint/60 bg-mint-soft px-4 py-3 text-sm font-bold text-ink">
                 <div>
-                  <div className="text-[11px] uppercase tracking-wider text-emerald-300">
+                  <div className="text-[11px] uppercase tracking-wider text-ink/80">
                     Lesson Takeaway • สรุปบทเรียน
                   </div>
                   <div>ดาวน์โหลดภาพกระดานหน้านี้เก็บไว้ทบทวน</div>
@@ -794,7 +835,7 @@ export function StudentPage() {
                 <button
                   type="button"
                   onClick={() => void exportBoardPageToPng(page)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-ink px-3 py-2 text-xs font-bold text-paper hover:bg-ink/90"
                 >
                   <Download className="h-4 w-4" />
                   <span>บันทึก PNG</span>
@@ -810,15 +851,15 @@ export function StudentPage() {
               href={session.stage.payload.data.sharedResource.url}
               target="_blank"
               rel="noreferrer"
-              className="animate-spotlight flex items-center justify-between gap-3 rounded-2xl border border-cyan-400/40 bg-cyan-500/15 px-4 py-3.5 text-sm font-bold text-cyan-100"
+              className="animate-spotlight flex items-center justify-between gap-3 rounded-2xl border border-sky-300 bg-sky-50 px-4 py-3.5 text-sm font-bold text-ink"
             >
               <div>
-                <div className="text-[11px] uppercase tracking-wider text-cyan-300">
+                <div className="text-[11px] uppercase tracking-wider text-sky-800">
                   ลิงก์ / ใบงานจากคุณครู
                 </div>
                 <div>{session.stage.payload.data.sharedResource.title}</div>
               </div>
-              <ExternalLink className="h-5 w-5 shrink-0 text-cyan-300" />
+              <ExternalLink className="h-5 w-5 shrink-0 text-sky-700" />
             </a>
           )}
 
@@ -1156,15 +1197,15 @@ export function StudentPage() {
           </div>
 
           {!session && (
-            <p className="mt-2 text-sm text-slate-400">กำลังเชื่อมต่อข้อมูลห้องเรียน...</p>
+            <p className="mt-2 text-sm text-muted">กำลังเชื่อมต่อข้อมูลห้องเรียน...</p>
           )}
 
           {session?.stage.payload.kind === 'welcome' && (
             <div className="mt-2">
-              <div className="font-display text-base font-bold text-white">
+              <div className="font-display text-base font-bold text-ink">
                 {session.stage.payload.data.title}
               </div>
-              <p className="mt-1 text-xs text-slate-400">ดูจอใหญ่หน้าห้องและรอสัญญาณจากคุณครู</p>
+              <p className="mt-1 text-xs text-muted">ดูจอใหญ่หน้าห้องและรอสัญญาณจากคุณครู</p>
             </div>
           )}
 
@@ -1219,14 +1260,14 @@ export function StudentPage() {
                 </div>
               </div>
               {session.stage.isRevealed && session.stage.payload.data.answerPreview ? (
-                <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/40 p-4">
-                  <div className="text-xs font-bold text-emerald-300">เฉลยจากคุณครู</div>
-                  <div className="mt-1 text-sm font-semibold text-white">
+                <div className="rounded-2xl border border-mint bg-mint-soft p-4 text-ink">
+                  <div className="text-xs font-bold text-emerald-900">เฉลยจากคุณครู</div>
+                  <div className="mt-1 text-sm font-semibold text-ink">
                     {session.stage.payload.data.answerPreview}
                   </div>
                 </div>
               ) : (
-                <div className="flex items-center gap-2 text-xs text-slate-400">
+                <div className="flex items-center gap-2 text-xs text-muted">
                   <EyeOff className="h-4 w-4" />
                   รอคุณครูเปิดเฉลย
                 </div>
